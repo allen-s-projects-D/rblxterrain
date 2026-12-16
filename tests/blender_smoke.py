@@ -177,6 +177,20 @@ try:
     assert "FINISHED" in result, result
     result = bpy.ops.rblx_terrain.apply_path_shaping()
     assert "FINISHED" in result, result
+    assert cross_curve.get("rblxterrain_river_reach_count", 0) >= 2
+    water_in = cross_curve.get("rblxterrain_river_water_in_m3", 0.0)
+    water_out = cross_curve.get("rblxterrain_river_water_out_m3", 0.0)
+    water_stored = cross_curve.get("rblxterrain_river_water_stored_m3", 0.0)
+    assert abs(water_in - water_out - water_stored) < 1e-4
+    sediment_balance = (
+        cross_curve.get("rblxterrain_river_sediment_eroded_m3", 0.0)
+        - cross_curve.get("rblxterrain_river_sediment_deposited_m3", 0.0)
+    )
+    sediment_accounted = (
+        cross_curve.get("rblxterrain_river_sediment_exported_m3", 0.0)
+        + cross_curve.get("rblxterrain_river_sediment_stored_m3", 0.0)
+    )
+    assert abs(sediment_balance - sediment_accounted) < 1e-4
 
     settings.deform_mode = "RAISE"
     settings.deform_radius_studs = 24.0
