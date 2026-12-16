@@ -82,7 +82,7 @@ class RobloxExportTests(unittest.TestCase):
 
     def test_custom_palette_slots_respect_expanded_terrain_index_range(self):
         base = {"materials": [{"name": "Grass", "rgb": [10, 20, 30]}],
-                "custom_materials": [{"name": "LoWCustom", "rgb": [40, 50, 60],
+                "custom_materials": [{"name": "CustomTestMaterial", "rgb": [40, 50, 60],
                                       "base_material": "Grass", "slot_index": 63}]}
         palette = validate_palette(base)
         self.assertEqual(palette["materials"][-1]["slot_index"], 63)
