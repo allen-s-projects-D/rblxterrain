@@ -12,7 +12,7 @@ RBLX Terrain Studio separates the procedural field, Blender authoring, Roblox pa
 - `rblxterrain/biomes.py`: world-coordinate temperature/moisture fields, deterministic nine-biome classification, palette mapping and Blender color conversion.
 - `rblxterrain/strata.py`: validated per-biome topsoil, subsoil, fractured-rock and bedrock profiles.
 - `rblxterrain/caves.py`: deterministic cave tunnel graphs, junction chambers and cliff-shelf overhang descriptors.
-- `rblxterrain/environment.py`: world-anchored, seeded scatter lattices; clustered density; biome/slope suitability; surface sampling and Roblox instance manifests.
+- rblxterrain/environment.py: world-anchored scatter lattices; biome/slope suitability; spatial-hash footprint exclusion; age-cohort growth, tree competition, canopy shade and ecological metadata.
 - `rblxterrain/roblox_package.py`: 4-stud sample generation, balanced tiling, climate material maps, raw height/material/biome streams, geology and environment sidecars, metadata and Studio instructions.
 - `rblxterrain/mesh_chunks.py`: crack-free regular-grid chunk planning and Roblox mesh preflight metrics.
 - `rblxterrain/export.py`: streaming, stdlib PNG and raw binary writers.
@@ -69,9 +69,9 @@ Roblox export writes `Biome.raw8` in the same north-to-south row order as the he
 
 Tile-local cave graphs are joined by deterministic shared-edge portals. Both sides derive the portal coordinate and vertical placement from the shared one-cell height halo, so tunnel segments and junction chambers meet across adjacent exports. Cave and overhang dimensions adapt to the tile footprint and remain enabled on small valid tiles. Heightmap and colormap imports remain surface-only; the Studio companion uses bounded voxel-write blocks for full 3D features.
 
-Environmental candidates use category-specific lattices anchored at world coordinate zero, then receive deterministic jitter and low-frequency cluster weighting. Biome and slope suitability remove inappropriate placements; a pixel halo provides matching sample heights and surface normals across tile layouts. Asset choice, scale, yaw and placement IDs are hash-derived from world-cell coordinates. A deterministic priority-hash budget can reduce dense tiles.
+Environmental candidates use category-specific lattices anchored at world coordinate zero, then receive deterministic jitter and low-frequency cluster weighting. Biome and slope suitability remove inappropriate placements. Export evaluates an 80-stud halo, applies deterministic circular-footprint collision exclusion, then calculates seeded age-cohort growth, tree competition and canopy shade before clipping placements to tile bounds. A deterministic priority-hash budget can reduce dense tiles.
 
-The environment manifest carries Roblox world coordinates (X east, Y up, Z north), normals, yaw, scale, biome and asset keys. It does not embed mesh assets. The Studio companion requires static Model/BasePart templates under `ServerStorage/RBLXTerrainAssets`, validates every referenced key before cloning, aligns local up to the surface normal, anchors parts, strips script descendants and records placement as one undoable tile operation.
+The version-2 environment manifest carries collision radii, age/growth/health/biomass/shade, surface normals, yaw, scale, biome and asset keys. The Studio companion supports version 1 and 2, validates referenced keys, places static Models/BaseParts as one undoable tile operation, applies native Model SLIM and MeshPart automatic render fidelity when enabled, and can generate missing primitive starter assets without replacing existing custom templates. SLIM requires instance streaming and its distant composite has no physics or raycasting.
 
 ## Version policy
 

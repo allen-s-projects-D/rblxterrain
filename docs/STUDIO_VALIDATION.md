@@ -49,11 +49,13 @@ This checklist covers the native Terrain heightmap route and the RBLX Terrain St
 
 ## Environmental instance placement
 
-1. Export a tile with environmental generation enabled and verify `Instances.json`, `EnvironmentAssets.json`, stable placement IDs and per-category counts are present.
-2. Create `ServerStorage/RBLXTerrainAssets` and add a Model or BasePart for each asset key referenced by that tile's `Instances.json`. Put each template directly under the folder and set the template pivot at its ground contact point.
+1. Export a tile with environmental generation enabled and verify version-2 Instances.json, EnvironmentAssets.json, stable placement IDs, collision metadata, ecological attributes and per-category counts.
+2. In the companion, click Generate missing starter assets. Verify all 17 catalog keys appear under ServerStorage/RBLXTerrainAssets; click again and verify existing models are skipped rather than replaced. Undo and verify generated models are removed. For a custom-asset pass, add a Model/BasePart with one exact key and confirm the generator preserves it.
 3. Select the six terrain files plus `Instances.json` from the same tile folder. Verify the plugin accepts matching tile metadata and reports the placement count.
 4. Remove one required template and retry. The importer must report the missing key before creating or deleting any Workspace tile folder.
-5. Click **Place environment instances**. Confirm the requested number of models/parts appears under `Workspace/RBLX_Environment/<tile name>`, with bases at the surface, up axes aligned to slope, and varied yaw/scale. Confirm cloned parts are anchored and script descendants were not copied.
+5. Click Place environment instances. Confirm the requested models appear under Workspace/RBLX_Environment/<tile name>, with pivots at the surface, up axes aligned to slope and varied yaw/scale. Confirm cloned parts are anchored, scripts are absent and ecological age/growth/health/shade attributes are present.
+6. With Workspace.StreamingEnabled enabled in the place, inspect Models with LevelOfDetail = SLIM during a published playtest. Use Roblox's SLIM debug visualization to confirm static foliage/rocks transition at distance. Do not rely on distant SLIM composites for collision/raycasting. Check MeshPart RenderFidelity is Automatic.
+7. Export a dense test tile with collision exclusion enabled. Compare nearest neighbor footprint gaps against exported collision_radius_studs plus clearance. Verify neighboring tiles remain consistent when export tile size changes.
 6. Import two adjacent tiles and check their shared edge. There should be no duplicate placement IDs or misplaced instances at the seam. Re-export with a different tile partition and compare the combined manifest IDs/transforms when the per-tile budget is not saturated.
 7. Undo and confirm the entire tile placement is removed. Cancel a larger placement partway through and verify one Studio Undo removes all partial clones. Re-import a tile and confirm only the previous plugin-generated tile folder is replaced; an unmarked same-name folder must be protected.
 

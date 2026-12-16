@@ -368,14 +368,14 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
             slope_halo = compute_slope_field(halo_grid, cfg.height, STUDS_PER_PIXEL)
             grid = _crop_halo(halo_grid, halo_padding_pixels)
             slope = _crop_halo(slope_halo, halo_padding_pixels)
-            # Compute climate on the same one-cell halo used for slope
-            # evaluation. This gives scatter candidates next to tile borders
+            # Compute climate on the same expanded halo used for collision and ecology.
+            # evaluation so neighboring tile partitions use identical interaction neighborhoods.
             # the same biome/material sampling as a monolithic export.
             biome_halo_fields = build_biome_fields(
                 halo_grid, slope_halo, seed=cfg.seed, world_span=cfg.world_span,
                 origin_x=center_x, origin_z=center_z,
-                width_studs=tile_width + 2 * STUDS_PER_PIXEL,
-                depth_studs=tile_depth + 2 * STUDS_PER_PIXEL,
+                width_studs=tile_width + 2 * halo_margin_studs,
+                depth_studs=tile_depth + 2 * halo_margin_studs,
                 climate_profile=cfg.biome,
                 temperature_offset=biome_temperature_offset,
                 moisture_offset=biome_moisture_offset,

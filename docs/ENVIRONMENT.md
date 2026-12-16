@@ -1,74 +1,69 @@
 # Environmental generation and Roblox asset manifests
 
-Milestone 4 adds deterministic surface scatter for trees, rocks and ground vegetation. Blender creates placements; the Roblox Studio companion resolves each placement to a user-supplied Model or BasePart template. The add-on does not invent or bundle licensed game assets.
+Milestone 4.1 expands surface scatter into a deterministic, interaction-aware environmental pipeline. Blender exports placement and ecological metadata; the Roblox Studio companion resolves those records to developer assets or generates a replaceable primitive starter library.
 
 ## Blender controls
 
-In **RBLX Terrain → Environmental Generation**, enable **Generate Environmental Instances** and adjust the following controls before exporting:
+In RBLX Terrain → Environmental Generation, enable Generate Environmental Instances and adjust:
 
 | Setting | Purpose |
 |---|---|
-| Tree Density | Probability multiplier for tree candidates, weighted by biome and slope. |
-| Tree Scatter Spacing | World-space lattice spacing for tree candidates. |
-| Rock Density | Probability multiplier for rock candidates, weighted toward exposed, steep and alpine/volcanic terrain. |
-| Rock Scatter Spacing | World-space lattice spacing for rock candidates. |
-| Ground Vegetation Density | Probability multiplier for shrubs, ferns, reeds, grass/flower clumps and dryland plants. |
-| Vegetation Scatter Spacing | World-space lattice spacing for ground-cover clusters. |
-| Minimum / Maximum Instance Scale | Seeded uniform scale range. |
-| Maximum Instances per Tile | Deterministic per-tile placement budget; set to zero to disable the budget. |
+| Tree / Rock / Ground Vegetation Density | Candidate probability multiplier, then weighted by biome and slope. |
+| Category Scatter Spacing | World-space candidate lattice spacing for that category. |
+| Minimum / Maximum Instance Scale | Seeded uniform scale range before simulated growth. |
+| Maximum Instances per Tile | Deterministic per-tile output budget; zero disables it. |
+| Avoid Environment Collisions | Applies deterministic footprint exclusion before output. |
+| Collision Clearance | Extra separation between estimated circular footprints. |
+| Simulate Ecological Growth | Enables deterministic age, maturity, competition, shade and survival calculations. |
+| Ecological Age | Maximum age-cohort range in simulated years (0–300). |
+| Use Roblox Model LOD | Requests native Model SLIM and MeshPart automatic render fidelity when placing assets. |
 
-Density is a scatter probability multiplier, not a percentage of land area. A candidate must also pass biome suitability, surface-slope and above-water checks. The world-anchored candidate lattices are jittered and modulated by broad deterministic cluster noise to avoid a regular grid appearance. Each category has its own spacing and seed salt.
+Density is not a percent of land area. Candidates must pass biome suitability, surface-slope and above-water checks. Category lattices are anchored to absolute world coordinates and modulated by broad deterministic cluster noise.
 
-The scatter is anchored to absolute world coordinates. Candidate IDs, positions, asset choices, scale and yaw are the same when the same world is exported using different tile sizes. Candidate positions are assigned to exactly one tile using half-open tile bounds. The exporter samples from a one-cell height/slope/biome halo, so surface height and normal evaluation at seams are consistent.
+## Collision-aware placement
 
-## Export files
+Every asset catalog entry has an estimated horizontal collision radius. The exporter multiplies this by candidate scale, compares nearby footprints in a spatial hash, and keeps deterministic priority winners when circles overlap plus the configured clearance. The process runs in a 64-stud neighborhood around the tile, then clips accepted results to that tile's half-open bounds. The exporter samples an 80-stud halo (20 terrain pixels) so collision and ecology decisions near tile edges see the same neighbors when the same region is exported using different tile sizes.
 
-The package root contains:
+Collision radii are conservative authoring estimates, not exact Roblox bounding-box or physics queries. Developers should adjust catalog radii to match custom asset footprints. The filter cannot detect overhang, vertical intersections, underground geometry or arbitrary model-part intersections; those are outside this 2D surface scatter model.
 
-- `EnvironmentAssets.json`: catalog of every supported template key, description and required Studio folder.
-- `package.json`: records whether environment generation is enabled and links the catalog and per-tile manifests.
+## Ecological growth snapshot
 
-Each tile contains an optional `Instances.json` with:
+When enabled, each candidate receives a deterministic age cohort derived from the seed and its world cell. Species-specific maturity curves estimate growth and biomass. Trees compete with nearby trees for growing space; surviving canopies provide distance-weighted shade to ground vegetation. Shade tolerance, environmental suitability and competition affect health, size and deterministic mortality. Rocks are unaffected.
 
-- Tile name, origin and dimensions, cross-checked against `Height.json`.
-- Asset library folder and the asset keys actually referenced by that tile.
-- Seed, density/spacing controls, scale range, cluster scale and pre-budget candidate count.
-- Per-category placement counts.
-- Stable placement ID, category, asset key, Roblox world position, surface normal, yaw, scale, biome ID/name and sampled slope.
+This is a reproducible ecological snapshot at a selected maximum age, not a continuously running live ecosystem or a calibrated biological forecast. It does not simulate climate history, soil nutrients, water tables, fire spread, seasonal cycles, reproduction, seed dispersal or species-specific field research. Change the seed, age or biome profile to produce a different stand.
 
-The JSON coordinates are in Roblox world studs: X east, Y up and Z north. Blender Y maps to Roblox Z; the exporter has already converted the terrain coordinate convention before writing the manifest.
+## Vegetation LOD
 
-## Supply the Roblox templates
+The companion marks static environment Models with Model.LevelOfDetail = SLIM and MeshParts with RenderFidelity = Automatic. SLIM requires Workspace.StreamingEnabled in the experience; it generates distance-scaled composite representations for static Models. Roblox's generated SLIM representation does not provide physics, collision detection or raycasting. Do not use it as gameplay collision or a hitbox. Animated or runtime-mutated models should not use static SLIM. MeshPart automatic fidelity uses Roblox's native distance-based render detail.
 
-Create a Folder named `RBLXTerrainAssets` directly under **ServerStorage** in the Roblox place. Add a direct child for each asset key listed in the package's `EnvironmentAssets.json`. Each child must be a `Model` or `BasePart`; do not nest the key inside an additional category folder.
+The Blender package does not generate a custom LOD mesh chain or impostors. LOD creation, streaming behavior and final visual quality are handled by Roblox's engine and should be reviewed in a published/play-tested experience.
 
-The catalog currently defines these keys:
+## Automatic starter asset generation
 
-| Category | Keys |
-|---|---|
-| Trees | `tree_deciduous`, `tree_pine`, `tree_tropical`, `tree_willow`, `tree_dead` |
-| Rocks | `rock_boulder`, `rock_basalt`, `rock_scree`, `rock_sandstone` |
-| Ground vegetation | `vegetation_bush`, `vegetation_fern`, `vegetation_reeds`, `vegetation_grass`, `vegetation_cactus`, `vegetation_tropical`, `vegetation_alpine`, `vegetation_volcanic` |
+In the Studio companion, click Generate missing starter assets. It creates primitive Model templates for all 17 catalog keys under ServerStorage/RBLXTerrainAssets: five trees, four rocks and eight vegetation clumps. Each model has a ground-contact pivot, basic material/color variation, anchored parts and a collision-radius attribute. The operation is undoable.
 
-A key is required only when the selected tile's manifest references it. All referenced templates are checked before any instances are placed. Missing or unsupported templates stop the operation before it modifies Workspace.
+The generator never overwrites a child that already uses the requested key, so custom Models/BaseParts are preserved. These are functional placeholders for layout and pipeline testing, not final production art. They do not include authored MeshParts, texture maps, SurfaceAppearance, custom silhouettes, optimized collision meshes or artist-authored LODs. Replace generated models with custom direct-child Models/BaseParts when those assets are ready. Keep local +Y as up and the pivot at the ground contact point.
 
-Enable `Archivable` on every template and design its pivot at the base contact point (the ground origin). The companion scales Models with `Model:ScaleTo`, scales BaseParts uniformly, and positions both template types with `PivotTo` so a BasePart's `PivotOffset` can place its bottom on the ground. The template's local up axis must be +Y and its front must be -Z; the companion aligns +Y to the sampled terrain normal, then applies seeded yaw. All cloned BaseParts are anchored. Script, LocalScript and ModuleScript descendants are removed so imported environmental props remain static editor assets. MeshParts, unions and ordinary Parts are supported when contained in a Model or used as a BasePart template.
+## Package and asset contract
+
+Each exported tile contains optional Instances.json with:
+
+- Format version 2, tile name/origin/dimensions, catalog keys and world-space placement transforms.
+- Collision radius, ecological age/growth/health/biomass/shade, surface normal, scale, yaw, biome and category.
+- Per-category output counts and collision/ecology/LOD configuration and rejection statistics.
+
+The package root contains EnvironmentAssets.json, including each key's category, description, approximate collision radius and maturity/shade parameters. Templates are direct children of ServerStorage/RBLXTerrainAssets and must be Model or BasePart with Archivable enabled.
 
 ## Place instances in Studio
 
-1. Export the terrain package with environment generation enabled.
-2. Create/populate `ServerStorage/RBLXTerrainAssets` using the exact asset keys from `EnvironmentAssets.json`.
-3. Install and open the RBLX Terrain Studio companion plugin.
-4. Select the six terrain files from one tile folder: `Height.raw16`, `Colormap.raw24`, `Height.json`, `palette.json`, `Biome.raw8` and `Geology.json`. Also select that same folder's `Instances.json`.
-5. Use **Write voxel Terrain** for the 3D terrain path when required. Then use **Place environment instances** to clone the tile's props into `Workspace/RBLX_Environment/<tile name>`.
-6. Import adjacent tile manifests using their matching tile files. World-anchored IDs and bounds prevent duplicate placements at seams.
+1. Export with Generate Environmental Instances enabled.
+2. In Studio, use Generate missing starter assets for temporary primitive assets, or provide your own direct-child Models/BaseParts named by EnvironmentAssets.json.
+3. Select the six terrain files from one tile folder: Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json. Also select that same folder's Instances.json.
+4. Click Place environment instances. The companion validates the manifest and all referenced templates before modifying Workspace.
+5. Review Workspace/RBLX_Environment/<tile name>. Each tile is a separate undoable operation. Re-import replaces only a folder previously marked as plugin-generated.
 
-The instance stage can also run independently of voxel terrain writes after the seven files are selected; it does not require the terrain import button to have run. The native Heightmap/Colormap importer does not read instance manifests.
+The placement stage can run separately from voxel Terrain writing. The native Heightmap/Colormap importer does not read the instance manifest.
 
-Placement is one undoable Studio recording. Use **Cancel current import** to stop after the current batch; one Studio Undo reverts a partial placement. Re-importing a tile replaces only its previous plugin-generated tile folder. A same-named folder not marked as plugin-generated is never deleted. Any manual edits made inside a generated tile folder are lost when that tile is re-imported.
+## Remaining limitations
 
-## Current scope
-
-This is surface-based scatter, not a full vegetation simulation. Density uses deterministic candidate lattices and a cluster-noise field; it does not simulate ecological succession, growth, wind, roots, collisions or species competition. Slope and biome suitability are heuristic filters. It does not create the tree/rock meshes, textures or LODs; those come from the supplied Roblox templates. Dense vegetation should use grouped/clump templates rather than one Roblox instance per blade or leaf.
-
-The default per-tile budget is 12,000. If it is reached, the exporter retains candidates by deterministic priority hash. The result remains repeatable for that tile and settings, but changing the tile layout can change which candidates survive a saturated per-tile budget. Set the budget to zero for uncapped output only when the target Studio place can handle the resulting instance count. Keep individual export tiles manageable and import environmental tiles in separate Studio undoable operations.
+This is a surface-based, static-world workflow. Collision uses configurable estimated circular radii; ecology is an offline snapshot approximation; LOD depends on Roblox streaming and its SLIM service; starter geometry is deliberately primitive. It is not a real-time ecological simulation, a full 3D collision solver, an automatic mesh/texture authoring tool or a substitute for manual Studio acceptance testing. High instance counts can still exceed practical memory/render budgets after collision filtering; use grouped vegetation clumps, moderate densities and manageable tile sizes.

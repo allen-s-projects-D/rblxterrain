@@ -63,10 +63,15 @@ During Roblox export, painted colors are quantized back to exact palette RGB key
 | Vegetation Scatter Spacing | 28 studs | World-anchored ground-cover candidate cell size. |
 | Minimum / Maximum Instance Scale | 0.78 / 1.28 | Seeded uniform scale range for each placement. |
 | Maximum Instances per Tile | 12,000 | Deterministic candidate budget; zero disables the budget. |
+| Avoid Environment Collisions | On | Removes nearby candidates whose estimated circular footprints overlap. |
+| Collision Clearance | 1 stud | Extra gap between estimated asset footprints. |
+| Simulate Ecological Growth | On | Applies age-cohort growth, competition, canopy shade, health and deterministic mortality. |
+| Ecological Age | 30 years | Maximum age-cohort range for this deterministic snapshot (0–300 years). |
+| Use Roblox Model LOD | On | Sets Model SLIM and MeshPart automatic render fidelity in the Studio companion. |
 
-Density controls are multipliers on a jittered candidate lattice rather than a percent of land area. Low-frequency noise clusters the candidates. Biome rules choose tree, rock and vegetation asset families; slope rules thin trees/ground cover and emphasize rock on steeper ground. Water cells and the coastal water biome are excluded. The scatter uses a world-anchored lattice and halo sampling so candidate positions and transforms remain stable across adjacent tile exports. A saturated per-tile candidate budget can make final selection depend on tile partition.
+Density controls are multipliers on a jittered candidate lattice rather than a percent of land area. Low-frequency noise clusters the candidates. Biome rules choose asset families; water and unsuitable slopes are excluded. The exporter evaluates an 80-stud world halo so neighboring tile partitions see the same interaction neighborhood. A saturated per-tile output budget can still make final selection depend on tile partition.
 
-The Blender extension creates placement records, not the models. Supply the required direct-child Models/BaseParts under `ServerStorage/RBLXTerrainAssets` in Studio. The companion applies the transform and surface alignment. Group many small plants into clump assets to control Workspace instance counts; see `docs/ENVIRONMENT.md`.
+The Studio companion can generate 17 replaceable primitive starter Models for the catalog. Existing templates are preserved. Supply custom Models/BaseParts under ServerStorage/RBLXTerrainAssets when production art is available. See docs/ENVIRONMENT.md for collision-radius estimates, the ecological snapshot, native Roblox LOD requirements and the asset-generation contract.
 
 ## Site shaping, paths and deformation
 
