@@ -51,7 +51,7 @@ class RBLX_PT_terrain(bpy.types.Panel):
         box.prop(s,"cave_count"); box.prop(s,"cave_radius_studs")
         box.prop(s,"cave_path_radius_studs")
         box.operator("rblx_terrain.mark_cave_paths",icon="CURVE_DATA")
-        box.label(text="Mark selected 3D Curve objects to export their centerlines as authored tunnels. The first path node receives a surface entrance.",icon="INFO")
+        box.label(text="Mark selected 3D Curve objects to export their centerlines as authored tunnels. Start a curve at the surface to create an entrance.",icon="INFO")
         box.prop(s,"overhang_density"); box.prop(s,"overhang_length_studs")
         box.label(text="Generated and authored caves export to voxel Terrain; the mesh route exports the same paths as carved collision geometry. Shared-edge portals connect adjoining tiles.",icon="INFO")
         box=layout.box(); box.label(text="Environmental Generation",icon="OUTLINER_OB_GROUP_INSTANCE")
