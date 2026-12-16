@@ -4,8 +4,9 @@ RBLX Terrain Studio is split into a Blender-facing layer and a deterministic pro
 
 - `rblxterrain/noise.py`: deterministic lattice value noise, fBm, ridged multifractal noise, and domain warping.
 - `rblxterrain/engine.py`: landmass masks, macro relief, coherent directional ridge systems, valley shaping, coastal shelves, hydraulic droplet erosion, and thermal talus relaxation.
+- `rblxterrain/hydrology.py`: D8 steepest-descent flow accumulation and drainage-network carving.
 - `rblxterrain/export.py`: standards-compliant 16-bit grayscale PNG encoding using only Python's standard library.
-- `operators.py`: Blender property group, mesh generation, metadata, and heightmap export.
+- `operators.py`: Blender property group, mesh generation, elevation/slope vertex attributes, metadata, and heightmap export.
 - `ui.py`: Viewport sidebar panel.
 
 The core does not import `bpy`, so algorithm tests can run with ordinary Python. The add-on does not use NumPy or external dependencies.
