@@ -5,6 +5,7 @@ from bpy.props import IntProperty, FloatProperty, EnumProperty, StringProperty, 
 from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion, apply_river_carving
 from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
+from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
 
 class RBLXTerrainSettings(bpy.types.PropertyGroup):
     width: FloatProperty(name="World Width (studs)", default=36864, min=64, max=65536)
@@ -236,4 +237,118 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
         finally:
             wm.progress_end()
 
-CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package)
+
+class RBLX_OT_chunk_mesh(bpy.types.Operator):
+    bl_idname = "rblx_terrain.chunk_mesh"
+    bl_label = "Create Roblox Mesh Chunks"
+    bl_description = "Split the active generated heightfield into crack-free chunks under Roblox triangle and size limits"
+    bl_options = {"REGISTER", "UNDO"}
+    def execute(self, context):
+        source = context.active_object
+        if source is None or source.type != "MESH":
+            self.report({"ERROR"}, "Select a generated RBLX terrain mesh")
+            return {"CANCELLED"}
+        try:
+            nx = int(source.get("rblxterrain_resolution", 0))
+            nz = int(source.get("rblxterrain_resolution_z", nx))
+            width = float(source.get("rblxterrain_width_studs", 0))
+            depth = float(source.get("rblxterrain_depth_studs", 0))
+            if nx < 2 or nz < 2 or len(source.data.vertices) != nx * nz:
+                raise ValueError("Active mesh is not a supported generated regular heightfield")
+            chunks = plan_grid_chunks(nx, nz, width, depth)
+            collection_name = source.name + "_RobloxChunks"
+            collection = bpy.data.collections.get(collection_name)
+            if collection is None:
+                collection = bpy.data.collections.new(collection_name)
+                context.scene.collection.children.link(collection)
+            else:
+                for obj in list(collection.objects):
+                    bpy.data.objects.remove(obj, do_unlink=True)
+            created = []
+            for index, spec in enumerate(chunks):
+                x0, x1 = spec["x_vertex_start"], spec["x_vertex_end"]
+                z0, z1 = spec["z_vertex_start"], spec["z_vertex_end"]
+                local_verts = []
+                for z in range(z0, z1 + 1):
+                    for x in range(x0, x1 + 1):
+                        local_verts.append(tuple(source.data.vertices[z * nx + x].co))
+                row_width = x1 - x0 + 1
+                faces = []
+                for z in range(z1 - z0):
+                    base = z * row_width
+                    for x in range(x1 - x0):
+                        a = base + x
+                        faces.append((a, a + 1, a + row_width + 1, a + row_width))
+                mesh = bpy.data.meshes.new("%s_Chunk_%04d_Mesh" % (source.name, index))
+                mesh.from_pydata(local_verts, [], faces)
+                mesh.update()
+                for material in source.data.materials:
+                    mesh.materials.append(material)
+                for attr_name in ("RBLX_Elevation", "RBLX_Slope"):
+                    source_attr = source.data.attributes.get(attr_name)
+                    if source_attr and source_attr.domain == "POINT" and source_attr.data_type == "FLOAT":
+                        attr = mesh.attributes.new(name=attr_name, type="FLOAT", domain="POINT")
+                        vals = []
+                        for z in range(z0, z1 + 1):
+                            for x in range(x0, x1 + 1):
+                                vals.append(source_attr.data[z * nx + x].value)
+                        attr.data.foreach_set("value", vals)
+                obj = bpy.data.objects.new("%s_Chunk_%04d" % (source.name, index), mesh)
+                collection.objects.link(obj)
+                obj.location = source.location.copy()
+                obj.rotation_mode = source.rotation_mode
+                obj.rotation_euler = source.rotation_euler.copy()
+                obj.rotation_quaternion = source.rotation_quaternion.copy()
+                obj.scale = source.scale.copy()
+                for key in source.keys():
+                    if key != "_RNA_UI":
+                        try:
+                            obj[key] = source[key]
+                        except (TypeError, ValueError):
+                            pass
+                obj["rblxterrain_chunk_index"] = index
+                obj["rblxterrain_chunk_triangles"] = spec["triangles"]
+                obj["rblxterrain_chunk_width_studs"] = spec["width_studs"]
+                obj["rblxterrain_chunk_depth_studs"] = spec["depth_studs"]
+                created.append(obj)
+            source.hide_set(True)
+            self.report({"INFO"}, "Created %d Roblox-safe mesh chunks" % len(created))
+            return {"FINISHED"}
+        except (ValueError, KeyError, RuntimeError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+class RBLX_OT_preflight(bpy.types.Operator):
+    bl_idname = "rblx_terrain.preflight"
+    bl_label = "Validate Roblox Export"
+    bl_description = "Check selected meshes against Roblox triangle, size, transform and material limits"
+    bl_options = {"REGISTER"}
+    def execute(self, context):
+        objects = [obj for obj in context.selected_objects if obj.type == "MESH"]
+        if not objects and context.active_object and context.active_object.type == "MESH":
+            objects = [context.active_object]
+        if not objects:
+            self.report({"ERROR"}, "Select at least one mesh to validate")
+            return {"CANCELLED"}
+        errors, warnings = [], []
+        for obj in objects:
+            metrics = preflight_mesh_metrics(
+                obj.name, obj.dimensions, triangle_count(obj.data),
+                len(obj.data.materials), obj.scale
+            )
+            errors.extend("%s: %s" % (obj.name, item) for item in metrics["errors"])
+            warnings.extend("%s: %s" % (obj.name, item) for item in metrics["warnings"])
+            if not obj.data.materials:
+                warnings.append("%s: no Blender material is assigned" % obj.name)
+        if errors:
+            self.report({"ERROR"}, "Roblox preflight failed: %d error(s), %d warning(s)" % (len(errors), len(warnings)))
+            print("RBLX Terrain Studio preflight errors:", *errors, sep="\\n- ")
+            return {"CANCELLED"}
+        if warnings:
+            self.report({"WARNING"}, "Preflight passed with %d warning(s); see console" % len(warnings))
+            print("RBLX Terrain Studio preflight warnings:", *warnings, sep="\\n- ")
+        else:
+            self.report({"INFO"}, "Roblox mesh preflight passed for %d mesh(es)" % len(objects))
+        return {"FINISHED"}
+
+CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_chunk_mesh, RBLX_OT_preflight)
