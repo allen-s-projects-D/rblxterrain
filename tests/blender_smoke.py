@@ -131,6 +131,7 @@ try:
     east.select_set(True)
     bpy.context.view_layer.objects.active = source
     context_scene.cursor.location = (192.0, -256.0, 0.0)
+    baseline_before_multi_edit = source.data.attributes.get("RBLX_BaseElevation").data[16 * 33 + 32].value
     settings.pad_width_studs = 32.0
     settings.pad_depth_studs = 32.0
     settings.pad_falloff_studs = 12.0
@@ -139,6 +140,8 @@ try:
     west_edge = source.data.vertices[16 * 33 + 32].co.z
     east_edge = east.data.vertices[16 * 33].co.z
     assert abs(west_edge - east_edge) < 1e-5
+    baseline_after_pad = source.data.attributes.get("RBLX_BaseElevation").data[16 * 33 + 32].value
+    assert abs(baseline_before_multi_edit - baseline_after_pad) < 1e-5
 
     # Apply an actual road and river channel from a shared world-space Poly path.
     cross_data = bpy.data.curves.new("RBLX_CrossTilePath_Curve", "CURVE")
