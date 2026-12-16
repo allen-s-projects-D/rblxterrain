@@ -1,11 +1,11 @@
 schema_version = "1.0.0"
 id = "rblx_terrain_studio"
-version = "0.2.0"
+version = "0.3.0"
 name = "RBLX Terrain Studio"
 tagline = "Procedural world terrain for Roblox production"
 maintainer = "RBLX Terrain Studio contributors"
 type = "add-on"
 tags = ["Add Mesh", "Modeling", "3D View"]
-blender_version_min = "4.2.0"
+blender_version_min = "4.5.0"
 license = ["SPDX:MIT"]
 website = "https://github.com/AllenRogers6/rblxterrain"
