@@ -256,8 +256,10 @@ def apply_road_cut_fill(grid, min_x, min_y, spacing_x, spacing_y, points,
                 influence = 1.0 - _smoothstep(half_width, margin, distance)
             else:
                 continue
+            sample_x = max(min_x, min(min_x + (len(original[0]) - 1) * spacing_x, path_x))
+            sample_y = max(min_y, min(min_y + (len(original) - 1) * spacing_y, path_y))
             profile_height = sample_height(
-                original, min_x, min_y, spacing_x, spacing_y, path_x, path_y
+                original, min_x, min_y, spacing_x, spacing_y, sample_x, sample_y
             )
             crown_factor = max(0.0, 1.0 - (distance / half_width) ** 2)
             target = profile_height + crown * crown_factor
@@ -303,8 +305,10 @@ def apply_river_channel(grid, min_x, min_y, spacing_x, spacing_y, points,
                 profile = 1.0 - _smoothstep(bed_radius, outer_radius, distance)
             if profile <= 0.0:
                 continue
+            sample_x = max(min_x, min(min_x + (len(original[0]) - 1) * spacing_x, path_x))
+            sample_y = max(min_y, min(min_y + (len(original) - 1) * spacing_y, path_y))
             center_height = sample_height(
-                original, min_x, min_y, spacing_x, spacing_y, path_x, path_y
+                original, min_x, min_y, spacing_x, spacing_y, sample_x, sample_y
             )
             target = center_height - depth * profile
             old = original[z][x]
@@ -396,16 +400,33 @@ def compute_slope_grid(grid, spacing_x, spacing_y):
 def apply_connected_erosion(grid, hydraulic_iterations=0, rain=0.035, capacity=3.0,
                             deposition=0.3, seed=42, river_strength=0.0,
                             river_threshold=0.002, thermal_iterations=0,
-                            thermal_talus=0.035, thermal_strength=0.18):
-    """Run all enabled erosion passes once over the complete shared heightfield."""
+                            thermal_talus=0.035, thermal_strength=0.18,
+                            height_scale=1.0, height_offset=0.0):
+    """Run enabled erosion passes once over the complete shared heightfield.
+
+    Hydraulic and thermal parameters are normalized terrain-height fractions.
+    The conversion keeps the algorithm's behavior independent of the mesh's
+    world-stud elevation range.
+    """
     from .engine import apply_hydraulic_erosion, apply_thermal_erosion
     from .hydrology import apply_river_carving
+    height_scale = _finite(height_scale, "Erosion height scale")
+    height_offset = _finite(height_offset, "Erosion height offset")
+    if height_scale <= 0.0:
+        raise ValueError("Erosion height scale must be positive")
+    normalized = [
+        [(float(value) - height_offset) / height_scale for value in row]
+        for row in grid
+    ]
     if hydraulic_iterations:
         apply_hydraulic_erosion(
-            grid, hydraulic_iterations, rain, capacity, deposition, seed
+            normalized, hydraulic_iterations, rain, capacity, deposition, seed
         )
     if river_strength:
-        apply_river_carving(grid, river_strength, river_threshold)
+        apply_river_carving(normalized, river_strength, river_threshold)
     if thermal_iterations:
-        apply_thermal_erosion(grid, thermal_iterations, thermal_talus, thermal_strength)
+        apply_thermal_erosion(normalized, thermal_iterations, thermal_talus, thermal_strength)
+    for z, row in enumerate(normalized):
+        for x, value in enumerate(row):
+            grid[z][x] = value * height_scale + height_offset
     return grid
