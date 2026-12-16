@@ -4,7 +4,7 @@ A procedural terrain-generation Blender add-on built for Roblox world production
 
 ## Status
 
-Initial development release. The generator, erosion passes, Blender UI, mesh output, and Roblox-oriented heightmap export are being established as a self-contained Python extension. It does not depend on paid add-ons, external applications, NumPy, or network access.
+Initial development release with a working procedural core, Blender sidebar, mesh generation, erosion and hydrology passes, and Roblox-oriented heightmap export. It is self-contained and does not depend on paid add-ons, external applications, NumPy, or network access.
 
 ## Included systems
 
