@@ -26,6 +26,20 @@ def _terrain_config_signature(cfg, sea_level_y):
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+def _terrain_field_signature(cfg, sea_level_y):
+    """Signature for generation parameters shared by adjacent authoring tiles."""
+    import hashlib
+    import json
+    from dataclasses import asdict
+    payload = asdict(cfg)
+    # These vary by tile or mesh tessellation; the procedural field itself does not.
+    for key in ("width", "depth", "origin_x", "origin_y", "resolution", "sample_spacing"):
+        payload.pop(key, None)
+    payload["sea_level_y_studs"] = float(sea_level_y)
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
 def _paint_material_enum_items(settings, context):
     global _PAINT_ITEM_CACHE
     try:
@@ -517,6 +531,7 @@ class RBLX_OT_generate(bpy.types.Operator):
                 poly.use_smooth = True
         obj["rblxterrain_version"] = "0.6.0"
         obj["rblxterrain_config_signature"] = _terrain_config_signature(cfg, s.sea_level_y)
+        obj["rblxterrain_field_signature"] = _terrain_field_signature(cfg, s.sea_level_y)
         obj["rblxterrain_seed"] = s.seed
         obj["rblxterrain_region_profile"] = s.region_profile
         obj["rblxterrain_climate_profile"] = s.biome
