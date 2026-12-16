@@ -115,7 +115,6 @@ class RBLX_OT_generate(bpy.types.Operator):
         existing = bpy.data.objects.get(s.output_name)
         sculpt_delta = None
         if existing and existing.type == "MESH":
-            base_attr = existing.data.attributes.get("RBLX_BaseElevation")
             old_nx = int(existing.get("rblxterrain_resolution", 0))
             old_nz = int(existing.get("rblxterrain_resolution_z", old_nx))
             compatible_region = (
@@ -124,17 +123,59 @@ class RBLX_OT_generate(bpy.types.Operator):
                 abs(float(existing.get("rblxterrain_origin_x_studs", 1e30)) - s.origin_x) < 1e-4 and
                 abs(float(existing.get("rblxterrain_origin_y_studs", 1e30)) - s.origin_y) < 1e-4
             )
-            if (compatible_region and base_attr and base_attr.domain == "POINT" and
-                    base_attr.data_type == "FLOAT" and old_nx > 1 and old_nz > 1 and
-                    len(existing.data.vertices) == old_nx * old_nz and
-                    len(base_attr.data) == len(existing.data.vertices)):
-                sculpt_delta = []
-                for z in range(old_nz):
-                    row = []
-                    for x in range(old_nx):
-                        index = z * old_nx + x
-                        row.append(existing.data.vertices[index].co.z - base_attr.data[index].value)
-                    sculpt_delta.append(row)
+            if compatible_region and old_nx > 1 and old_nz > 1:
+                # Prefer edited chunk meshes when the user sculpted after splitting.
+                chunk_collection = bpy.data.collections.get(existing.name + "_RobloxChunks")
+                if chunk_collection:
+                    delta_sum = [[0.0] * old_nx for _ in range(old_nz)]
+                    delta_count = [[0] * old_nx for _ in range(old_nz)]
+                    for chunk in chunk_collection.objects:
+                        if chunk.type != "MESH":
+                            continue
+                        base_attr = chunk.data.attributes.get("RBLX_BaseElevation")
+                        x_start = int(chunk.get("rblxterrain_chunk_x_vertex_start", -1))
+                        z_start = int(chunk.get("rblxterrain_chunk_z_vertex_start", -1))
+                        chunk_nx = int(chunk.get("rblxterrain_chunk_samples_x", 0))
+                        chunk_nz = int(chunk.get("rblxterrain_chunk_samples_z", 0))
+                        if (base_attr is None or base_attr.domain != "POINT" or
+                                base_attr.data_type != "FLOAT" or x_start < 0 or z_start < 0 or
+                                len(chunk.data.vertices) != chunk_nx * chunk_nz or
+                                len(base_attr.data) != len(chunk.data.vertices)):
+                            continue
+                        for local_z in range(chunk_nz):
+                            global_z = z_start + local_z
+                            if global_z >= old_nz:
+                                continue
+                            for local_x in range(chunk_nx):
+                                global_x = x_start + local_x
+                                if global_x >= old_nx:
+                                    continue
+                                local_index = local_z * chunk_nx + local_x
+                                delta_sum[global_z][global_x] += (
+                                    chunk.data.vertices[local_index].co.z - base_attr.data[local_index].value
+                                )
+                                delta_count[global_z][global_x] += 1
+                    if any(value for row in delta_count for value in row):
+                        sculpt_delta = []
+                        for z in range(old_nz):
+                            row = []
+                            for x in range(old_nx):
+                                count = delta_count[z][x]
+                                row.append(delta_sum[z][x] / count if count else 0.0)
+                            sculpt_delta.append(row)
+                if sculpt_delta is None:
+                    base_attr = existing.data.attributes.get("RBLX_BaseElevation")
+                    if (base_attr and base_attr.domain == "POINT" and
+                            base_attr.data_type == "FLOAT" and
+                            len(existing.data.vertices) == old_nx * old_nz and
+                            len(base_attr.data) == len(existing.data.vertices)):
+                        sculpt_delta = []
+                        for z in range(old_nz):
+                            row = []
+                            for x in range(old_nx):
+                                index = z * old_nx + x
+                                row.append(existing.data.vertices[index].co.z - base_attr.data[index].value)
+                            sculpt_delta.append(row)
 
         cfg = _config(s)
         grid = generate_heightfield(cfg)
@@ -170,6 +211,11 @@ class RBLX_OT_generate(bpy.types.Operator):
 
         if existing and existing.type == "MESH":
             obj = existing
+            chunk_collection = bpy.data.collections.get(existing.name + "_RobloxChunks")
+            if chunk_collection:
+                for chunk in list(chunk_collection.objects):
+                    bpy.data.objects.remove(chunk, do_unlink=True)
+                bpy.data.collections.remove(chunk_collection)
             old_mesh = obj.data
             obj.data = mesh
             if old_mesh.users == 0:
@@ -177,6 +223,7 @@ class RBLX_OT_generate(bpy.types.Operator):
         else:
             obj = bpy.data.objects.new(s.output_name, mesh)
             context.collection.objects.link(obj)
+        obj.hide_set(False)
         obj.location = (s.origin_x, s.origin_y, 0.0)
         obj.rotation_mode = "XYZ"
         obj.rotation_euler = (0.0, 0.0, 0.0)
