@@ -55,18 +55,25 @@ def copy_point_float_attribute(source_mesh, target_mesh, name, source_indices):
 
 
 def create_point_color_attribute(mesh, name, rgba_values):
-    """Create a point-domain linear RGBA color attribute."""
+    """Create a point-domain linear RGBA color attribute, using bulk NumPy data when available."""
     existing = mesh.attributes.get(name)
     if existing is not None:
         mesh.attributes.remove(existing)
-    if len(rgba_values) != len(mesh.vertices):
-        raise ValueError("%s must contain one color per mesh vertex" % name)
+    try:
+        import numpy as np
+        values = np.asarray(rgba_values, dtype=np.float32)
+        if values.size != len(mesh.vertices) * 4:
+            raise ValueError("%s must contain one RGBA color per mesh vertex" % name)
+        flat = np.ascontiguousarray(values.reshape(-1))
+    except ImportError:
+        if len(rgba_values) != len(mesh.vertices):
+            raise ValueError("%s must contain one color per mesh vertex" % name)
+        flat = []
+        for color in rgba_values:
+            if len(color) != 4:
+                raise ValueError("%s values must be RGBA tuples" % name)
+            flat.extend(float(channel) for channel in color)
     attribute = mesh.color_attributes.new(name=name, type="FLOAT_COLOR", domain="POINT")
-    flat = []
-    for color in rgba_values:
-        if len(color) != 4:
-            raise ValueError("%s values must be RGBA tuples" % name)
-        flat.extend(float(channel) for channel in color)
     attribute.data.foreach_set("color", flat)
     return attribute
 
