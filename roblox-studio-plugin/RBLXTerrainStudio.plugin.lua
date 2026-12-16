@@ -3,6 +3,10 @@
 -- Import the tile's raw height/material/biome streams, metadata, palette and geology sidecar.
 -- Legacy four-file packages remain supported; Biome.raw8 and Geology.json are optional as a pair.
 
+local MAX_ENVIRONMENT_INSTANCES_PER_TILE = 50000
+local MAX_MESH_CHUNKS = 1000
+local MAX_COLLISION_PIECES_PER_CHUNK = 128
+
 local ChangeHistoryService = game:GetService("ChangeHistoryService")
 local AssetService = game:GetService("AssetService")
 local HttpService = game:GetService("HttpService")
@@ -257,7 +261,7 @@ local function prepareMeshPackage(files)
         manifest.format ~= "RBLX Terrain Studio Mesh Chunk Package" or
         (manifest.format_version ~= 1 and manifest.format_version ~= 2) or
         type(manifest.source_name) ~= "string" or manifest.source_name == "" or
-        type(manifest.chunks) ~= "table" or #manifest.chunks < 1 or #manifest.chunks > 1000 or
+        type(manifest.chunks) ~= "table" or #manifest.chunks < 1 or #manifest.chunks > MAX_MESH_CHUNKS or
         manifest.chunk_count ~= #manifest.chunks or
         type(manifest.lod) ~= "table" or type(manifest.lod.enabled) ~= "boolean" or
         type(manifest.collision) ~= "table" or type(manifest.collision.enabled) ~= "boolean" or
@@ -373,7 +377,7 @@ local function prepareMeshPackage(files)
                 local chunkVoxelSize = tonumber(chunk.collision.voxel_size_studs)
                 if not meshIsFinite(chunkVoxelSize) or chunkVoxelSize < 4 or chunkVoxelSize > 128 or
                     type(chunk.collision.pieces) ~= "table" or #chunk.collision.pieces < 1 or
-                    #chunk.collision.pieces > 128 or chunk.collision.piece_count ~= #chunk.collision.pieces then
+                    #chunk.collision.pieces > MAX_COLLISION_PIECES_PER_CHUNK or chunk.collision.piece_count ~= #chunk.collision.pieces then
                     error("Mesh chunk " .. tostring(chunk.id) .. " has invalid volumetric collision settings or pieces")
                 end
                 for pieceIndex, piece in ipairs(chunk.collision.pieces) do
@@ -520,8 +524,8 @@ local function prepareFiles(files)
             type(environment.asset_library.asset_keys) ~= "table" then
             error("Instances.json has an unsupported or incomplete environment schema")
         end
-        if #environment.instances > 50000 then
-            error("Instances.json exceeds the Studio companion limit of 50,000 placements per tile")
+        if #environment.instances > MAX_ENVIRONMENT_INSTANCES_PER_TILE then
+            error("Instances.json exceeds the Studio companion limit of " .. tostring(MAX_ENVIRONMENT_INSTANCES_PER_TILE) .. " placements per tile")
         end
         if environmentVersion == 2 then
             local collision = environment.generation.collision
@@ -2163,13 +2167,15 @@ local function placeMeshPackage(data)
             end
         end
 
-        if manifest.format_version == 1 and manifest.lod.enabled and workspace.StreamingEnabled then
+        if manifest.lod.enabled and workspace.StreamingEnabled then
             pcall(function()
                 chunkModel.LevelOfDetail = Enum.ModelLevelOfDetail.SLIM
+                chunkModel.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
             end)
         else
             pcall(function()
                 chunkModel.LevelOfDetail = Enum.ModelLevelOfDetail.Disabled
+                chunkModel.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
             end)
         end
         chunkModel:SetAttribute("RBLXTerrainLODTier", isDynamicPackage and -1 or tiers[1])
