@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: MIT
 """Deterministic, ecological and collision-aware Roblox environment placement."""
-import copy
 import math
 
 from .biomes import BIOME_NAMES
@@ -490,6 +489,24 @@ def _propagate_fire_events(candidates):
     return {"ignitions": ignition_count, "spread": spread_count}
 
 
+def _ecological_survivor_ids(
+    candidates, collision_enabled, collision_margin,
+    ecology_years, seasonal_climate_variability, fire_return_interval_years,
+):
+    """Return the IDs that survive collision exclusion and the ecology snapshot."""
+    # _ecological_snapshot replaces top-level fields and adds temporary flags.
+    # Shallow copies isolate those changes without copying each position/normal list.
+    preview = [dict(item) for item in candidates]
+    if collision_enabled:
+        preview, _ = _collision_filter(preview, collision_margin)
+    survivors, _, _ = _ecological_snapshot(
+        preview, True, ecology_years,
+        seasonal_climate_variability=seasonal_climate_variability,
+        fire_return_interval_years=fire_return_interval_years,
+    )
+    return {item["id"] for item in survivors}
+
+
 def _ecological_snapshot(
     candidates, enabled, simulation_years,
     seasonal_climate_variability=0.35, fire_return_interval_years=60.0,
@@ -840,7 +857,14 @@ def build_environment_manifest(
     seedling_candidates = []
     seedling_generation_counts = []
     if ecology_enabled and seed_dispersal_enabled and max_seedlings_per_tile > 0:
-        seedling_parents = [item for item in emitted if item["category"] == "tree"]
+        surviving_source_ids = _ecological_survivor_ids(
+            emitted, collision_enabled, collision_margin, ecology_years,
+            seasonal_climate_variability, fire_return_interval_years,
+        )
+        seedling_parents = [
+            item for item in emitted
+            if item["category"] == "tree" and item["id"] in surviving_source_ids
+        ]
         occupied_seed_cells = set()
         for generation_index in range(1, seed_dispersal_generations + 1):
             remaining_budget = max_seedlings_per_tile - len(seedling_candidates)
@@ -866,19 +890,13 @@ def build_environment_manifest(
             # for the final manifest. This prevents dead/fire-killed seedlings
             # from producing later generations.
             generation_ids = {item["id"] for item in generation_candidates}
-            interaction_candidates = copy.deepcopy(emitted + seedling_candidates)
-            if collision_enabled:
-                interaction_candidates, _ = _collision_filter(
-                    interaction_candidates, collision_margin
-                )
-            preview_survivors, _, _ = _ecological_snapshot(
-                interaction_candidates, True, ecology_years,
-                seasonal_climate_variability=seasonal_climate_variability,
-                fire_return_interval_years=fire_return_interval_years,
+            surviving_ids = _ecological_survivor_ids(
+                emitted + seedling_candidates, collision_enabled, collision_margin,
+                ecology_years, seasonal_climate_variability, fire_return_interval_years,
             )
             surviving_generation_ids = {
-                item["id"] for item in preview_survivors
-                if item["id"] in generation_ids and item["category"] == "tree"
+                identifier for identifier in generation_ids
+                if identifier in surviving_ids
             }
             seedling_parents = [
                 item for item in generation_candidates

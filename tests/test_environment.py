@@ -7,6 +7,7 @@ from rblxterrain.environment import (
     _propagate_fire_events,
     _footprints_overlap,
     _generate_seed_dispersal_candidates,
+    _ecological_survivor_ids,
     asset_catalog_manifest,
     build_environment_manifest,
 )
