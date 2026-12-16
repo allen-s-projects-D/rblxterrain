@@ -188,7 +188,7 @@ class RBLX_OT_conform_curve_to_terrain(bpy.types.Operator):
         source_inverse=source.matrix_world.inverted()
         curve_inverse=curve.matrix_world.inverted()
         kind=curve.get("rblxterrain_curve_kind",settings.curve_kind)
-        offset=float(settings.curve_surface_offset_studs)
+        offset=(-float(settings.river_depth_studs) if kind == "RIVER" else float(settings.curve_surface_offset_studs))
         moved=0
         try:
             for spline in curve.data.splines:
