@@ -1,34 +1,44 @@
-# Terrain workflow for Legends of War
+# Legends of War terrain workflow
 
-## Suggested regional workflow
+## World and region strategy
 
-Generate separate terrain regions rather than forcing an entire enormous world into one dense mesh. Keep the same seed and world envelope for every tile, and set each tile origin to its world-space center. The procedural engine samples noise in shared world coordinates, so adjoining tile borders produce identical height samples. For the Japan campaign region, generate the main landmass at low-to-medium preview resolution, establish the large mountain-chain direction first, then increase resolution and erosion only after the macro silhouette is approved.
+The master region is 36,864 × 36,864 studs. Do not generate it as one dense Blender mesh. Generate low-resolution previews first, then export the production world as 4-stud heightmap tiles. Use one seed and one world envelope for all tiles; set every tile's world-space center in the origin fields.
 
-Useful starting points:
-- World envelope: 36864 studs for the current Legends of War master region.
-- World tile: 4096–8192 studs per side.
-- Tile origin: world-space center of each tile; neighboring 4096-stud tiles are offset by 4096 studs.
-- Preview: 129 or 257 samples.
-- Final region: 513 samples; use 1025 only for smaller, focused regions.
-- Seed: 42 as the known baseline seed.
-- Mountain range direction: align the angle to the intended NW–SE or NE–SW chain.
-- Hydraulic droplets: start at 0; add a few thousand for local channel erosion, then inspect.
-- River carving: keep the default low strength for broad drainage networks; raise the flow threshold to retain only major rivers.
-- Thermal passes: 2–8 for shoulder relaxation and talus.
+With the default 8,192-stud maximum tile setting, the 36,864-stud map is balanced into a 5 × 5 tile grid. Exporter tile dimensions are multiples of 4 studs and stay under 4096 pixels per image axis.
 
-## Large-scale landforms
+## Regional presets
 
-1. Set land coverage and continent scale to establish the coastline and broad mass.
-2. Set macro relief and domain warp to avoid circular or rectangular-looking noise blobs.
-3. Set mountain range direction and frequency to create connected ranges.
-4. Increase ridge scale for finer secondary ridges; adjust ridge sharpness for broader or narrower crests.
-5. Use valley definition to create separation between mountain systems.
-6. Adjust coastal shelf and edge falloff before spending time on fine detail.
+Use the built-in Legends of War profiles as starting points, not as finished hand-authored geography:
+
+- Snowy Mountains for the northwest alpine region.
+- Highlands for rolling elevated uplands and mountain shoulders.
+- River Valley for the starting region and central drainage basin.
+- Western Plains for broad low-relief grasslands.
+- Swamplands for wet lowlands.
+- Southern Coast for cliffs, beaches and coastal shelves.
+- Volcanic Ranges for high-contrast volcanic landforms.
+
+Use range direction to establish coherent connected mountain systems before changing fine detail. Keep the same seed when generating adjoining tiles.
+
+## Recommended stages
+
+1. Preview the full region at 129 or 257 samples.
+2. Establish continent shape, coast, great lake/valley basins and mountain-chain direction.
+3. Generate focused region meshes at 513–1025 samples for hand sculpting.
+4. Use sculpting to adjust shoulders and landmarks. The generator stores sculpt deltas separately and reapplies them when the same region is regenerated.
+5. Set the palette-driven Vertex Paint brush and paint biome materials. `RBLX_MaterialPaint` is preserved across regeneration and chunking.
+6. Use mesh chunking and the Roblox preflight checker for the mesh route.
+7. Export the tiled Roblox package. Import the L orientation fixture before production tiles.
+8. Import large tiles through Roblox's native Terrain heightmap/colormap workflow. Use the Studio companion for smaller regions that need direct voxel channels, water or experimental cave carving.
 
 ## Erosion
 
-Hydraulic erosion is a deterministic droplet approximation, not a physically complete watershed solver; it follows local downhill paths and deposits sediment where droplets stall. The optional D8 pass separately computes steepest-descent flow accumulation and carves a drainage network. Thermal erosion relaxes slopes using a talus threshold. These passes are configurable because high iteration counts can be expensive in pure Python.
+Hydraulic erosion follows local downhill paths and deposits sediment where droplets stall. D8 flow accumulation carves a drainage network. Thermal erosion relaxes steep slopes. For production-sized tiles, these effects are simulated on a coarse field and the broad-form erosion delta is transferred to the final sample grid; this keeps expensive droplet and watershed work bounded. It is a visual terrain approximation, not a full fluid simulation.
 
-## Roblox export
+## Performance
 
-The mesh output is a Blender mesh, not a Roblox voxel Terrain object. Export the 16-bit heightmap when preparing a heightfield import. Use the configured width/depth/height as the target stud dimensions in the downstream import step. Validate terrain resolution and memory budget in Roblox Studio before splitting or importing large regions.
+- Start with 129 or 257 samples for fast previews.
+- Generate the full-region mesh only at a resolution appropriate to the sculpting task.
+- Use 4-stud pixel sampling only for Roblox heightmap export.
+- Prefer default 8,192-stud export tiles. Use smaller tiles for direct voxel companion imports.
+- The direct Studio plugin stops before writing more than 30 million voxel cells in a tile.
