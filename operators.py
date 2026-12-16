@@ -6,8 +6,8 @@ from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_er
 from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 
 class RBLXTerrainSettings(bpy.types.PropertyGroup):
-    width: FloatProperty(name="World Width (studs)", default=4096, min=64, max=65536)
-    depth: FloatProperty(name="World Depth (studs)", default=4096, min=64, max=65536)
+    width: FloatProperty(name="World Width (studs)", default=36864, min=64, max=65536)
+    depth: FloatProperty(name="World Depth (studs)", default=36864, min=64, max=65536)
     world_span: FloatProperty(name="World Envelope (studs)", default=36864, min=64, max=262144)
     origin_x: FloatProperty(name="Tile Origin X", default=0, min=-131072, max=131072)
     origin_y: FloatProperty(name="Tile Origin Y", default=0, min=-131072, max=131072)
