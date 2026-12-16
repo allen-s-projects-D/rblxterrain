@@ -176,9 +176,13 @@ def write_material_colormap_from_fields(path, height_grid, slope_grid, palette):
     return {"width": width, "height": height, "bit_depth": 8, "color_type": "RGB"}
 
 def write_roblox_studio_instructions(path, width_studs, depth_studs, vertical_range_studs,
-                                     origin_x, origin_z, sea_level_y, tile_name):
+                                     origin_x, origin_z, sea_level_y, tile_name,
+                                     minimum_y=None, maximum_y=None):
     """Write explicit Terrain Editor Import selection and sea-level settings."""
-    center_y = sea_level_y + vertical_range_studs * 0.5
+    minimum_y = float(sea_level_y if minimum_y is None else minimum_y)
+    maximum_y = float(sea_level_y + vertical_range_studs if maximum_y is None else maximum_y)
+    selection_height = maximum_y - minimum_y
+    center_y = (minimum_y + maximum_y) * 0.5
     content = [
         "RBLX TERRAIN STUDIO - ROBLOX STUDIO IMPORT",
         "Tile: " + str(tile_name),
@@ -189,15 +193,15 @@ def write_roblox_studio_instructions(path, width_studs, depth_studs, vertical_ra
         "",
         "Enter these values in the Terrain Editor selection settings:",
         "Selection Size X: %.3f" % width_studs,
-        "Selection Size Y: %.3f" % vertical_range_studs,
+        "Selection Size Y: %.3f" % selection_height,
         "Selection Size Z: %.3f" % depth_studs,
         "Selection Position X: %.3f" % origin_x,
         "Selection Position Y: %.3f" % center_y,
         "Selection Position Z: %.3f" % origin_z,
         "",
         "Height mapping:",
-        "Black = %.3f studs (sea-level baseline)" % sea_level_y,
-        "White = %.3f studs" % (sea_level_y + vertical_range_studs),
+        "Black = %.3f studs (bottom of the imported elevation range)" % minimum_y,
+        "White = %.3f studs (top of the imported elevation range)" % maximum_y,
         "Sea Level Y: %.3f studs" % sea_level_y,
         "",
         "Sampling: 1 pixel = 4 x 4 studs (one Roblox terrain voxel per pixel).",
