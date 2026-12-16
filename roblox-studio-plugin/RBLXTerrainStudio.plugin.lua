@@ -22,9 +22,9 @@ local widgetInfo = DockWidgetPluginGuiInfo.new(
     false,
     true,
     440,
-    680,
+    790,
     340,
-    500
+    560
 )
 local widget = plugin:CreateDockWidgetPluginGui("RBLXTerrainStudioWidget", widgetInfo)
 widget.Title = "RBLX Terrain Studio"
@@ -109,8 +109,8 @@ local function makeInput(labelText, defaultText, order)
 end
 
 local helpLabel = makeLabel(
-    "Load the six terrain files from one tile: Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json. Optionally include Instances.json to place trees, rocks and vegetation from ServerStorage/RBLXTerrainAssets.",
-    112,
+    "Load the six terrain files from one tile: Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json. Optionally include Instances.json for environment placement. Generate missing primitive starter assets or supply custom templates in ServerStorage/RBLXTerrainAssets.",
+    124,
     1
 )
 local importButton = makeButton("1. Select tile package files", 2)
@@ -122,7 +122,8 @@ local cancelButton = makeButton("Cancel current import", 7)
 cancelButton.BackgroundColor3 = Color3.fromRGB(115, 66, 58)
 local environmentButton = makeButton("3. Place environment instances", 8)
 environmentButton.Active = false
-local statusLabel = makeLabel("No tile loaded.", 64, 9)
+local generateAssetsButton = makeButton("4. Generate missing starter assets", 9)
+local statusLabel = makeLabel("No tile loaded.", 64, 10)
 
 local imported = nil
 local cancelRequested = false
@@ -277,7 +278,8 @@ local function prepareFiles(files)
     local environment = nil
     if instancesBytes then
         environment = decodeJson(instancesBytes, "Instances.json")
-        if tonumber(environment.format_version) ~= 1 or
+        local environmentVersion = tonumber(environment.format_version)
+        if (environmentVersion ~= 1 and environmentVersion ~= 2) or
             type(environment.instances) ~= "table" or
             type(environment.tile) ~= "table" or
             type(environment.generation) ~= "table" or
@@ -288,6 +290,19 @@ local function prepareFiles(files)
         end
         if #environment.instances > 50000 then
             error("Instances.json exceeds the Studio companion limit of 50,000 placements per tile")
+        end
+        if environmentVersion == 2 then
+            local collision = environment.generation.collision
+            local ecology = environment.generation.ecology
+            local lod = environment.generation.lod
+            local margin = type(collision) == "table" and tonumber(collision.margin_studs) or nil
+            local years = type(ecology) == "table" and tonumber(ecology.simulation_years) or nil
+            if type(collision) ~= "table" or type(ecology) ~= "table" or type(lod) ~= "table" or
+                type(collision.enabled) ~= "boolean" or type(ecology.enabled) ~= "boolean" or
+                type(lod.enabled) ~= "boolean" or not margin or margin < 0 or margin > 8 or
+                not years or years < 0 or years > 300 or years % 1 ~= 0 then
+                error("Instances.json v2 has invalid collision, ecology or LOD settings")
+            end
         end
         local tile = environment.tile
         local tileOriginX = tonumber(metadata.tile_origin_x_studs)
@@ -351,6 +366,25 @@ local function prepareFiles(files)
                 placement.yaw_radians == math.huge or placement.yaw_radians == -math.huge or
                 type(placement.scale) ~= "number" or placement.scale < 0.25 or placement.scale > 2.5 then
                 error("Instances.json contains an invalid scale or yaw")
+            end
+            if environmentVersion == 2 then
+                local radius = tonumber(placement.collision_radius_studs)
+                local ecology = placement.ecology
+                if not radius or radius ~= radius or radius == math.huge or radius == -math.huge or
+                    radius <= 0 or radius > 64 or type(ecology) ~= "table" then
+                    error("Instances.json v2 placement is missing valid collision or ecology metadata")
+                end
+                for _, field in ipairs({"age_years", "growth", "health", "biomass", "shade"}) do
+                    local value = tonumber(ecology[field])
+                    if not value or value ~= value or value == math.huge or value == -math.huge then
+                        error("Instances.json contains invalid ecology metadata at placement " .. tostring(index))
+                    end
+                end
+                if ecology.age_years < 0 or ecology.age_years > 300 or ecology.age_years % 1 ~= 0 or
+                    ecology.growth < 0 or ecology.growth > 1 or ecology.health < 0 or ecology.health > 1 or
+                    ecology.biomass < 0 or ecology.biomass > 1 or ecology.shade < 0 or ecology.shade > 1 then
+                    error("Instances.json contains out-of-range ecology metadata at placement " .. tostring(index))
+                end
             end
         end
     end
@@ -1237,8 +1271,26 @@ local function placeEnvironmentInstances(data)
         local target = environmentPlacementCFrame(placement)
         if clone:IsA("Model") then
             clone:ScaleTo(scale)
+            local lod = manifest.generation.lod
+            if lod and lod.enabled and workspace.StreamingEnabled then
+                pcall(function()
+                    clone.LevelOfDetail = Enum.ModelLevelOfDetail.SLIM
+                end)
+            end
         else
             clone.Size = clone.Size * scale
+        end
+        for _, part in ipairs(clone:GetDescendants()) do
+            if part:IsA("MeshPart") then
+                pcall(function()
+                    part.RenderFidelity = Enum.RenderFidelity.Automatic
+                end)
+            end
+        end
+        if clone:IsA("MeshPart") then
+            pcall(function()
+                clone.RenderFidelity = Enum.RenderFidelity.Automatic
+            end)
         end
         clone:PivotTo(target)
         clone:SetAttribute("RBLXTerrainGenerated", true)
@@ -1246,6 +1298,16 @@ local function placeEnvironmentInstances(data)
         clone:SetAttribute("RBLXTerrainCategory", placement.category)
         clone:SetAttribute("RBLXTerrainBiome", tostring(placement.biome or "UNKNOWN"))
         clone:SetAttribute("RBLXTerrainPlacementId", placement.id)
+        if placement.ecology then
+            clone:SetAttribute("RBLXTerrainAgeYears", placement.ecology.age_years)
+            clone:SetAttribute("RBLXTerrainGrowth", placement.ecology.growth)
+            clone:SetAttribute("RBLXTerrainHealth", placement.ecology.health)
+            clone:SetAttribute("RBLXTerrainBiomass", placement.ecology.biomass)
+            clone:SetAttribute("RBLXTerrainShade", placement.ecology.shade)
+        end
+        if placement.collision_radius_studs then
+            clone:SetAttribute("RBLXTerrainCollisionRadiusStuds", placement.collision_radius_studs)
+        end
         clone.Parent = tileFolder
         placed += 1
         environmentWriteCount += 1
@@ -1268,6 +1330,203 @@ local function placeEnvironmentInstances(data)
     end
 end
 
+
+local STARTER_ASSET_PRESETS = {
+    tree_deciduous = {kind="tree", radius=7.0, height=22, color=Color3.fromRGB(67,115,54)},
+    tree_pine = {kind="pine", radius=6.0, height=25, color=Color3.fromRGB(48,91,62)},
+    tree_tropical = {kind="tropical", radius=8.0, height=24, color=Color3.fromRGB(38,128,73)},
+    tree_willow = {kind="willow", radius=7.5, height=20, color=Color3.fromRGB(113,145,75)},
+    tree_dead = {kind="dead", radius=5.0, height=18, color=Color3.fromRGB(88,75,62)},
+    rock_boulder = {kind="rock", radius=4.0, color=Color3.fromRGB(105,108,111)},
+    rock_basalt = {kind="rock", radius=4.2, color=Color3.fromRGB(52,59,66)},
+    rock_scree = {kind="scree", radius=2.2, color=Color3.fromRGB(127,126,120)},
+    rock_sandstone = {kind="rock", radius=4.5, color=Color3.fromRGB(156,111,79)},
+    vegetation_bush = {kind="bush", radius=2.3, color=Color3.fromRGB(70,117,57)},
+    vegetation_fern = {kind="fern", radius=1.7, color=Color3.fromRGB(60,132,73)},
+    vegetation_reeds = {kind="reeds", radius=1.6, color=Color3.fromRGB(128,139,70)},
+    vegetation_grass = {kind="grass", radius=1.3, color=Color3.fromRGB(95,141,65)},
+    vegetation_cactus = {kind="cactus", radius=1.8, color=Color3.fromRGB(51,119,82)},
+    vegetation_tropical = {kind="bush", radius=2.1, color=Color3.fromRGB(44,137,82)},
+    vegetation_alpine = {kind="bush", radius=1.8, color=Color3.fromRGB(118,132,91)},
+    vegetation_volcanic = {kind="bush", radius=1.6, color=Color3.fromRGB(100,91,71)},
+}
+
+local function addStarterPart(model, name, size, cframe, color, material, shape, canCollide)
+    local part = Instance.new("Part")
+    part.Name = name
+    part.Size = size
+    part.CFrame = cframe
+    part.Color = color
+    part.Material = material
+    part.Shape = shape
+    part.Anchored = true
+    part.CanCollide = canCollide == true
+    part.CanTouch = false
+    part.CanQuery = canCollide == true
+    part.TopSurface = Enum.SurfaceType.Smooth
+    part.BottomSurface = Enum.SurfaceType.Smooth
+    part.Parent = model
+    return part
+end
+
+local function addLeaf(model, name, position, size, color)
+    addStarterPart(model, name, size, CFrame.new(position), color,
+        Enum.Material.Grass, Enum.PartType.Ball, false)
+end
+
+local function buildStarterAsset(assetKey, preset)
+    local model = Instance.new("Model")
+    model.Name = assetKey
+    model.Archivable = true
+    model:SetAttribute("RBLXTerrainGeneratedAsset", true)
+    model:SetAttribute("RBLXTerrainAssetKey", assetKey)
+    model:SetAttribute("RBLXTerrainAssetVersion", 1)
+    model:SetAttribute("RBLXTerrainCollisionRadiusStuds", preset.radius)
+    local pivot = addStarterPart(model, "GroundPivot", Vector3.new(0.2,0.2,0.2),
+        CFrame.new(), Color3.new(1,1,1), Enum.Material.SmoothPlastic,
+        Enum.PartType.Block, false)
+    pivot.Transparency = 1
+    model.PrimaryPart = pivot
+
+    if preset.kind == "tree" or preset.kind == "pine" or preset.kind == "tropical" or
+        preset.kind == "willow" or preset.kind == "dead" then
+        local height = preset.height
+        addStarterPart(model, "Trunk", Vector3.new(1.2,height,1.2),
+            CFrame.new(0,height*0.5,0), Color3.fromRGB(103,76,51),
+            Enum.Material.Wood, Enum.PartType.Block, true)
+        if preset.kind == "pine" then
+            for tier = 1, 4 do
+                local y = height * (0.30 + tier * 0.15)
+                local width = 11 * (1 - tier * 0.17)
+                addLeaf(model, "NeedleCanopy" .. tostring(tier), Vector3.new(0,y,0),
+                    Vector3.new(width,height*0.32,width), preset.color)
+            end
+        elseif preset.kind == "tropical" then
+            addLeaf(model, "CrownCenter", Vector3.new(0,height*0.84,0), Vector3.new(13,6,12), preset.color)
+            for index = 1, 5 do
+                local angle = index * math.pi * 2 / 5
+                addLeaf(model, "Crown" .. tostring(index),
+                    Vector3.new(math.cos(angle)*5,height*0.78,math.sin(angle)*5),
+                    Vector3.new(8,5,8), preset.color)
+            end
+        elseif preset.kind == "willow" then
+            addLeaf(model, "CrownCenter", Vector3.new(0,height*0.82,0), Vector3.new(11,5,10), preset.color)
+            for index = 1, 6 do
+                local angle = index * math.pi / 3
+                addLeaf(model, "DroopingCanopy" .. tostring(index),
+                    Vector3.new(math.cos(angle)*5,height*0.61,math.sin(angle)*5),
+                    Vector3.new(5,10,5), preset.color)
+            end
+        elseif preset.kind == "dead" then
+            for index = 1, 4 do
+                local sign = index % 2 == 0 and 1 or -1
+                addStarterPart(model, "DeadBranch" .. tostring(index), Vector3.new(0.55,8,0.55),
+                    CFrame.new(sign*2.8,height*(0.48+index*0.09),0) * CFrame.Angles(0,0,sign*0.46),
+                    Color3.fromRGB(88,69,51), Enum.Material.Wood, Enum.PartType.Block, true)
+            end
+        else
+            addLeaf(model, "CanopyCenter", Vector3.new(0,height*0.83,0), Vector3.new(10,9,10), preset.color)
+            addLeaf(model, "CanopyLeft", Vector3.new(-4.2,height*0.74,0.5), Vector3.new(7,7,7), preset.color)
+            addLeaf(model, "CanopyRight", Vector3.new(4,height*0.76,-0.3), Vector3.new(7,7,7), preset.color)
+        end
+    elseif preset.kind == "rock" or preset.kind == "scree" then
+        local size = preset.kind == "scree" and 3.4 or 7.5
+        for index = 1, 4 do
+            local angle = index * math.pi * 0.5
+            local offset = preset.kind == "scree" and 1.3 or 1.5
+            addStarterPart(model, "RockMass" .. tostring(index),
+                Vector3.new(size*(0.8+index*0.07),size*(0.65+index*0.04),size*(0.75+index*0.05)),
+                CFrame.new(math.cos(angle)*offset,size*0.38,math.sin(angle)*offset)
+                    * CFrame.Angles(index*0.17,angle,index*0.11),
+                preset.color, Enum.Material.Rock, Enum.PartType.Ball, true)
+        end
+    elseif preset.kind == "cactus" then
+        addStarterPart(model, "CactusBody", Vector3.new(1.4,7,1.4),
+            CFrame.new(0,3.5,0), preset.color, Enum.Material.Grass, Enum.PartType.Block, true)
+        addStarterPart(model, "CactusArmLeft", Vector3.new(0.8,2.4,0.8),
+            CFrame.new(-1.1,3.4,0), preset.color, Enum.Material.Grass, Enum.PartType.Block, false)
+        addStarterPart(model, "CactusArmRight", Vector3.new(0.8,2.6,0.8),
+            CFrame.new(1.1,4.3,0), preset.color, Enum.Material.Grass, Enum.PartType.Block, false)
+    else
+        local count = preset.kind == "reeds" and 8
+            or ((preset.kind == "grass" or preset.kind == "fern") and 7 or 5)
+        for index = 1, count do
+            local angle = index * math.pi * (3 - math.sqrt(5))
+            local radius = preset.radius * 0.72
+            local height = preset.kind == "reeds" and (4 + index % 4) or (2.2 + index % 3 * 0.45)
+            local x, z = math.cos(angle)*radius, math.sin(angle)*radius
+            if preset.kind == "grass" or preset.kind == "reeds" then
+                addStarterPart(model, "Blade" .. tostring(index), Vector3.new(0.22,height,0.22),
+                    CFrame.new(x,height*0.5,z), preset.color, Enum.Material.Grass, Enum.PartType.Block, false)
+            else
+                addLeaf(model, "LeafClump" .. tostring(index), Vector3.new(x,height*0.4,z),
+                    Vector3.new(2.8,1.8,2.8), preset.color)
+            end
+        end
+    end
+    pcall(function()
+        model.LevelOfDetail = Enum.ModelLevelOfDetail.SLIM
+    end)
+    return model
+end
+
+local function generateMissingStarterAssets()
+    if importing then
+        return
+    end
+    local assetFolder = ServerStorage:FindFirstChild("RBLXTerrainAssets")
+    if assetFolder and not assetFolder:IsA("Folder") then
+        setStatus("ServerStorage/RBLXTerrainAssets exists but is not a Folder. Nothing was generated.")
+        return
+    end
+    local recording = ChangeHistoryService:TryBeginRecording(
+        "RBLXTerrainEnvironmentAssetGeneration",
+        "Generate RBLX Terrain Starter Environment Assets"
+    )
+    if not recording then
+        setStatus("Could not start an Undo recording. No starter assets were generated.")
+        return
+    end
+    local created, skipped, writes = 0, 0, 0
+    local ok, err = pcall(function()
+        if not assetFolder then
+            assetFolder = Instance.new("Folder")
+            assetFolder.Name = "RBLXTerrainAssets"
+            assetFolder.Parent = ServerStorage
+            writes += 1
+        end
+        for assetKey, preset in pairs(STARTER_ASSET_PRESETS) do
+            if assetFolder:FindFirstChild(assetKey) then
+                skipped += 1
+            else
+                local model = buildStarterAsset(assetKey, preset)
+                model.Parent = assetFolder
+                created += 1
+                writes += 1
+            end
+        end
+    end)
+    local finishOperation = writes > 0
+        and Enum.FinishRecordingOperation.Commit
+        or Enum.FinishRecordingOperation.Cancel
+    local finishOk, finishError = pcall(function()
+        ChangeHistoryService:FinishRecording(recording, finishOperation)
+    end)
+    if not finishOk then
+        setStatus("Starter assets were generated, but Studio could not finalize Undo: " .. tostring(finishError))
+    elseif not ok then
+        setStatus("Starter asset generation failed after " .. tostring(created) .. " Models: " .. tostring(err) ..
+            ". One Studio Undo reverts partial changes.")
+    else
+        setStatus(string.format(
+            "Generated %d starter Models; preserved %d existing templates. Replace the primitive placeholders with custom meshes and textures when ready.",
+            created, skipped
+        ))
+    end
+end
+
+generateAssetsButton.Activated:Connect(generateMissingStarterAssets)
+
 environmentButton.Activated:Connect(function()
     if importing then
         return
@@ -1280,9 +1539,11 @@ environmentButton.Activated:Connect(function()
     cancelRequested = false
     importCancelled = false
     environmentWriteCount = 0
+    generateAssetsButton.Active = false
     importButton.Active = false
     buildButton.Active = false
     environmentButton.Active = false
+    generateAssetsButton.Active = false
     local recording = ChangeHistoryService:TryBeginRecording(
         "RBLXTerrainStudioEnvironmentImport",
         "Place RBLX Terrain Environment Instances"
@@ -1292,6 +1553,7 @@ environmentButton.Activated:Connect(function()
         importButton.Active = true
         buildButton.Active = true
         environmentButton.Active = true
+        generateAssetsButton.Active = true
         setStatus("Could not start a Studio undo recording. No environment instances were placed.")
         return
     end
@@ -1312,6 +1574,7 @@ environmentButton.Activated:Connect(function()
     importButton.Active = true
     buildButton.Active = true
     environmentButton.Active = imported ~= nil and imported.environment ~= nil
+    generateAssetsButton.Active = true
 end)
 
 importButton.Activated:Connect(function()
