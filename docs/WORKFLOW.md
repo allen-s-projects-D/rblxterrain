@@ -27,12 +27,20 @@ Use range direction to establish coherent connected mountain systems before chan
 3. Generate focused region meshes at 513–1025 samples for hand sculpting.
 4. Use the cursor-centered deformation brush or Blender sculpting to raise, lower, smooth and flatten local terrain. The generator stores sculpt deltas separately and reapplies them when the same region is regenerated.
 5. For building pads, road cut/fill, river channels or erosion across tile edges, select every adjoining generated tile that should participate. The selected tiles must make one complete rectangular sample mosaic and must not be Roblox mesh chunks.
-6. Place the 3D cursor at settlement/building locations and use the building-pad operator. Draw Bézier or Poly road/river curves, style them from the selected palette, conform them to terrain if needed, then apply the curve to cut/fill roads or carve river beds.
+6. Place the 3D cursor at settlement/building locations and use the building-pad operator. Draw Bézier or Poly road/river curves, style them from the selected palette, conform them to terrain if needed, then apply the curve. Roads use a maximum longitudinal grade and vertical-curve length to fit a smooth cut/fill profile between both path endpoints. Rivers use the configured discharge and Manning roughness to route water through channel reaches while sediment is eroded, transported and deposited.
 7. Use **Run Connected Erosion** on the selected tile mosaic to run hydraulic, D8 drainage and thermal passes across tile boundaries. Do not run erosion independently on adjoining tiles when continuous drainage is required.
 8. Set the palette-driven Vertex Paint brush and paint biome materials. `RBLX_MaterialPaint` is preserved across regeneration and chunking.
 9. Use mesh chunking and the Roblox preflight checker for the mesh route.
 10. Export the tiled Roblox package. Import the L orientation fixture before production tiles.
 11. Import large tiles through Roblox's native Terrain heightmap/colormap workflow. Use the Studio companion for smaller regions that need direct voxel channels, water or experimental cave carving.
+
+## Road grades and river flow
+
+Road Maximum Road Grade caps the longitudinal grade between sampled stations. Vertical Curve Length controls how far the design profile blends terrain elevations around grade changes. Both route endpoint elevations are retained as tie-ins; the road operator refuses a route whose endpoint-to-endpoint elevation difference is infeasible at the selected grade.
+
+River discharge is specified in cubic meters per second. The reach solver converts Roblox studs to meters (0.28 m per stud), routes stored water downstream using Manning channel capacity and the configured roughness, then moves sediment according to a slope-dependent transport capacity. Bed erosion and deposition are rate-limited in meters per hour. The operator stores water and sediment totals on the curve object as rblxterrain_river_* properties for inspection.
+
+The river model is a deterministic 1D reach approximation. It accounts for reach water storage, outlet flow, sediment transport, channel-bed erosion and deposition; it is not a full 2D free-surface model and does not generate visible water geometry.
 
 ## Erosion
 
