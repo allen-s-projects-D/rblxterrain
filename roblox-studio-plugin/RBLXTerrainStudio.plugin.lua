@@ -122,7 +122,7 @@ local function makeInput(labelText, defaultText, order)
 end
 
 local helpLabel = makeLabel(
-    "Load the six terrain files from one tile: Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json. Optionally include Instances.json for environment placement. Generate missing primitive starter assets or supply custom templates in ServerStorage/RBLXTerrainAssets.",
+    "Load one tile's terrain package: Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json. Optionally include Instances.json for environment placement. Generate parametric reference templates or supply authored production Models/BaseParts in ServerStorage/RBLXTerrainAssets.",
     124,
     1
 )
@@ -2484,7 +2484,9 @@ local function buildStarterAsset(assetKey, preset)
     model.Archivable = true
     model:SetAttribute("RBLXTerrainGeneratedAsset", true)
     model:SetAttribute("RBLXTerrainAssetKey", assetKey)
-    model:SetAttribute("RBLXTerrainAssetVersion", 1)
+    model:SetAttribute("RBLXTerrainAssetVersion", 2)
+    model:SetAttribute("RBLXTerrainAssetStyle", "ParametricReference")
+    model:SetAttribute("RBLXTerrainLODPolicy", "RobloxSLIM")
     model:SetAttribute("RBLXTerrainCollisionRadiusStuds", preset.radius)
     local pivot = addStarterPart(model, "GroundPivot", Vector3.new(0.2,0.2,0.2),
         CFrame.new(), Color3.new(1,1,1), Enum.Material.SmoothPlastic,
@@ -2492,85 +2494,197 @@ local function buildStarterAsset(assetKey, preset)
     pivot.Transparency = 1
     model.PrimaryPart = pivot
 
+    local function shade(factor)
+        local target = factor >= 0
+            and Color3.fromRGB(190, 205, 150)
+            or Color3.fromRGB(30, 44, 28)
+        return preset.color:Lerp(target, math.min(0.24, math.abs(factor)))
+    end
+    local function leaf(name, position, size, yaw, pitch)
+        return addStarterPart(
+            model, name, size,
+            CFrame.new(position) * CFrame.Angles(pitch or 0, yaw or 0, 0),
+            shade((#name % 5 - 2) * 0.045),
+            Enum.Material.Grass, Enum.PartType.Ball, false
+        )
+    end
+    local function trunkSegment(name, width, height, y, lean, tint)
+        return addStarterPart(
+            model, name, Vector3.new(width, height, width),
+            CFrame.new(0, y, 0) * CFrame.Angles(0, 0, lean or 0),
+            Color3.fromRGB(103 + tint, 76 + tint, 51 + tint),
+            Enum.Material.Wood, Enum.PartType.Block, true
+        )
+    end
+    local function branch(name, angle, y, length, rise, thickness)
+        local middle = Vector3.new(
+            math.cos(angle) * length * 0.5, y + rise * 0.5,
+            math.sin(angle) * length * 0.5
+        )
+        local part = addStarterPart(
+            model, name, Vector3.new(thickness, length, thickness),
+            CFrame.new(middle) * CFrame.Angles(
+                -math.sin(angle) * 0.28, 0,
+                math.cos(angle) * 0.28
+            ),
+            Color3.fromRGB(111, 81, 54), Enum.Material.Wood,
+            Enum.PartType.Block, false
+        )
+        return part
+    end
+
     if preset.kind == "tree" or preset.kind == "pine" or preset.kind == "tropical" or
         preset.kind == "willow" or preset.kind == "dead" then
         local height = preset.height
-        addStarterPart(model, "Trunk", Vector3.new(1.2,height,1.2),
-            CFrame.new(0,height*0.5,0), Color3.fromRGB(103,76,51),
-            Enum.Material.Wood, Enum.PartType.Block, true)
+        local segmentHeight = height / 4
+        for segment = 1, 4 do
+            local width = 1.8 - segment * 0.22
+            trunkSegment(
+                "TrunkSegment" .. tostring(segment), width, segmentHeight + 0.25,
+                segmentHeight * (segment - 0.5),
+                (segment % 2 == 0 and 1 or -1) * 0.018, (segment - 2) * 2
+            )
+        end
         if preset.kind == "pine" then
-            for tier = 1, 4 do
-                local y = height * (0.30 + tier * 0.15)
-                local width = 11 * (1 - tier * 0.17)
-                addLeaf(model, "NeedleCanopy" .. tostring(tier), Vector3.new(0,y,0),
-                    Vector3.new(width,height*0.32,width), preset.color)
+            for tier = 1, 5 do
+                local y = height * (0.26 + tier * 0.135)
+                local radius = 6.1 * (1 - tier * 0.145)
+                leaf("NeedleCore" .. tier, Vector3.new(0, y, 0),
+                    Vector3.new(radius * 1.5, height * 0.23, radius * 1.5),
+                    tier * 0.17, 0)
+                for index = 1, 7 do
+                    local angle = (index - 1) * math.pi * 2 / 7 + tier * 0.21
+                    leaf("NeedleCluster" .. tier .. "_" .. index,
+                        Vector3.new(math.cos(angle) * radius * 0.56, y - height * 0.025,
+                            math.sin(angle) * radius * 0.56),
+                        Vector3.new(radius * 0.85, height * 0.19, radius * 0.85),
+                        angle, 0)
+                end
             end
         elseif preset.kind == "tropical" then
-            addLeaf(model, "CrownCenter", Vector3.new(0,height*0.84,0), Vector3.new(13,6,12), preset.color)
-            for index = 1, 5 do
-                local angle = index * math.pi * 2 / 5
-                addLeaf(model, "Crown" .. tostring(index),
-                    Vector3.new(math.cos(angle)*5,height*0.78,math.sin(angle)*5),
-                    Vector3.new(8,5,8), preset.color)
+            leaf("PalmCrownHeart", Vector3.new(0,height*0.91,0), Vector3.new(3.2,3.2,3.2), 0, 0)
+            for frond = 1, 9 do
+                local angle = (frond - 1) * math.pi * 2 / 9
+                local length = 7.0 + (frond % 3) * 0.8
+                for segment = 1, 3 do
+                    local t = segment / 3
+                    local distance = length * t * 0.5
+                    local y = height * 0.88 - t * (2.0 + (frond % 2))
+                    leaf("PalmFrond" .. frond .. "_" .. segment,
+                        Vector3.new(math.cos(angle) * distance, y, math.sin(angle) * distance),
+                        Vector3.new(4.4 * (1 - t * 0.34), 0.85, 2.0 * (1 - t * 0.2)),
+                        angle, 0.18 * t)
+                end
             end
         elseif preset.kind == "willow" then
-            addLeaf(model, "CrownCenter", Vector3.new(0,height*0.82,0), Vector3.new(11,5,10), preset.color)
-            for index = 1, 6 do
-                local angle = index * math.pi / 3
-                addLeaf(model, "DroopingCanopy" .. tostring(index),
-                    Vector3.new(math.cos(angle)*5,height*0.61,math.sin(angle)*5),
-                    Vector3.new(5,10,5), preset.color)
+            leaf("WillowCrownCore", Vector3.new(0,height*0.84,0), Vector3.new(8,5,8), 0, 0)
+            for branchIndex = 1, 12 do
+                local angle = (branchIndex - 1) * math.pi / 6
+                local radius = 5.5 + (branchIndex % 3) * 0.45
+                for segment = 1, 3 do
+                    local t = segment / 3
+                    leaf("WillowTendril" .. branchIndex .. "_" .. segment,
+                        Vector3.new(math.cos(angle) * radius, height * (0.76 - t * 0.31),
+                            math.sin(angle) * radius),
+                        Vector3.new(2.3, 4.0 + t * 1.7, 2.1),
+                        angle, 0.12 * t)
+                end
             end
         elseif preset.kind == "dead" then
-            for index = 1, 4 do
-                local sign = index % 2 == 0 and 1 or -1
-                addStarterPart(model, "DeadBranch" .. tostring(index), Vector3.new(0.55,8,0.55),
-                    CFrame.new(sign*2.8,height*(0.48+index*0.09),0) * CFrame.Angles(0,0,sign*0.46),
-                    Color3.fromRGB(88,69,51), Enum.Material.Wood, Enum.PartType.Block, true)
+            for index = 1, 7 do
+                local angle = (index - 1) * math.pi * 2 / 7
+                branch("DeadBranch" .. index, angle,
+                    height * (0.44 + (index % 3) * 0.09),
+                    5.0 + (index % 3), 2.5 + (index % 2) * 1.6, 0.55)
+            end
+            for index = 1, 3 do
+                addStarterPart(model, "BrokenCrown" .. index,
+                    Vector3.new(0.45, 4.0 + index, 0.45),
+                    CFrame.new((index - 2) * 1.2, height * 0.87, 0)
+                        * CFrame.Angles(0, 0, (index - 2) * 0.24),
+                    Color3.fromRGB(91, 68, 49), Enum.Material.Wood,
+                    Enum.PartType.Block, false)
             end
         else
-            addLeaf(model, "CanopyCenter", Vector3.new(0,height*0.83,0), Vector3.new(10,9,10), preset.color)
-            addLeaf(model, "CanopyLeft", Vector3.new(-4.2,height*0.74,0.5), Vector3.new(7,7,7), preset.color)
-            addLeaf(model, "CanopyRight", Vector3.new(4,height*0.76,-0.3), Vector3.new(7,7,7), preset.color)
+            for branchIndex = 1, 7 do
+                local angle = (branchIndex - 1) * math.pi * 2 / 7
+                branch("CrownBranch" .. branchIndex, angle,
+                    height * (0.62 + (branchIndex % 3) * 0.055),
+                    4.2 + (branchIndex % 3) * 0.55, 1.8, 0.55)
+            end
+            leaf("BroadleafCrownCore", Vector3.new(0,height*0.84,0),
+                Vector3.new(8.5,8.5,8.5), 0, 0)
+            for index = 1, 18 do
+                local angle = (index - 1) * math.pi * (3 - math.sqrt(5))
+                local radial = 3.0 + (index % 4) * 0.82
+                local vertical = height * (0.75 + (index % 5) * 0.035)
+                leaf("BroadleafCluster" .. index,
+                    Vector3.new(math.cos(angle) * radial, vertical, math.sin(angle) * radial),
+                    Vector3.new(4.2 + (index % 3) * 0.8,
+                        4.0 + (index % 4) * 0.6, 4.2 + (index % 2) * 0.6),
+                    angle, 0.06 * (index % 3))
+            end
         end
     elseif preset.kind == "rock" or preset.kind == "scree" then
         local size = preset.kind == "scree" and 3.4 or 7.5
-        for index = 1, 4 do
-            local angle = index * math.pi * 0.5
-            local offset = preset.kind == "scree" and 1.3 or 1.5
+        for index = 1, 7 do
+            local angle = (index - 1) * math.pi * 2 / 7
+            local offset = preset.kind == "scree" and 1.6 or 1.8
+            local massSize = size * (0.58 + (index % 4) * 0.13)
             addStarterPart(model, "RockMass" .. tostring(index),
-                Vector3.new(size*(0.8+index*0.07),size*(0.65+index*0.04),size*(0.75+index*0.05)),
-                CFrame.new(math.cos(angle)*offset,size*0.38,math.sin(angle)*offset)
-                    * CFrame.Angles(index*0.17,angle,index*0.11),
-                preset.color, Enum.Material.Rock, Enum.PartType.Ball, true)
+                Vector3.new(massSize, massSize * (0.58 + (index % 3) * 0.08), massSize * 0.84),
+                CFrame.new(math.cos(angle) * offset, size * (0.28 + (index % 3) * 0.055),
+                    math.sin(angle) * offset)
+                    * CFrame.Angles(index * 0.13, angle, index * 0.09),
+                preset.color, Enum.Material.Rock,
+                index % 2 == 0 and Enum.PartType.Wedge or Enum.PartType.Ball, true)
         end
+        addStarterPart(model, "RockCrest", Vector3.new(size * 0.72, size * 0.45, size * 0.72),
+            CFrame.new(0, size * 0.72, 0) * CFrame.Angles(0.2, 0.4, -0.12),
+            shade(-0.08), Enum.Material.Rock, Enum.PartType.Wedge, true)
     elseif preset.kind == "cactus" then
-        addStarterPart(model, "CactusBody", Vector3.new(1.4,7,1.4),
-            CFrame.new(0,3.5,0), preset.color, Enum.Material.Grass, Enum.PartType.Block, true)
-        addStarterPart(model, "CactusArmLeft", Vector3.new(0.8,2.4,0.8),
-            CFrame.new(-1.1,3.4,0), preset.color, Enum.Material.Grass, Enum.PartType.Block, false)
-        addStarterPart(model, "CactusArmRight", Vector3.new(0.8,2.6,0.8),
-            CFrame.new(1.1,4.3,0), preset.color, Enum.Material.Grass, Enum.PartType.Block, false)
+        addStarterPart(model, "CactusBody", Vector3.new(1.8,8.5,1.8),
+            CFrame.new(0,4.25,0), preset.color, Enum.Material.Grass, Enum.PartType.Cylinder, true)
+        for index = 1, 2 do
+            local x = index == 1 and -1.25 or 1.25
+            local y = index == 1 and 3.5 or 4.5
+            local sign = index == 1 and -1 or 1
+            addStarterPart(model, "CactusArmStem" .. index, Vector3.new(0.8,3.2,0.8),
+                CFrame.new(x,y,0) * CFrame.Angles(0,0,sign * 0.14),
+                preset.color, Enum.Material.Grass, Enum.PartType.Cylinder, false)
+            addStarterPart(model, "CactusArmTip" .. index, Vector3.new(0.8,2.1,0.8),
+                CFrame.new(x + sign*0.6,y + 1.6,0) * CFrame.Angles(0,0,-sign*0.08),
+                preset.color, Enum.Material.Grass, Enum.PartType.Cylinder, false)
+        end
     else
-        local count = preset.kind == "reeds" and 8
-            or ((preset.kind == "grass" or preset.kind == "fern") and 7 or 5)
+        local count = preset.kind == "reeds" and 13
+            or ((preset.kind == "grass" or preset.kind == "fern") and 12 or 10)
         for index = 1, count do
-            local angle = index * math.pi * (3 - math.sqrt(5))
-            local radius = preset.radius * 0.72
-            local height = preset.kind == "reeds" and (4 + index % 4) or (2.2 + index % 3 * 0.45)
+            local angle = (index - 1) * math.pi * (3 - math.sqrt(5))
+            local radius = preset.radius * (0.35 + (index % 4) * 0.19)
+            local height = preset.kind == "reeds" and (4.5 + index % 5) or (2.4 + index % 4 * 0.48)
             local x, z = math.cos(angle)*radius, math.sin(angle)*radius
             if preset.kind == "grass" or preset.kind == "reeds" then
-                addStarterPart(model, "Blade" .. tostring(index), Vector3.new(0.22,height,0.22),
-                    CFrame.new(x,height*0.5,z), preset.color, Enum.Material.Grass, Enum.PartType.Block, false)
+                addStarterPart(model, "Blade" .. tostring(index),
+                    Vector3.new(0.24,height,0.24),
+                    CFrame.new(x,height*0.5,z) * CFrame.Angles(0,angle,math.cos(angle)*0.12),
+                    shade((index % 4 - 2) * 0.04), Enum.Material.Grass, Enum.PartType.Block, false)
+            elseif preset.kind == "fern" then
+                for frond = 1, 3 do
+                    leaf("Fern" .. index .. "_" .. frond,
+                        Vector3.new(x * frond * 0.36, height * frond * 0.36,
+                            z * frond * 0.36),
+                        Vector3.new(2.8,0.65,1.1), angle, 0.12 * frond)
+                end
             else
-                addLeaf(model, "LeafClump" .. tostring(index), Vector3.new(x,height*0.4,z),
-                    Vector3.new(2.8,1.8,2.8), preset.color)
+                leaf("LeafClump" .. tostring(index), Vector3.new(x,height*0.4,z),
+                    Vector3.new(2.8 + (index % 3) * 0.5,2.0,2.8), angle, 0.0)
             end
         end
     end
+    model:SetAttribute("RBLXTerrainPartCount", #model:GetDescendants())
     return model
 end
-
 local function generateMissingStarterAssets()
     if importing then
         return
@@ -2582,7 +2696,7 @@ local function generateMissingStarterAssets()
     end
     local recording = ChangeHistoryService:TryBeginRecording(
         "RBLXTerrainEnvironmentAssetGeneration",
-        "Generate RBLX Terrain Starter Environment Assets"
+        "Generate RBLX Terrain Parametric Environment Templates"
     )
     if not recording then
         setStatus("Could not start an Undo recording. No starter assets were generated.")
@@ -2620,7 +2734,7 @@ local function generateMissingStarterAssets()
             ". One Studio Undo reverts partial changes.")
     else
         setStatus(string.format(
-            "Generated %d starter Models; preserved %d existing templates. Replace the primitive placeholders with custom meshes and textures when ready.",
+            "Generated %d parametric reference Models; preserved %d existing templates. Replace any reference template with a project-authored Model or MeshPart to supply final art.",
             created, skipped
         ))
     end
