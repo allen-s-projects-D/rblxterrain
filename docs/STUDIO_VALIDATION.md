@@ -96,7 +96,7 @@ The cave/overhang/strata path is Studio-validated only after the six-file import
 9. Export a maximum-size chunk at the default 16-stud voxel size and 256-stud bottom depth. Confirm the exporter adapts collision voxel size to the source mesh spacing (maximum 128 studs), the per-chunk field budget does not exceed 1.5 million grid points, and every collision payload remains within 19,998 triangles, 30,000 vertices and the 2 MB binary limit. Repeat with a larger voxel size and reduced bottom depth if the limit is reached.
 10. Test Box, Hull, Default and PreciseConvexDecomposition collision fidelity on the chosen target platform. These are Roblox physics approximations; record gaps between rendered cave/ledge surfaces and actual collision behavior rather than assuming triangle-exact contact.
 11. Cancel during a multi-chunk import and verify one Studio Undo removes all partial MeshParts and the generated controller/collection changes. Confirm an unmarked same-name Workspace package folder or StarterPlayer script is never replaced.
-12. Import a legacy version-1 package and confirm its package-wide LOD selector and single surface proxy still work. Version-2 dynamic LOD/volume behavior must not be required for the legacy format.
+12. Import legacy version-1 and version-2 packages and confirm their package-wide LOD selector and original collision behavior remain supported. Version-3 UV/texture fields must not be required for earlier formats.
 
 ## Persistent mesh asset publishing
 
