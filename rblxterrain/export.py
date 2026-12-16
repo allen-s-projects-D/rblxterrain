@@ -28,7 +28,7 @@ def write_heightmap_png(path, grid, vertical_scale=1.0):
     with open(path, "wb") as stream:
         stream.write(png)
 
-def write_heightmap_metadata(path, grid, width_studs, depth_studs, vertical_scale_studs, seed):
+def write_heightmap_metadata(path, grid, width_studs, depth_studs, vertical_scale_studs, seed, world_span_studs=0.0, origin_x_studs=0.0, origin_y_studs=0.0):
     """Write a sidecar JSON describing the exact world-space mapping."""
     maximum_fraction = max(max(row) for row in grid) if grid else 0.0
     height, width = len(grid), len(grid[0]) if grid else 0
@@ -41,6 +41,9 @@ def write_heightmap_metadata(path, grid, width_studs, depth_studs, vertical_scal
         "height_samples": height,
         "width_studs": float(width_studs),
         "depth_studs": float(depth_studs),
+        "world_span_studs": float(world_span_studs),
+        "tile_origin_x_studs": float(origin_x_studs),
+        "tile_origin_y_studs": float(origin_y_studs),
         "vertical_scale_studs": float(vertical_scale_studs),
         "maximum_elevation_fraction": float(maximum_fraction),
         "maximum_elevation_studs": float(maximum_fraction * vertical_scale_studs),
