@@ -36,6 +36,8 @@ class TerrainConfig:
     erosion_rain: float = 0.035
     erosion_capacity: float = 3.0
     erosion_deposition: float = 0.3
+    river_strength: float = 0.0
+    river_threshold: float = 0.002
     thermal_iterations: int = 0
     thermal_talus: float = 0.035
     thermal_strength: float = 0.18
