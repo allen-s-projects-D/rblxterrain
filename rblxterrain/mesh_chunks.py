@@ -62,12 +62,13 @@ def triangle_count(mesh):
     return sum(max(0, len(poly.vertices) - 2) for poly in mesh.polygons)
 
 def preflight_mesh_metrics(name, dimensions, triangles, material_slots=0,
-                           scale=(1.0, 1.0, 1.0), max_triangles=MAX_MESH_TRIANGLES,
+                           scale=(1.0, 1.0, 1.0), rotation=(0.0, 0.0, 0.0), max_triangles=MAX_MESH_TRIANGLES,
                            max_side_studs=MAX_MESH_SIDE_STUDS):
     """Return structured errors/warnings for Roblox mesh export readiness."""
     errors, warnings = [], []
     dims = tuple(float(v) for v in dimensions)
     scl = tuple(float(v) for v in scale)
+    rot = tuple(float(v) for v in rotation)
     if triangles <= 0:
         errors.append("Mesh has no triangles")
     if triangles > max_triangles:
@@ -76,6 +77,8 @@ def preflight_mesh_metrics(name, dimensions, triangles, material_slots=0,
         errors.append("A mesh dimension exceeds %.0f studs" % max_side_studs)
     if any(abs(value - 1.0) > 1e-5 for value in scl):
         errors.append("Object scale is unapplied")
+    if any(abs(value) > 1e-5 for value in rot):
+        errors.append("Object rotation is unapplied")
     if material_slots > 1:
         errors.append("Mesh has %d material slots; Roblox export requires one material per mesh" % material_slots)
     if max(dims) > max_side_studs * 0.95:
@@ -88,5 +91,6 @@ def preflight_mesh_metrics(name, dimensions, triangles, material_slots=0,
         "triangles": int(triangles),
         "dimensions_studs": dims,
         "material_slots": int(material_slots),
-        "scale": scl
+        "scale": scl,
+        "rotation_radians": rot
     }
