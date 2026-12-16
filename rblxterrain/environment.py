@@ -228,7 +228,7 @@ def _suitability(category, biome_id, slope):
 
 def _normal_at(height_grid, world_x, world_z, origin_x, origin_z,
                sample_width, sample_depth, vertical_range):
-    step = 4.0
+    step = 2.0
     left = _sample_grid(
         height_grid, world_x - step, world_z, origin_x, origin_z,
         sample_width, sample_depth

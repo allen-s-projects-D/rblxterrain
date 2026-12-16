@@ -37,7 +37,8 @@ def scatter(height, slope, biome, width, depth, origin_x, origin_z,
         sample_width_studs=sample_width, sample_depth_studs=sample_depth,
         tree_density=1.0, rock_density=0.55, vegetation_density=0.3,
         tree_spacing_studs=16.0, rock_spacing_studs=12.0,
-        vegetation_spacing_studs=8.0, max_instances_per_tile=0,
+        vegetation_spacing_studs=8.0,
+        max_instances_per_tile=options.pop("max_instances_per_tile", 0),
         **options
     )
 
@@ -112,7 +113,7 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         height = [[0.5, 0.5], [0.5, 0.5]]
         slope = [[0.0, 0.0], [0.0, 0.0]]
         biome = [[2, 2], [2, 2]]
-        with self.assertRaisesRegex(ValueError, "matching grids"):
+        with self.assertRaisesRegex(ValueError, "must match"):
             build_environment_manifest(height, slope, [[2]], 8, 8, 0, 0, 100)
         with self.assertRaisesRegex(ValueError, "density must be 0-1"):
             build_environment_manifest(
