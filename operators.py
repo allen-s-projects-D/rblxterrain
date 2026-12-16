@@ -10,6 +10,28 @@ from .blender_compat import create_point_float_attribute, copy_point_float_attri
 from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid
 from .rblxterrain.materials import load_palette, classify_material_name, palette_color_linear, paint_color_grid_to_material_names
 
+_PAINT_ITEM_CACHE = []
+
+def _paint_material_enum_items(settings, context):
+    global _PAINT_ITEM_CACHE
+    try:
+        palette_path = bpy.path.abspath(settings.palette_file) if settings.palette_file else None
+        palette = load_palette(palette_path)
+        _PAINT_ITEM_CACHE = [
+            (entry["name"], entry["name"], "Paint with Roblox terrain material: " + entry["name"])
+            for entry in palette["materials"]
+            if entry["name"] not in ("Air",)
+        ]
+    except (OSError, ValueError, AttributeError):
+        _PAINT_ITEM_CACHE = [
+            ("Grass", "Grass", "Paint with Roblox Grass"),
+            ("Rock", "Rock", "Paint with Roblox Rock"),
+            ("Sand", "Sand", "Paint with Roblox Sand"),
+            ("Snow", "Snow", "Paint with Roblox Snow"),
+            ("Water", "Water", "Paint with Roblox Water")
+        ]
+    return _PAINT_ITEM_CACHE
+
 class RBLXTerrainSettings(bpy.types.PropertyGroup):
     width: FloatProperty(name="World Width (studs)", default=36864, min=64, max=65536)
     depth: FloatProperty(name="World Depth (studs)", default=36864, min=64, max=65536)
@@ -65,20 +87,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         ("ARID","Arid","Broad dry basins and subdued surface detail"),
         ("TROPICAL","Tropical","Rolling humid lowlands and rugged uplands"),
         ("VOLCANIC","Volcanic","High-contrast ridges and volcanic massifs")], default="TEMPERATE")
-    paint_material: EnumProperty(name="Paint Material", items=[
-        ("Grass","Grass","Roblox Grass"),
-        ("LeafyGrass","Leafy Grass","Roblox LeafyGrass"),
-        ("Ground","Ground","Roblox Ground"),
-        ("Sand","Sand","Roblox Sand"),
-        ("Rock","Rock","Roblox Rock"),
-        ("Basalt","Basalt","Roblox Basalt"),
-        ("Snow","Snow","Roblox Snow"),
-        ("Glacier","Glacier","Roblox Glacier"),
-        ("Ice","Ice","Roblox Ice"),
-        ("Mud","Mud","Roblox Mud"),
-        ("Water","Water","Roblox Water"),
-        ("Limestone","Limestone","Roblox Limestone"),
-        ("Slate","Slate","Roblox Slate")], default="Grass")
+    paint_material: EnumProperty(name="Paint Material", items=_paint_material_enum_items)
     output_name: StringProperty(name="Object Name", default="RBLX_Terrain")
     smooth_shading: BoolProperty(name="Smooth Shading", default=True)
 
