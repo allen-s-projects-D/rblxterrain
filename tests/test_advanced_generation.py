@@ -143,6 +143,40 @@ class CaveAndOverhangTests(unittest.TestCase):
         self.assertEqual(left_portal["network"], right_portal["network"])
         self.assertEqual(left_portal["portal"][0], 128.0)
 
+    def test_numpy_halo_arrays_produce_matching_nonflat_portals(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("NumPy is optional")
+
+        size = 34
+        z_values = -2.0 + np.arange(size, dtype=np.float64) * 4.0
+
+        def make_halo(first_x):
+            x_values = float(first_x) + np.arange(size, dtype=np.float64) * 4.0
+            return 0.62 + x_values[None, :] * 0.0002 + z_values[:, None] * 0.0001
+
+        base = {
+            "cave_segments": [],
+            "cave_chambers": [],
+            "boundary_connections": [],
+        }
+        left = add_tile_boundary_cave_connections(
+            copy.deepcopy(base), make_halo(-2), 0, 0, 128, 128, 256,
+            seed=83, connect_east=True,
+            grid_first_center_x=-2, grid_first_center_z=-2,
+        )
+        right = add_tile_boundary_cave_connections(
+            copy.deepcopy(base), make_halo(126), 128, 0, 128, 128, 256,
+            seed=83, connect_west=True,
+            grid_first_center_x=126, grid_first_center_z=-2,
+        )
+        left_portal, right_portal = left["boundary_connections"][0], right["boundary_connections"][0]
+        for left_value, right_value in zip(left_portal["portal"], right_portal["portal"]):
+            self.assertAlmostEqual(left_value, right_value, places=9)
+        self.assertEqual(left_portal["network"], right_portal["network"])
+        self.assertGreater(left_portal["portal"][1], 0.0)
+
     def test_cave_chamber_roofs_remain_buried(self):
         size = 65
         heights = [[0.30 + 0.01 * math.sin(x / 5) * math.cos(y / 7) for x in range(size)] for y in range(size)]
