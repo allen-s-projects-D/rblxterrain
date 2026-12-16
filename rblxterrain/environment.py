@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Deterministic, ecological and collision-aware Roblox environment placement."""
+import copy
 import math
 
 from .biomes import BIOME_NAMES
@@ -865,7 +866,7 @@ def build_environment_manifest(
             # for the final manifest. This prevents dead/fire-killed seedlings
             # from producing later generations.
             generation_ids = {item["id"] for item in generation_candidates}
-            interaction_candidates = emitted + seedling_candidates
+            interaction_candidates = copy.deepcopy(emitted + seedling_candidates)
             if collision_enabled:
                 interaction_candidates, _ = _collision_filter(
                     interaction_candidates, collision_margin
@@ -899,6 +900,14 @@ def build_environment_manifest(
         x, _, z = candidate["position"]
         if min_x <= x < max_x and min_z <= z < max_z:
             item = dict(candidate)
+            # Collision uses conservative pre-growth sizes; publish the final
+            # post-ecology scale used by the Studio importer.
+            asset = ASSET_CATALOG[item["asset_key"]]
+            final_scale = float(item["scale"])
+            item["collision_footprint_half_extents_studs"] = [
+                round(float(asset.get("collision_half_width_studs", asset["collision_radius_studs"])) * final_scale, 4),
+                round(float(asset.get("collision_half_depth_studs", asset["collision_radius_studs"])) * final_scale, 4),
+            ]
             for key in (
                 "_cell_x", "_cell_z", "_seed", "_base_scale", "_age_years",
                 "_quality", "_soil_nutrient", "_water_availability", "_fire_risk", "_seedling",

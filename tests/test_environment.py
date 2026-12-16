@@ -126,6 +126,16 @@ class EnvironmentalGenerationTests(unittest.TestCase):
             item["ecology"]["seedling_generation"] in (1, 2, 3)
             for item in first["instances"] if item["ecology"]["seedling"]
         ))
+        for item in first["instances"]:
+            asset = ASSET_CATALOG[item["asset_key"]]
+            scale = item["scale"]
+            expected_footprint = [
+                round(asset["collision_half_width_studs"] * scale, 4),
+                round(asset["collision_half_depth_studs"] * scale, 4),
+            ]
+            self.assertEqual(
+                item["collision_footprint_half_extents_studs"], expected_footprint
+            )
         # A small hard budget forces sorting of IDs prefixed with "seed:".
         limited = scatter(
             height, slope, biome, 128, 128, 0, 0, 320, 320,
