@@ -33,7 +33,7 @@ For direct voxel import, click **Write voxel Terrain**. The plugin caches each s
 
 ## Environmental instance placement
 
-In the companion, click Generate missing starter assets to create all missing primitive template Models for the 17 catalog keys under ServerStorage/RBLXTerrainAssets. Existing templates are never overwritten. These starter Models are placeholders for pipeline and layout work; replace them with custom direct-child Models/BaseParts when production art is ready. For custom templates, enable Archivable and set each pivot at its base contact point. See docs/ENVIRONMENT.md. Select the six terrain files plus the matching Instances.json, then click Place environment instances.
+In the companion, click Generate procedural environment assets to create missing parametric reference Models for the 17 catalog keys under ServerStorage/RBLXTerrainAssets. Existing custom templates are preserved. Generated reference assets include the three custom LOD groups `RBLXTerrainLOD0/1/2`; replace the reference geometry with authored meshes when production art is ready. For custom templates, enable Archivable and set each pivot at its base contact point. See docs/ENVIRONMENT.md. Select the six terrain files plus the matching Instances.json, then click Place environment instances.
 
 ## Capabilities
 
@@ -48,8 +48,8 @@ In the companion, click Generate missing starter assets to create all missing pr
 - Reads back the unique four tile corners and center after a completed import, checking solid occupancy, surface material/material index and water occupancy where applicable.
 - Bounded voxel-write blocks (at most one million cells per Terrain API write); no fixed total per-tile cell cap.
 - Validates version 1 and 2 environmental manifests, tile bounds, transforms, collision radii and ecological metadata before cloning.
-- Applies Roblox Model SLIM and MeshPart automatic render fidelity when requested; SLIM requires instance streaming and distant composites are not physical.
-- Generates missing primitive starter Models for every environment key in one undoable operation, preserving pre-existing custom templates.
+- Uses client-side camera-distance switching with hysteresis for templates that contain all three `RBLXTerrainLOD0/1/2` groups. Other templates fall back to Roblox Model SLIM and MeshPart Automatic fidelity; SLIM requires instance streaming and distant composites are not physical.
+- Generates missing parametric reference Models with three LOD groups for every environment key in one undoable operation, preserving pre-existing custom templates.
 - Places environment assets in cancellable batches with a single Studio Undo recording.
 - Rejects malformed raw lengths, invalid sample counts, non-4-stud spacing, unknown RGB keys and conflicting custom material slot configurations.
 
@@ -60,7 +60,7 @@ The native Terrain Editor heightmap/colormap workflow remains a surface-only alt
 
 ## Mesh chunk package import
 
-The current mesh package format is version 2. In Blender, create Roblox Mesh Chunks, enable the render tiers and volumetric collision, then export MeshPackage.json and all referenced .meshbin files. In Studio, load the package and choose **Place mesh chunks with dynamic LOD**. The companion requires the standard StarterPlayerScripts container under StarterPlayer, then installs or updates a marked LocalScript there. The controller uses camera-to-bounding-sphere distance and hysteresis to switch High, Medium and Low locally. When all three render tiers have been published and registered, only the active tier is loaded and the previous tier is destroyed. Without the complete asset registry, the compatibility path loads all three tiers and switches local visibility.
+The current mesh package format is version 2. In Blender, create Roblox Mesh Chunks, enable the render tiers and volumetric collision, then export MeshPackage.json and all referenced .meshbin files. In Studio, load the package and choose **Place mesh chunks with dynamic LOD**. The companion requires the standard StarterPlayerScripts container under StarterPlayer, then installs or updates a marked LocalScript there. Environment LOD uses the same existing container and reports a clear setup error rather than trying to instantiate the non-creatable StarterPlayerScripts class. The controller uses camera-to-bounding-sphere distance and hysteresis to switch High, Medium and Low locally. When all three render tiers have been published and registered, only the active tier is loaded and the previous tier is destroyed. Without the complete asset registry, the compatibility path loads all three tiers and switches local visibility.
 
 Collision is a separate watertight signed-distance volume. It closes the top, bottom and chunk sides, subtracts generated cave tunnels/chambers and includes generated cliff shelves. Every collision piece is a separate invisible collidable MeshPart. The minimum extraction interval is 16 studs with 256 studs of bottom depth. The exporter adapts the effective step to the source sample spacing (capped at 128 studs) and records it per chunk. A per-chunk signed-field budget prevents excessive allocations; use a larger voxel size or smaller bottom depth if export reports that the budget is exceeded. Horizontal X/Z sculpting is rasterized onto a regular collision grid when the edited projection remains covered and single-valued. Folds, overlapping projections and holes are rejected. Collision fidelity still controls Roblox's approximate physics representation, not exact triangle collision.
 

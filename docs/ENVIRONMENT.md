@@ -1,6 +1,6 @@
 # Environmental generation and Roblox asset manifests
 
-Milestone 4.1 expands surface scatter into a deterministic, interaction-aware environmental pipeline. Blender exports placement and ecological metadata; the Roblox Studio companion resolves those records to developer assets or generates a replaceable primitive starter library.
+Environmental scattering uses deterministic world-anchored placement, interaction-aware collision filtering and an offline ecological succession model. Blender exports placement and ecological metadata; the Studio companion resolves those records to developer-authored templates or generates replaceable parametric reference assets.
 
 ## Blender controls
 
@@ -16,7 +16,9 @@ In RBLX Terrain → Environmental Generation, enable Generate Environmental Inst
 | Collision Clearance | Extra separation between estimated circular footprints. |
 | Simulate Ecological Growth | Enables deterministic age, maturity, competition, shade and survival calculations. |
 | Ecological Age | Maximum age-cohort range in simulated years (0–300). |
-| Use Roblox Model LOD | Requests native Model SLIM and MeshPart automatic render fidelity when placing assets. |
+| Use Environment LOD | Enables custom client-side LOD for templates that provide all three LOD groups; other templates use native Model SLIM and MeshPart automatic fidelity. |
+| Environment LOD Medium / Low Distance | Camera-distance thresholds for switching from LOD0 to LOD1 and LOD1 to LOD2. |
+| Environment LOD Hysteresis | Distance buffer to prevent rapid tier flicker at thresholds. |
 
 Density is not a percent of land area. Candidates must pass biome suitability, surface-slope and above-water checks. Category lattices are anchored to absolute world coordinates and modulated by broad deterministic cluster noise.
 
@@ -36,13 +38,13 @@ This is a reproducible offline landscape-succession forecast, not a continuously
 
 The companion marks static environment Models with Model.LevelOfDetail = SLIM and MeshParts with RenderFidelity = Automatic. SLIM requires Workspace.StreamingEnabled in the experience; it generates distance-scaled composite representations for static Models. Roblox's generated SLIM representation does not provide physics, collision detection or raycasting. Do not use it as gameplay collision or a hitbox. Animated or runtime-mutated models should not use static SLIM. MeshPart automatic fidelity uses Roblox's native distance-based render detail.
 
-The Blender package still delegates environment-object LOD generation to Roblox Model SLIM and MeshPart Automatic fidelity; it does not generate a separate custom LOD chain or impostor geometry for the vegetation catalog. Review streaming and visual quality in a published/play-tested experience.
+Templates may provide three direct child Models named `RBLXTerrainLOD0`, `RBLXTerrainLOD1` and `RBLXTerrainLOD2`. The Studio companion validates the chain, installs a client-side camera-distance controller in the existing `StarterPlayerScripts` container and toggles the three groups with hysteresis. Incomplete chains are rejected before placement. Templates without a custom chain use Roblox Model SLIM and MeshPart Automatic fidelity as the fallback. Custom LOD groups remain present in the DataModel; the controller reduces visible render geometry but does not unload the inactive models. Review streaming and visual quality in a published/play-tested experience.
 
 ## Automatic starter asset generation
 
-In the Studio companion, click Generate missing starter assets. It creates primitive Model templates for all 17 catalog keys under ServerStorage/RBLXTerrainAssets: five trees, four rocks and eight vegetation clumps. Each model has a ground-contact pivot, basic material/color variation, anchored parts and a collision-radius attribute. The operation is undoable.
+In the Studio companion, click Generate procedural environment assets. It creates parametric reference Model templates for all 17 catalog keys under ServerStorage/RBLXTerrainAssets: five trees, four rocks and eight vegetation clumps. Each model has a ground-contact pivot, material/color variation, anchored parts, a collision-radius attribute and three custom LOD groups. The operation is undoable.
 
-The generator never overwrites a child that already uses the requested key, so custom Models/BaseParts are preserved. These are replaceable parametric reference assets, not artist-authored final art. They do not include studio-authored mesh silhouettes, bespoke texture maps, PBR SurfaceAppearance or custom authored LOD chains. Replace generated models with custom direct-child Models/BaseParts when production assets are available. Keep local +Y as up and the pivot at the ground contact point.
+The generator preserves custom Models/BaseParts. It upgrades only reference assets that it previously generated when their generator-version marker is older. These reference assets are not artist-authored production art: replace their geometry with custom meshes, authored textures or a more detailed LOD chain when needed. Keep local +Y as up and the pivot at the ground contact point. Custom LOD templates must contain the three named child Models; each group must contain at least one BasePart.
 
 ## Package and asset contract
 
@@ -57,13 +59,13 @@ The package root contains EnvironmentAssets.json, including each key's category,
 ## Place instances in Studio
 
 1. Export with Generate Environmental Instances enabled.
-2. In Studio, use Generate missing starter assets for temporary primitive assets, or provide your own direct-child Models/BaseParts named by EnvironmentAssets.json.
+2. In Studio, use Generate procedural environment assets for parametric reference templates, or provide your own direct-child Models/BaseParts named by EnvironmentAssets.json.
 3. Select the six terrain files from one tile folder: Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json. Also select that same folder's Instances.json.
 4. Click Place environment instances. The companion validates the manifest and all referenced templates before modifying Workspace.
-5. Review Workspace/RBLX_Environment/<tile name>. Each tile is a separate undoable operation. Re-import replaces only a folder previously marked as plugin-generated.
+5. Review Workspace/RBLX_Environment/<tile name>. Each tile is a separate undoable operation. For templates with all three custom LOD groups, move the camera past the configured thresholds and verify local tier switching and hysteresis. The controller requires the pre-existing StarterPlayer/StarterPlayerScripts container. Re-import replaces only a folder previously marked as plugin-generated.
 
 The placement stage can run separately from voxel Terrain writing. The native Heightmap/Colormap importer does not read the instance manifest.
 
 ## Remaining limitations
 
-This is a surface-based static-world scatter workflow. Collision avoidance uses configurable estimated circular radii; ecological growth is an offline succession approximation; environmental LOD uses Roblox SLIM/Automatic fidelity rather than custom generated impostors; the starter asset generator creates replaceable parametric references rather than final studio art. Real-time ecosystem behavior and 3D model/physics collision are outside the package-generation model.
+This is a surface-based static-world scatter workflow. Collision avoidance uses configurable estimated circular radii; ecological growth, climate stress, disturbance and seed dispersal are offline approximations rather than a live ecological simulation; custom environmental LOD toggles supplied LOD groups but retains them in memory; reference templates are replaceable parametric geometry rather than final studio art. Roblox SLIM/Automatic remains the fallback for templates without custom LOD. Real-time ecosystem behavior and 3D model/physics collision are outside the package-generation model.

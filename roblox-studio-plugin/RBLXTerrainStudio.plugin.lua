@@ -1551,9 +1551,7 @@ end
 local function ensureEnvironmentLodController()
     local scripts = StarterPlayer:FindFirstChildOfClass("StarterPlayerScripts")
     if not scripts then
-        scripts = Instance.new("StarterPlayerScripts")
-        scripts.Parent = StarterPlayer
-        environmentWriteCount += 1
+        error("StarterPlayer has no StarterPlayerScripts container. Add StarterPlayerScripts under StarterPlayer in Explorer and retry environment placement.")
     end
     local existing = scripts:FindFirstChild("RBLXTerrainEnvironmentLODController")
     if existing and (

@@ -171,6 +171,31 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         self.assertTrue(enabled["generation"]["ecology"]["enabled"])
         self.assertFalse(disabled["generation"]["ecology"]["enabled"])
 
+    def test_custom_lod_thresholds_are_exported_and_validated(self):
+        height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
+        manifest = scatter(
+            height, slope, biome, 32, 32, 0, 0, 192, 192,
+            lod_medium_distance_studs=250.0,
+            lod_low_distance_studs=750.0,
+            lod_hysteresis_studs=35.0,
+        )
+        lod = manifest["generation"]["lod"]
+        self.assertEqual(lod["custom_medium_distance_studs"], 250.0)
+        self.assertEqual(lod["custom_low_distance_studs"], 750.0)
+        self.assertEqual(lod["custom_hysteresis_studs"], 35.0)
+        self.assertEqual(lod["custom_template_lod_convention"], [
+            "RBLXTerrainLOD0", "RBLXTerrainLOD1", "RBLXTerrainLOD2"
+        ])
+        for options in (
+            {"lod_medium_distance_studs": 10.0},
+            {"lod_medium_distance_studs": 500.0, "lod_low_distance_studs": 550.0},
+            {"lod_hysteresis_studs": 0.0},
+            {"lod_low_distance_studs": 12000.0},
+        ):
+            with self.subTest(options=options):
+                with self.assertRaises(ValueError):
+                    scatter(height, slope, biome, 32, 32, 0, 0, 192, 192, **options)
+
     def test_instance_budget_must_match_studio_hard_limit(self):
         height, slope, biome = sample_fields(0, 0, 256, 256, 9, 9)
         with self.assertRaisesRegex(ValueError, "from 1 to 50000"):
