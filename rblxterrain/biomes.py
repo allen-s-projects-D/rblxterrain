@@ -116,6 +116,8 @@ def apply_biome_id_overrides(fields, overrides, height_grid, slope_grid, palette
         fields["materials"] = materials
         return fields
     except ImportError:
+        ids = fields["biome_ids"]
+        materials = fields["materials"]
         for y in range(rows):
             for x in range(columns):
                 biome_id = int(overrides[y][x])
