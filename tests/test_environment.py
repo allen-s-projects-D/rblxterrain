@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: MIT
+import math
+import unittest
+
+from rblxterrain.environment import (
+    ASSET_CATALOG,
+    asset_catalog_manifest,
+    build_environment_manifest,
+)
+
+
+def sample_fields(origin_x, origin_z, sample_width, sample_depth, columns, rows):
+    min_x = origin_x - sample_width * 0.5
+    min_z = origin_z - sample_depth * 0.5
+    heights, slopes, biomes = [], [], []
+    for row in range(rows):
+        world_z = min_z + 2.0 + row * 4.0
+        height_row, slope_row, biome_row = [], [], []
+        for column in range(columns):
+            world_x = min_x + 2.0 + column * 4.0
+            height_row.append(
+                0.58 + 0.08 * math.sin(world_x / 31.0) * math.cos(world_z / 25.0)
+            )
+            slope_row.append(0.12)
+            biome_row.append(2)  # Temperate forest.
+        heights.append(height_row)
+        slopes.append(slope_row)
+        biomes.append(biome_row)
+    return heights, slopes, biomes
+
+
+def scatter(height, slope, biome, width, depth, origin_x, origin_z,
+            sample_width, sample_depth, **options):
+    return build_environment_manifest(
+        height, slope, biome, width, depth, origin_x, origin_z,
+        vertical_range_studs=900.0, sea_level_y=12.0, seed=42,
+        sample_width_studs=sample_width, sample_depth_studs=sample_depth,
+        tree_density=1.0, rock_density=0.55, vegetation_density=0.3,
+        tree_spacing_studs=16.0, rock_spacing_studs=12.0,
+        vegetation_spacing_studs=8.0, max_instances_per_tile=0,
+        **options
+    )
+
+
+class EnvironmentalGenerationTests(unittest.TestCase):
+    def test_repeat_generation_is_identical(self):
+        height, slope, biome = sample_fields(0, 0, 40, 40, 10, 10)
+        first = scatter(height, slope, biome, 32, 32, 0, 0, 40, 40)
+        second = scatter(height, slope, biome, 32, 32, 0, 0, 40, 40)
+        self.assertEqual(first, second)
+        self.assertGreater(len(first["instances"]), 0)
+
+    def test_world_anchored_scatter_is_invariant_to_tile_partition(self):
+        full_fields = sample_fields(0, 0, 72, 72, 18, 18)
+        full = scatter(*full_fields, 64, 64, 0, 0, 72, 72)
+        split_instances = []
+        for origin_x in (-16, 16):
+            fields = sample_fields(origin_x, 0, 40, 72, 10, 18)
+            split = scatter(*fields, 32, 64, origin_x, 0, 40, 72)
+            split_instances.extend(split["instances"])
+        full_by_id = {item["id"]: item for item in full["instances"]}
+        split_by_id = {item["id"]: item for item in split_instances}
+        self.assertEqual(set(full_by_id), set(split_by_id))
+        self.assertEqual(full_by_id, split_by_id)
+
+    def test_water_and_coastal_biome_do_not_receive_land_instances(self):
+        height = [[0.0 for _ in range(12)] for _ in range(12)]
+        slope = [[0.0 for _ in range(12)] for _ in range(12)]
+        water_biome = [[9 for _ in range(12)] for _ in range(12)]
+        manifest = scatter(height, slope, water_biome, 40, 40, 0, 0, 48, 48)
+        self.assertEqual(manifest["instances"], [])
+        self.assertEqual(manifest["generation"]["counts"], {
+            "tree": 0, "rock": 0, "vegetation": 0
+        })
+
+    def test_per_tile_budget_is_deterministic_and_enforced(self):
+        height, slope, biome = sample_fields(0, 0, 72, 72, 18, 18)
+        options = {"max_instances_per_tile": 10}
+        first = scatter(height, slope, biome, 64, 64, 0, 0, 72, 72, **options)
+        second = scatter(height, slope, biome, 64, 64, 0, 0, 72, 72, **options)
+        self.assertEqual(len(first["instances"]), 10)
+        self.assertEqual(first, second)
+        self.assertGreater(first["generation"]["candidate_count_before_budget"], 10)
+
+    def test_instance_records_include_valid_transform_and_asset_keys(self):
+        height, slope, biome = sample_fields(0, 0, 40, 40, 10, 10)
+        manifest = scatter(height, slope, biome, 32, 32, 0, 0, 40, 40)
+        for item in manifest["instances"]:
+            self.assertIn(item["asset_key"], ASSET_CATALOG)
+            self.assertIn(item["category"], ("tree", "rock", "vegetation"))
+            self.assertEqual(len(item["position"]), 3)
+            self.assertEqual(len(item["normal"]), 3)
+            self.assertAlmostEqual(sum(value * value for value in item["normal"]), 1.0, places=5)
+            self.assertGreater(item["normal"][1], 0)
+            self.assertGreaterEqual(item["scale"], 0.78)
+            self.assertLessEqual(item["scale"], 1.28)
+            self.assertGreaterEqual(item["position"][0], -16)
+            self.assertLess(item["position"][0], 16)
+            self.assertGreaterEqual(item["position"][2], -16)
+            self.assertLess(item["position"][2], 16)
+
+    def test_asset_catalog_lists_all_template_keys(self):
+        catalog = asset_catalog_manifest()
+        self.assertEqual(catalog["format_version"], 1)
+        self.assertEqual(catalog["asset_folder"], "ServerStorage/RBLXTerrainAssets")
+        self.assertEqual(
+            {entry["asset_key"] for entry in catalog["assets"]},
+            set(ASSET_CATALOG),
+        )
+
+    def test_invalid_environment_grids_and_scatter_controls_are_rejected(self):
+        height = [[0.5, 0.5], [0.5, 0.5]]
+        slope = [[0.0, 0.0], [0.0, 0.0]]
+        biome = [[2, 2], [2, 2]]
+        with self.assertRaisesRegex(ValueError, "matching grids"):
+            build_environment_manifest(height, slope, [[2]], 8, 8, 0, 0, 100)
+        with self.assertRaisesRegex(ValueError, "density must be 0-1"):
+            build_environment_manifest(
+                height, slope, biome, 8, 8, 0, 0, 100,
+                tree_density=2.0,
+            )
+        with self.assertRaisesRegex(ValueError, "spacing at least 8"):
+            build_environment_manifest(
+                height, slope, biome, 8, 8, 0, 0, 100,
+                tree_spacing_studs=4.0,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
