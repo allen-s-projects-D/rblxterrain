@@ -73,10 +73,11 @@ class SurfaceHydrology2DTests(unittest.TestCase):
         grid = [[0.0 for _ in range(5)] for _ in range(5)]
         with self.assertRaisesRegex(ValueError, "Manning roughness"):
             simulate_2d_surface_hydrology(grid, 4, 4, manning_roughness=0.0)
+        large_grid = [[0.0 for _ in range(100)] for _ in range(100)]
         with self.assertRaisesRegex(ValueError, "cell-step budget"):
             simulate_2d_surface_hydrology(
-                grid, 4, 4, duration_seconds=10000,
-                time_step_seconds=0.1,
+                large_grid, 4, 4, duration_seconds=5000,
+                time_step_seconds=10,
             )
 
 

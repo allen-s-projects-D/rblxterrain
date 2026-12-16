@@ -262,6 +262,7 @@ def simulate_2d_surface_hydrology(
             for z in range(rows)
         ]
         fluxes = []
+        fluxes_by_source = {}
         requested_outflow = [[0.0] * columns for _ in range(rows)]
         max_local_slope = [[0.0] * columns for _ in range(rows)]
 
@@ -274,6 +275,9 @@ def simulate_2d_surface_hydrology(
             if volume <= 1.0e-14:
                 return
             fluxes.append((source_z, source_x, target_z, target_x, volume))
+            fluxes_by_source.setdefault((source_z, source_x), []).append(
+                (target_z, target_x, volume)
+            )
             requested_outflow[source_z][source_x] += volume
             max_local_slope[source_z][source_x] = max(
                 max_local_slope[source_z][source_x], slope
@@ -394,9 +398,7 @@ def simulate_2d_surface_hydrology(
                     (water[z][x] + outgoing_water[z][x] - incoming_water[z][x]) /
                     total_requested
                 )
-                for source_z, source_x, target_z, target_x, requested in fluxes:
-                    if source_z != z or source_x != x:
-                        continue
+                for target_z, target_x, requested in fluxes_by_source.get((z, x), ()):
                     volume_fraction = requested * scale / outgoing
                     transported = mobile * volume_fraction
                     if target_z < 0:
