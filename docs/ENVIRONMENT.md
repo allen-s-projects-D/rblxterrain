@@ -11,7 +11,7 @@ In RBLX Terrain → Environmental Generation, enable Generate Environmental Inst
 | Tree / Rock / Ground Vegetation Density | Candidate probability multiplier, then weighted by biome and slope. |
 | Category Scatter Spacing | World-space candidate lattice spacing for that category. |
 | Minimum / Maximum Instance Scale | Seeded uniform scale range before simulated growth. |
-| Maximum Instances per Tile | Deterministic per-tile output budget; zero disables it. |
+| Maximum Instances per Tile | Deterministic per-tile output budget, limited to 50,000; zero selects the maximum supported count. |
 | Avoid Environment Collisions | Applies deterministic footprint exclusion before output. |
 | Collision Clearance | Extra separation between estimated circular footprints. |
 | Simulate Ecological Growth | Enables deterministic age, maturity, competition, shade and survival calculations. |
