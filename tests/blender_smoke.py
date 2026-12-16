@@ -26,6 +26,11 @@ try:
     settings.river_strength = 0.0
     settings.origin_x = 128.0
     settings.origin_y = -256.0
+    settings.pad_width_studs = 32.0
+    settings.pad_depth_studs = 32.0
+    settings.pad_falloff_studs = 8.0
+    settings.curve_kind = "ROAD"
+    settings.curve_width_studs = 12.0
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
     obj = bpy.context.view_layer.objects.active
@@ -64,6 +69,37 @@ try:
     assert "FINISHED" in result, result
     dummy = bpy.data.objects.get("RBLX_CharacterScaleDummy")
     assert dummy is not None and abs(dummy.dimensions.z - 4.82) < 0.1
+
+    # Flattened pads are stored as a delta against RBLX_BaseElevation.
+    source = bpy.data.objects.get("RBLX_Terrain")
+    base_before = source.data.attributes.get("RBLX_BaseElevation").data[0].value
+    context_scene = bpy.context.scene
+    context_scene.cursor.location = (128.0, -256.0, 0.0)
+    result = bpy.ops.rblx_terrain.flatten_building_pad()
+    assert "FINISHED" in result, result
+    assert source.get("rblxterrain_building_pad_count") == 1
+    base_after = source.data.attributes.get("RBLX_BaseElevation").data[0].value
+    assert abs(base_after - base_before) < 1e-5
+
+    # A hand-drawn poly curve can be styled and conformed to the terrain.
+    curve_data = bpy.data.curves.new("RBLX_SmokeRoad_Curve", "CURVE")
+    curve_data.dimensions = "3D"
+    spline = curve_data.splines.new("POLY")
+    spline.points.add(1)
+    spline.points[0].co = (-40.0, 0.0, 0.0, 1.0)
+    spline.points[1].co = (40.0, 0.0, 0.0, 1.0)
+    curve_obj = bpy.data.objects.new("RBLX_SmokeRoad", curve_data)
+    bpy.context.collection.objects.link(curve_obj)
+    curve_obj.location = (128.0, -256.0, 0.0)
+    bpy.ops.object.select_all(action="DESELECT")
+    curve_obj.select_set(True)
+    bpy.context.view_layer.objects.active = curve_obj
+    result = bpy.ops.rblx_terrain.style_curve()
+    assert "FINISHED" in result, result
+    result = bpy.ops.rblx_terrain.conform_curve()
+    assert "FINISHED" in result, result
+    assert curve_obj.get("rblxterrain_conformed_to") == "RBLX_Terrain"
+    assert curve_data.bevel_depth == 6.0
     print("RBLX Terrain Studio Blender smoke test passed:", bpy.app.version_string)
 finally:
     addon.unregister()
