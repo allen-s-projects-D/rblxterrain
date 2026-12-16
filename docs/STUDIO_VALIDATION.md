@@ -1,0 +1,65 @@
+# Roblox Studio acceptance checklist
+
+This checklist covers the native Terrain heightmap route and the RBLX Terrain Studio companion plugin. It is intentionally a manual checklist: a repository test cannot establish how the current Roblox Studio build imports real place terrain.
+
+## Build and install
+
+1. Build the companion with Rojo 7.5 or newer:
+
+   ```bash
+   cd roblox-studio-plugin
+   rojo build default.project.json --plugin RBLXTerrainStudio.rbxm
+   ```
+
+2. Install the generated plugin model, restart Studio, and enable **RBLX Terrain Studio**.
+3. For custom material slots, enable Expanded Terrain on the test place, save, close and reopen the place before testing.
+
+## Heightmap orientation and scale
+
+1. Export the package with the orientation fixture enabled.
+2. In Studio, open **Terrain Editor → Create → Import** and import `OrientationTest/Height_L_Test.png` with its matching `Colormap_L_Test.png`. If Studio rejects the 16-bit image, repeat with `Height_L_Test_8bit.png` and record which bit depth is accepted.
+3. Enter the size and position values from `OrientationTest/Studio_L_Test.txt` exactly. Do not resize either image.
+4. Verify the raised Rock L is southwest: its vertical stroke is toward negative X and its foot toward negative Z. Record any rotation or mirror discrepancy; do not compensate production tiles until the orientation is understood.
+5. Export a small rectangular production test area with nonzero origin and nonzero sea level. Verify the imported X/Y/Z selection size and center against every tile's `Studio.txt`.
+6. Check low, sea-level, mid-range and maximum-height sample locations against `Height.json`. The black/white limits must be identical across all tiles; sea level must remain at the configured Y plane.
+
+## Tile seams
+
+1. Generate a small area that crosses at least one X boundary and one Z boundary. Include a ridge, a broad slope, a flat pad and at least one painted material transition across a tile edge.
+2. Export once as a single tile (when dimensions permit), and again using a smaller tile size.
+3. Assemble the raw per-tile row streams in row/column order. The combined `Height.raw16` and `Colormap.raw24` bytes must match the single-tile streams exactly. The automated Python suite checks this invariant, but also visually inspect imported neighboring tiles in Studio.
+4. Import adjacent tiles with no scaling or manual repositioning. Inspect each boundary from low and grazing camera angles. There should be no visible height step, missing 4-stud strip, material discontinuity or gap.
+
+## Sculpt, pads and material keys
+
+1. On the small test mesh, sculpt a recognizable raised/indented landmark and create a building pad.
+2. Export the Roblox package. Confirm `package.json` reports `sculpted_elevation_applied: true`.
+3. Import the tiles and verify both edited shapes are present at the matching world coordinates.
+4. Paint a small asymmetric pattern using several palette materials. Verify each material matches its exact documented RGB key. Use a custom palette to check that an unknown or duplicate RGB key is rejected rather than silently changed.
+5. If the mesh has been chunked, sculpt across a chunk boundary and repeat the export check. The seam and sculpt continuity must remain intact.
+
+## Companion voxel importer and read-back
+
+1. Use a small tile below the 30-million-cell safety cap. Select `Height.raw16`, `Colormap.raw24`, `Height.json` and `palette.json` from the same tile folder.
+2. Use a tile with at least 3 × 3 pixels, then click **Write voxel Terrain**. The progress status should finish with **Read-back verified 5/5 unique samples**. Smaller tiles may contain fewer unique corner/center positions.
+3. Confirm the four corners and center report no occupancy or material mismatch. Inspect surface shape, rock subsurface and sea-level liquid in the 3D viewport.
+4. Undo the import and verify that the Terrain returns to its previous state.
+5. For a palette with additional custom materials, test a free fixed slot from 23–63. The first import may configure that slot. A repeat import with the same palette must pass without changing the slot. Then deliberately change its tint or base material and verify that a conflicting import stops before writing voxels. Built-in slots 2–22 must remain unchanged.
+6. Cancel during a larger small-tile import. Verify the status indicates a partial write and that one Studio Undo restores the pre-import state.
+
+## Failure and evidence capture
+
+Check that the importer rejects each of the following before or during import with a useful error:
+
+- Raw byte length that does not equal the dimensions in `Height.json`.
+- A colormap RGB triplet absent from `palette.json`.
+- Width/depth inconsistent with four studs per pixel.
+- Tile origin not aligned to the 4-stud voxel grid.
+- A custom slot that is already occupied by a different material configuration.
+- A tile requiring more than the direct voxel import safety limit.
+
+For a validation report, record the Studio version/build, place setting for Expanded Terrain, plugin build hash, tile dimensions, tile world origin, elevation range, custom slots used, and results for orientation, seams, sculpt, materials, read-back and Undo. Attach screenshots of the L fixture, neighboring tile boundaries and companion-plugin completion status.
+
+## Acceptance condition
+
+Milestone 1 should be treated as Studio-validated only after the L fixture, production height mapping, neighboring tile seams, sculpt/pad transfer, exact material mapping, five-sample read-back and Undo all pass in a real Studio session. Automated repository tests and plugin code inspection alone do not meet that condition.

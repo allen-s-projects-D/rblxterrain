@@ -14,7 +14,7 @@ def apply_river_carving(grid, strength=0.035, threshold_ratio=0.002):
         return grid
     count = width * height
     accumulation = [1.0] * count
-    order = sorted(range(count), key=lambda idx: grid[idx // n][idx % n], reverse=True)
+    order = sorted(range(count), key=lambda idx: grid[idx // width][idx % width], reverse=True)
     for idx in order:
         x, y = idx % width, idx // width
         current = grid[y][x]

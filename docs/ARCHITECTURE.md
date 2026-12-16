@@ -21,11 +21,11 @@ The procedural engine does not require `bpy`. NumPy is used by the fast Blender 
 
 Generated mesh vertices store the procedural baseline in `RBLX_BaseElevation`. The difference between the current vertex Z and that baseline is the sculpt delta. On regeneration, the procedural field is rebuilt, the stored delta is resampled and applied, and a new baseline is written.
 
-Material painting is stored in the point-domain color attribute `RBLX_MaterialPaint`. It is captured before regeneration, resampled to the new grid and copied into mesh chunks. During export, the linear paint color is converted to sRGB and quantized to the nearest configured palette entry. Dyntopo and remeshing change the regular grid topology and therefore are not supported by this preservation workflow.
+Material painting is stored in the point-domain color attribute `RBLX_MaterialPaint`. It is captured before regeneration, resampled to the new grid and copied into mesh chunks. During export, the linear paint color is converted to sRGB bytes and quantized to the nearest configured palette key. NumPy and scalar conversion paths use the same sRGB-byte distance metric. Paint data with missing chunk coverage is rejected rather than silently filled with a default color. Dyntopo and remeshing change the regular grid topology and therefore are not supported by this preservation workflow.
 
 ## World coordinates
 
-The master Legends of War world envelope is 36,864 studs. The same seed and envelope must be used for every tile. Tile origins are world-space centers. Procedural noise is evaluated using world coordinates, so samples that represent the same world coordinate are deterministic across separate generation calls.
+The master Legends of War world envelope is 36,864 studs. The same seed and envelope must be used for every tile. Tile origins are world-space centers. The world minimum X/Z bounds must align to the 4-stud voxel grid. Procedural noise is evaluated using world coordinates, so samples that represent the same world coordinate are deterministic across separate generation calls. Export erosion is computed once over a shared coarse world field, then sampled consistently into all tiles. A one-cell halo around every tile produces identical edge gradients for automatic material classification.
 
 Blender coordinates map to Roblox as follows:
 
@@ -47,7 +47,7 @@ Heightmap rows are emitted north-to-south (positive Z to negative Z); columns ru
 
 ## Roblox export paths
 
-1. **Native Terrain Importer:** 16-bit height PNG plus exact-byte RGB colormap PNG, one 4-stud voxel per pixel. This is the recommended path for large world tiles.
+1. **Native Terrain Importer:** 16-bit height PNG plus exact-byte RGB colormap PNG, one 4-stud voxel per pixel, with an 8-bit height fallback using identical elevation bounds. Black/white heights use a fixed shared world range; every tile carries exact selection size and center instructions. Sculpt/pad deltas are sampled from Blender's regular-grid edit layer and applied before export. This is the recommended path for large world tiles.
 2. **Studio companion plugin:** raw16 elevation and raw24 material streams are read directly and written with `Terrain:WriteVoxelChannels`. It is intended for smaller feature tiles, additional voxel channels, water and the early cave pass.
 3. **Mesh chunks:** conventional meshes are split into regular patches under the configured triangle and side-length limits. Chunks reuse source border samples exactly.
 
