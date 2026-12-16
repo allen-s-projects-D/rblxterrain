@@ -11,7 +11,7 @@ from .materials import load_palette
 from .export import (
     write_heightmap_png, write_material_colormap_from_fields,
     write_roblox_studio_instructions, write_heightmap_metadata, write_colormap_png,
-    write_heightmap_raw16, write_material_raw24_from_fields
+    write_heightmap_raw16, write_material_raw24_from_fields, write_material_raw24_grid
 )
 
 STUDS_PER_PIXEL = 4
@@ -110,7 +110,8 @@ def write_orientation_test(output_dir, palette):
     return {"heightmap": height_path, "colormap": color_path}
 
 def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_level_y=0.0,
-                        palette_path=None, progress=None, include_orientation_test=True):
+                        palette_path=None, progress=None, include_orientation_test=True,
+                        painted_material_grid=None):
     """Generate a tiled, fixed-scale, 4-stud-per-pixel Roblox import package.
 
     cfg.width/depth describe the full map; cfg.origin_x/origin_y are its world-space
@@ -181,13 +182,38 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 value_scale=float(cfg.height),
                 value_offset=float(sea_level_y)
             )
-            write_material_colormap_from_fields(color_path, grid, slope, palette)
+            tile_materials = None
+            if painted_material_grid is not None:
+                source_h = len(painted_material_grid)
+                source_w = len(painted_material_grid[0]) if source_h else 0
+                if source_w < 2 or source_h < 2:
+                    raise ValueError("Painted material field must be at least 2x2")
+                tile_materials = []
+                for py in range(pixel_height):
+                    world_z = tile_z0 + (py + 0.5) * STUDS_PER_PIXEL
+                    sy = max(0, min(source_h - 1, int(round(
+                        ((world_z - world_min_z) / float(cfg.depth)) * (source_h - 1)
+                    ))))
+                    row_materials = []
+                    for px in range(pixel_width):
+                        world_x = tile_x0 + (px + 0.5) * STUDS_PER_PIXEL
+                        sx = max(0, min(source_w - 1, int(round(
+                            ((world_x - world_min_x) / float(cfg.width)) * (source_w - 1)
+                        ))))
+                        row_materials.append(painted_material_grid[sy][sx])
+                    tile_materials.append(row_materials)
+                write_colormap_png(color_path, tile_materials, palette)
+            else:
+                write_material_colormap_from_fields(color_path, grid, slope, palette)
             write_heightmap_raw16(
                 raw_height_path, grid,
                 minimum=float(sea_level_y - cfg.ocean_depth * cfg.height), maximum=float(sea_level_y + cfg.height),
                 value_scale=float(cfg.height), value_offset=float(sea_level_y)
             )
-            write_material_raw24_from_fields(raw_color_path, grid, slope, palette)
+            if tile_materials is not None:
+                write_material_raw24_grid(raw_color_path, tile_materials, palette)
+            else:
+                write_material_raw24_from_fields(raw_color_path, grid, slope, palette)
             write_roblox_studio_instructions(
                 studio_path, tile_width, tile_depth, cfg.height * (1.0 + cfg.ocean_depth),
                 center_x, center_z, sea_level_y, tile_name,
@@ -245,6 +271,7 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         "tile_count": len(tiles),
         "tiles": tiles,
         "palette_file": "per-tile palette.json",
+        "material_source": "preserved Blender vertex paint" if painted_material_grid is not None else "automatic height-and-slope classification",
         "axis_mapping": {"Blender X": "Roblox X", "Blender Y": "Roblox Z", "Blender Z": "Roblox Y"},
         "import_note": "Set each Studio selection size and position from its Studio.txt file. Never rescale the PNGs."
     }
