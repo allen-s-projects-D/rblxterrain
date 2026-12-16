@@ -6,6 +6,9 @@
 local ChangeHistoryService = game:GetService("ChangeHistoryService")
 local AssetService = game:GetService("AssetService")
 local HttpService = game:GetService("HttpService")
+local CollectionService = game:GetService("CollectionService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local StarterPlayer = game:GetService("StarterPlayer")
 local StudioService = game:GetService("StudioService")
 local ServerStorage = game:GetService("ServerStorage")
 local Terrain = workspace.Terrain
@@ -134,13 +137,23 @@ local meshHelpLabel = makeLabel(
     10
 )
 local selectMeshButton = makeButton("5. Select mesh chunk package files", 11)
-local meshLodInput = makeInput("Render LOD tier (0 = High, 1 = Medium, 2 = Low)", "0", 12)
-local meshCollisionInput = makeInput("Build collision proxies? (true/false)", "true", 13)
+local meshLodInput = makeInput("Legacy package LOD tier (v1 only)", "0", 12)
+local meshCollisionInput = makeInput("Build volumetric collision? (true/false)", "true", 13)
 local meshCollisionFidelityInput = makeInput("Collision fidelity (Box / Hull / Default / PreciseConvexDecomposition)", "Default", 14)
 local meshBatchInput = makeInput("Chunk creation batch size (1-8)", "2", 15)
-local placeMeshButton = makeButton("6. Place mesh chunks", 16)
+local placeMeshButton = makeButton("6. Place mesh chunks with dynamic LOD", 16)
 placeMeshButton.Active = false
-local statusLabel = makeLabel("No tile loaded.", 64, 17)
+local assetNameInput = makeInput("Published mesh asset name prefix", "RBLX Terrain", 17)
+local assetCreatorTypeInput = makeInput("Asset creator type (User / Group)", "User", 18)
+local assetCreatorIdInput = makeInput("Creator ID (blank = logged-in user)", "", 19)
+local publishMeshButton = makeButton("7. Publish/update persistent mesh assets", 20)
+publishMeshButton.Active = false
+local meshAssetHelpLabel = makeLabel(
+    "Publishing uploads mesh assets to Roblox. It is a separate explicit action; Studio asset publishing permissions and beta availability apply.",
+    64,
+    21
+)
+local statusLabel = makeLabel("No tile loaded.", 64, 22)
 
 local imported = nil
 local importedMesh = nil
@@ -179,7 +192,7 @@ local function decodeJson(contents, label)
 end
 
 local function meshIsFinite(value)
-    return value == value and value ~= math.huge and value ~= -math.huge
+    return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
 end
 
 local function meshBinaryInfo(bytes, label)
@@ -242,7 +255,7 @@ local function prepareMeshPackage(files)
     local manifest = decodeJson(byName["MeshPackage.json"], "MeshPackage.json")
     if type(manifest) ~= "table" or
         manifest.format ~= "RBLX Terrain Studio Mesh Chunk Package" or
-        manifest.format_version ~= 1 or
+        (manifest.format_version ~= 1 and manifest.format_version ~= 2) or
         type(manifest.source_name) ~= "string" or manifest.source_name == "" or
         type(manifest.chunks) ~= "table" or #manifest.chunks < 1 or #manifest.chunks > 1000 or
         manifest.chunk_count ~= #manifest.chunks or
@@ -257,10 +270,32 @@ local function prepareMeshPackage(files)
     if manifest.lod.enabled and (type(manifest.lod.distance_tiers) ~= "table" or #manifest.lod.distance_tiers ~= 3) then
         error("MeshPackage.json must contain all three LOD tiers when LOD is enabled")
     end
+    if manifest.format_version >= 2 and manifest.lod.enabled then
+        local switching = manifest.lod.distance_switching
+        local medium = type(switching) == "table" and tonumber(switching.medium_distance_studs) or nil
+        local low = type(switching) == "table" and tonumber(switching.low_distance_studs) or nil
+        local hysteresis = type(switching) == "table" and tonumber(switching.hysteresis_studs) or nil
+        local interval = type(switching) == "table" and tonumber(switching.update_interval_seconds or 0.2) or nil
+        if not meshIsFinite(medium) or not meshIsFinite(low) or not meshIsFinite(hysteresis) or
+            not meshIsFinite(interval) or medium <= 0 or low <= medium or hysteresis < 0 or
+            interval < 0.05 or interval > 2.0 then
+            error("MeshPackage.json has invalid dynamic LOD distance settings")
+        end
+    end
     if type(manifest.render.cast_shadows) ~= "boolean" then
         error("MeshPackage.json has an invalid cast_shadows setting")
     end
     if manifest.collision.enabled then
+        if manifest.format_version >= 2 then
+            local voxelSize = tonumber(
+                manifest.collision.requested_voxel_size_studs or manifest.collision.voxel_size_studs
+            )
+            local bottomDepth = tonumber(manifest.collision.bottom_depth_studs)
+            if not meshIsFinite(voxelSize) or voxelSize < 4 or voxelSize > 128 or
+                not meshIsFinite(bottomDepth) or bottomDepth < 16 or bottomDepth > 4096 then
+                error("MeshPackage.json has invalid volumetric collision resolution or depth")
+            end
+        end
         local stride = tonumber(manifest.collision.stride)
         local allowedFidelity = {
             BOX = true,
@@ -331,7 +366,22 @@ local function prepareMeshPackage(files)
             validateFile(chunk.lods[tostring(tier)], "LOD" .. tostring(tier), chunk.id)
         end
         if manifest.collision.enabled then
-            validateFile(chunk.collision, "collision", chunk.id)
+            if manifest.format_version >= 2 then
+                if type(chunk.collision) ~= "table" then
+                    error("Mesh chunk " .. tostring(chunk.id) .. " is missing its volumetric collision record")
+                end
+                local chunkVoxelSize = tonumber(chunk.collision.voxel_size_studs)
+                if not meshIsFinite(chunkVoxelSize) or chunkVoxelSize < 4 or chunkVoxelSize > 128 or
+                    type(chunk.collision.pieces) ~= "table" or #chunk.collision.pieces < 1 or
+                    #chunk.collision.pieces > 128 or chunk.collision.piece_count ~= #chunk.collision.pieces then
+                    error("Mesh chunk " .. tostring(chunk.id) .. " has invalid volumetric collision settings or pieces")
+                end
+                for pieceIndex, piece in ipairs(chunk.collision.pieces) do
+                    validateFile(piece, "collision volume piece " .. tostring(pieceIndex), chunk.id)
+                end
+            else
+                validateFile(chunk.collision, "collision", chunk.id)
+            end
         end
     end
     return {
@@ -1520,15 +1570,13 @@ end
 
 local retainedEditableMeshes = {}
 
-local function createMeshPartFromBinary(bytes, collisionFidelity, renderFidelity)
+local function createEditableMeshFromBinary(bytes)
     local editableMesh = nil
-    local keepEditableMesh = false
     local ok, result = pcall(function()
         editableMesh = AssetService:CreateEditableMesh()
         if not editableMesh then
-            error("Studio could not allocate an EditableMesh. Reduce Blender grid resolution or chunk density.")
+            error("Studio could not allocate an EditableMesh. Increase the collision voxel size or reduce chunk density.")
         end
-
         local data = buffer.fromstring(bytes)
         local vertexCount = buffer.readu32(data, 12)
         local triangleCount = buffer.readu32(data, 16)
@@ -1595,12 +1643,22 @@ local function createMeshPartFromBinary(bytes, collisionFidelity, renderFidelity
             cornerFaceIds[cornerIndex] = faceIds[index]
             cornerColorIds[cornerIndex] = colorIds[vertexColorLookup[c]]
         end
-        editableMesh:BatchSetVertexFaceAttributes(
-            cornerVertexIds,
-            cornerFaceIds,
-            cornerColorIds
-        )
+        editableMesh:BatchSetVertexFaceAttributes(cornerVertexIds, cornerFaceIds, cornerColorIds)
+        return editableMesh
+    end)
+    if not ok then
+        if editableMesh then
+            pcall(function() editableMesh:Destroy() end)
+        end
+        error("Editable terrain mesh creation failed. Details: " .. tostring(result))
+    end
+    return result
+end
 
+local function createMeshPartFromBinary(bytes, collisionFidelity, renderFidelity)
+    local editableMesh = createEditableMeshFromBinary(bytes)
+    local keepEditableMesh = false
+    local ok, result = pcall(function()
         local meshContent = Content.fromObject(editableMesh)
         local baked = false
         local bakeOk, bakeResult, bakedContent = pcall(function()
@@ -1610,29 +1668,315 @@ local function createMeshPartFromBinary(bytes, collisionFidelity, renderFidelity
             meshContent = bakedContent
             baked = true
         end
-
         local meshPart = AssetService:CreateMeshPartAsync(meshContent, {
             CollisionFidelity = collisionFidelity,
             RenderFidelity = renderFidelity,
         })
         if not baked then
-            -- Older Studio versions can still display EditableMesh-backed parts.
-            -- Keep the source alive because the MeshPart references its content.
             keepEditableMesh = true
             table.insert(retainedEditableMeshes, editableMesh)
         end
         return meshPart
     end)
-
-    if editableMesh and not keepEditableMesh then
-        pcall(function()
-            editableMesh:Destroy()
-        end)
+    if not keepEditableMesh then
+        pcall(function() editableMesh:Destroy() end)
     end
     if not ok then
-        error("Editable terrain mesh creation failed. Check Studio's mesh generation API availability and available memory. Details: " .. tostring(result))
+        error("Editable terrain MeshPart creation failed. Check Studio mesh API availability and memory. Details: " .. tostring(result))
     end
     return result
+end
+
+local function createMeshPartFromAsset(assetId, collisionFidelity, renderFidelity)
+    local numericId = tonumber(assetId)
+    if not meshIsFinite(numericId) or numericId <= 0 or numericId % 1 ~= 0 then
+        error("Persistent mesh asset registry contains an invalid asset ID.")
+    end
+    return AssetService:CreateMeshPartAsync(Content.fromAssetId(numericId), {
+        CollisionFidelity = collisionFidelity,
+        RenderFidelity = renderFidelity,
+    })
+end
+
+local function meshAssetPackageFolder(data, create)
+    local root = ReplicatedStorage:FindFirstChild("RBLXTerrainMeshAssets")
+    if root and (not root:IsA("Folder") or root:GetAttribute("RBLXTerrainGenerated") ~= true) then
+        error("ReplicatedStorage.RBLXTerrainMeshAssets exists but is not an RBLX Terrain registry folder; it was left untouched.")
+    end
+    if not root and create then
+        root = Instance.new("Folder")
+        root.Name = "RBLXTerrainMeshAssets"
+        root:SetAttribute("RBLXTerrainGenerated", true)
+        root.Parent = ReplicatedStorage
+        meshWriteCount += 1
+    end
+    if not root then return nil end
+    local package = root:FindFirstChild(data.package_name)
+    if package and (not package:IsA("Folder") or package:GetAttribute("RBLXTerrainGenerated") ~= true) then
+        error("The persistent mesh asset registry contains an unmarked package entry; it was left untouched.")
+    end
+    if not package and create then
+        package = Instance.new("Folder")
+        package.Name = data.package_name
+        package:SetAttribute("RBLXTerrainGenerated", true)
+        package.Parent = root
+        meshWriteCount += 1
+    end
+    return package
+end
+
+local function meshAssetRegistryId(data, key)
+    local package = meshAssetPackageFolder(data, false)
+    local entry = package and package:FindFirstChild(key)
+    if entry and (not entry:IsA("StringValue") or entry:GetAttribute("RBLXTerrainGenerated") ~= true) then
+        error("Persistent mesh asset registry entry " .. key .. " is not a marked RBLX Terrain StringValue; it was left untouched.")
+    end
+    return entry and entry.Value or nil
+end
+
+local function storeMeshAssetRegistryId(data, key, assetId, version)
+    local package = meshAssetPackageFolder(data, true)
+    local entry = package:FindFirstChild(key)
+    if not entry then
+        entry = Instance.new("StringValue")
+        entry.Name = key
+        entry:SetAttribute("RBLXTerrainGenerated", true)
+        entry.Parent = package
+        meshWriteCount += 1
+    elseif not entry:IsA("StringValue") or entry:GetAttribute("RBLXTerrainGenerated") ~= true then
+        error("Persistent mesh asset registry entry " .. key .. " is not a marked RBLX Terrain StringValue; it was left untouched.")
+    end
+    entry.Value = tostring(assetId)
+    entry:SetAttribute("LastPublishedVersion", tostring(version or ""))
+    entry:SetAttribute("PackageSource", data.manifest.source_name)
+    meshWriteCount += 1
+end
+
+local function meshAssetKey(chunkId, kind, tier)
+    if kind == "LOD" then
+        return string.format("Chunk_%04d_LOD%d", chunkId, tier)
+    end
+    return string.format("Chunk_%04d_Collision_%03d", chunkId, tier)
+end
+
+local function publishMeshPackage(data)
+    local prefix = string.gsub(assetNameInput.Text, "^%s*(.-)%s*$", "%1")
+    if prefix == "" then
+        error("Enter a non-empty mesh asset name prefix.")
+    end
+    local creatorTypeText = string.lower(string.gsub(assetCreatorTypeInput.Text, "%s+", ""))
+    local creatorType = creatorTypeText == "group" and Enum.AssetCreatorType.Group
+        or creatorTypeText == "user" and Enum.AssetCreatorType.User
+        or nil
+    if not creatorType then
+        error("Asset creator type must be User or Group.")
+    end
+    local creatorIdText = string.gsub(assetCreatorIdInput.Text, "%s+", "")
+    local creatorId = nil
+    if creatorIdText ~= "" then
+        creatorId = tonumber(creatorIdText)
+        if not creatorId or creatorId <= 0 or creatorId % 1 ~= 0 then
+            error("Creator ID must be a positive whole number.")
+        end
+    elseif creatorType == Enum.AssetCreatorType.Group then
+        error("A Group creator requires an explicit group ID.")
+    end
+
+    local successResult = Enum.CreateAssetResult.Success
+    local published, updated = 0, 0
+    local function stopIfCancelled()
+        if not cancelRequested then return false end
+        setStatus(string.format(
+            "Mesh asset publishing cancelled after %d new asset(s) and %d version update(s). Uploaded assets remain in the creator inventory; saved registry entries can be used for the next run.",
+            published, updated
+        ))
+        return true
+    end
+    local function publishOne(bytes, key, assetName)
+        local editableMesh = createEditableMeshFromBinary(bytes)
+        local existingId = meshAssetRegistryId(data, key)
+        local existingNumericId = existingId and tonumber(existingId) or nil
+        if existingId and (
+            not meshIsFinite(existingNumericId) or existingNumericId <= 0 or existingNumericId % 1 ~= 0
+        ) then
+            pcall(function() editableMesh:Destroy() end)
+            error("Persistent mesh asset registry contains an invalid ID for " .. key .. "; the value was not overwritten.")
+        end
+        local requestParameters = {
+            Name = string.sub(assetName, 1, 50),
+            Description = "Generated by RBLX Terrain Studio for " .. data.manifest.source_name,
+            CreatorType = creatorType,
+        }
+        if creatorId then requestParameters.CreatorId = creatorId end
+        local ok, result, value = pcall(function()
+            if existingId then
+                return AssetService:CreateAssetVersionAsync(
+                    editableMesh, Enum.AssetType.Mesh, existingNumericId, requestParameters
+                )
+            end
+            return AssetService:CreateAssetAsync(editableMesh, Enum.AssetType.Mesh, requestParameters)
+        end)
+        pcall(function() editableMesh:Destroy() end)
+        if not ok then
+            error("Roblox mesh asset publish failed for " .. key .. ": " .. tostring(result) ..
+                ". Check locally-loaded plugin status, Studio asset publishing beta and AssetCreateUpdate access.")
+        end
+        if result ~= successResult then
+            error("Roblox rejected mesh asset " .. key .. ": " .. tostring(result) .. " / " .. tostring(value))
+        end
+        local assetId = existingId or value
+        if not assetId then
+            error("Roblox reported a successful mesh publish without returning an asset ID for " .. key)
+        end
+        storeMeshAssetRegistryId(data, key, assetId, existingId and value or 1)
+        if existingId then updated += 1 else published += 1 end
+    end
+
+    for _, chunk in ipairs(data.manifest.chunks) do
+        for tier = 0, (data.manifest.lod.enabled and 2 or 0) do
+            if stopIfCancelled() then return false end
+            local entry = chunk.lods[tostring(tier)]
+            local key = meshAssetKey(chunk.id, "LOD", tier)
+            publishOne(data.binaries[entry.file].bytes, key,
+                string.format("%s %s Chunk %04d LOD %d", prefix, data.manifest.source_name, chunk.id, tier))
+            task.wait()
+        end
+        if data.manifest.collision.enabled then
+            local pieces = data.manifest.format_version >= 2
+                and chunk.collision.pieces
+                or {chunk.collision}
+            for pieceIndex, piece in ipairs(pieces) do
+                if stopIfCancelled() then return false end
+                local key = meshAssetKey(chunk.id, "Collision", piece.piece_index or (pieceIndex - 1))
+                publishOne(data.binaries[piece.file].bytes, key,
+                    string.format("%s %s Chunk %04d Collision %03d", prefix, data.manifest.source_name, chunk.id, piece.piece_index or (pieceIndex - 1)))
+                task.wait()
+            end
+        end
+    end
+    setStatus(string.format(
+        "Mesh assets published: %d new, %d updated. Asset IDs are stored in ReplicatedStorage/RBLXTerrainMeshAssets/%s; save the place to retain the registry.",
+        published, updated, data.package_name
+    ))
+end
+
+local CLIENT_LOD_CONTROLLER_SOURCE = [==[
+local CollectionService = game:GetService("CollectionService")
+local TAG = "RBLXTerrainMeshLODGroup"
+local states = {}
+
+local function setTier(state, tier)
+    for index, part in ipairs(state.parts) do
+        if part and part.Parent then
+            part.LocalTransparencyModifier = ((index - 1) == tier) and 0 or 1
+        end
+    end
+    state.tier = tier
+end
+
+local function attach(model)
+    if states[model] then return end
+    local parts = {
+        model:WaitForChild("RenderLOD0", 30),
+        model:WaitForChild("RenderLOD1", 30),
+        model:WaitForChild("RenderLOD2", 30),
+    }
+    if not model.Parent or not parts[1] or not parts[2] or not parts[3] then return end
+    local center = model:GetAttribute("RBLXTerrainLODCenter")
+    if typeof(center) ~= "Vector3" then return end
+    states[model] = {
+        parts = parts,
+        center = center,
+        radius = math.max(0, tonumber(model:GetAttribute("RBLXTerrainLODBoundsRadius")) or 0),
+        medium = tonumber(model:GetAttribute("RBLXTerrainLODMidDistance")) or 600,
+        low = tonumber(model:GetAttribute("RBLXTerrainLODLowDistance")) or 1600,
+        hysteresis = math.max(0, tonumber(model:GetAttribute("RBLXTerrainLODHysteresis")) or 100),
+        tier = -1,
+    }
+    setTier(states[model], 0)
+end
+
+local function detach(model)
+    local state = states[model]
+    if state then
+        for _, part in ipairs(state.parts) do
+            if part and part.Parent then
+                part.LocalTransparencyModifier = 0
+            end
+        end
+        states[model] = nil
+    end
+end
+
+for _, model in ipairs(CollectionService:GetTagged(TAG)) do
+    task.spawn(attach, model)
+end
+CollectionService:GetInstanceAddedSignal(TAG):Connect(function(model)
+    task.spawn(attach, model)
+end)
+CollectionService:GetInstanceRemovedSignal(TAG):Connect(detach)
+
+while true do
+    local camera = workspace.CurrentCamera
+    if camera then
+        local cameraPosition = camera.CFrame.Position
+        for model, state in pairs(states) do
+            if not model.Parent then
+                states[model] = nil
+            else
+                local distance = math.max(0, (cameraPosition - state.center).Magnitude - state.radius)
+                local tier = state.tier
+                if tier == 0 then
+                    if distance > state.low + state.hysteresis then
+                        tier = 2
+                    elseif distance > state.medium + state.hysteresis then
+                        tier = 1
+                    end
+                elseif tier == 1 then
+                    if distance < state.medium - state.hysteresis then
+                        tier = 0
+                    elseif distance > state.low + state.hysteresis then
+                        tier = 2
+                    end
+                elseif tier == 2 then
+                    if distance < state.medium - state.hysteresis then
+                        tier = 0
+                    elseif distance < state.low - state.hysteresis then
+                        tier = 1
+                    end
+                end
+                if tier ~= state.tier then
+                    setTier(state, tier)
+                end
+            end
+        end
+    end
+    task.wait(0.2)
+end
+]==]
+
+local function ensureClientLodController()
+    local scripts = StarterPlayer:FindFirstChildOfClass("StarterPlayerScripts")
+    if not scripts then
+        error("StarterPlayer has no StarterPlayerScripts container. Add StarterPlayerScripts under StarterPlayer in Explorer and retry mesh placement.")
+    end
+    local existing = scripts:FindFirstChild("RBLXTerrainMeshLODController")
+    if existing and (
+        not existing:IsA("LocalScript") or
+        existing:GetAttribute("RBLXTerrainGenerated") ~= true
+    ) then
+        error("StarterPlayerScripts.RBLXTerrainMeshLODController already exists and is not managed by RBLX Terrain.")
+    end
+    local controller = existing
+    if not controller then
+        controller = Instance.new("LocalScript")
+        controller.Name = "RBLXTerrainMeshLODController"
+        controller:SetAttribute("RBLXTerrainGenerated", true)
+        controller.Parent = scripts
+        meshWriteCount += 1
+    end
+    controller.Source = CLIENT_LOD_CONTROLLER_SOURCE
+    return controller
 end
 
 local function meshPackageCFrame(origin)
@@ -1641,11 +1985,14 @@ end
 
 local function placeMeshPackage(data)
     local manifest = data.manifest
+    local isDynamicPackage = manifest.format_version >= 2 and manifest.lod.enabled
     local requestedTier = tonumber(meshLodInput.Text)
-    if not requestedTier or requestedTier % 1 ~= 0 or requestedTier < 0 or requestedTier > 2 then
-        error("Mesh LOD tier must be 0, 1 or 2.")
+    if manifest.format_version == 1 and (
+        not requestedTier or requestedTier % 1 ~= 0 or requestedTier < 0 or requestedTier > 2
+    ) then
+        error("Legacy mesh LOD tier must be 0, 1 or 2.")
     end
-    if not manifest.lod.enabled and requestedTier ~= 0 then
+    if manifest.format_version == 1 and not manifest.lod.enabled and requestedTier ~= 0 then
         error("This package only contains LOD tier 0; enable mesh LOD and re-export to use tiers 1 and 2.")
     end
     local collisionText = string.lower(string.gsub(meshCollisionInput.Text, "%s+", ""))
@@ -1669,6 +2016,9 @@ local function placeMeshPackage(data)
         error("Collision fidelity must be Box, Hull, Default or PreciseConvexDecomposition.")
     end
 
+    if isDynamicPackage then
+        ensureClientLodController()
+    end
     local rootFolder = workspace:FindFirstChild("RBLX_TerrainMeshes")
     if rootFolder and not rootFolder:IsA("Folder") then
         error("Workspace.RBLX_TerrainMeshes exists but is not a Folder.")
@@ -1698,6 +2048,7 @@ local function placeMeshPackage(data)
     packageFolder:SetAttribute("RBLXTerrainMeshPackageVersion", manifest.format_version)
     packageFolder:SetAttribute("RBLXTerrainSourceName", manifest.source_name)
     packageFolder:SetAttribute("RBLXTerrainLODEnabled", manifest.lod.enabled)
+    packageFolder:SetAttribute("RBLXTerrainDynamicLOD", isDynamicPackage)
     packageFolder:SetAttribute("RBLXTerrainCollisionEnabled", useCollision)
     packageFolder.Parent = rootFolder
     meshWriteCount += 1
@@ -1706,6 +2057,19 @@ local function placeMeshPackage(data)
         and Enum.RenderFidelity.Automatic
         or Enum.RenderFidelity.Performance
     local placedChunks = 0
+
+    local function createPackagePart(binaryEntry, assetKey, fidelity, partRenderFidelity)
+        local assetId = meshAssetRegistryId(data, assetKey)
+        if assetId then
+            local ok, part = pcall(createMeshPartFromAsset, assetId, fidelity, partRenderFidelity)
+            if ok then
+                return part, "asset"
+            end
+            setStatus("Persistent asset " .. assetKey .. " could not be loaded; using the package binary. " .. tostring(part))
+        end
+        return createMeshPartFromBinary(data.binaries[binaryEntry.file].bytes, fidelity, partRenderFidelity), "binary"
+    end
+
     for _, chunk in ipairs(manifest.chunks) do
         if cancelRequested then
             importCancelled = true
@@ -1715,52 +2079,91 @@ local function placeMeshPackage(data)
             ))
             break
         end
-        local lodEntry = chunk.lods[tostring(requestedTier)]
-        local renderBinary = data.binaries[lodEntry.file].bytes
         local chunkModel = Instance.new("Model")
         chunkModel.Name = string.format("Chunk_%04d", chunk.id)
         chunkModel:SetAttribute("RBLXTerrainGenerated", true)
         chunkModel:SetAttribute("RBLXTerrainChunkId", chunk.id)
-        chunkModel:SetAttribute("RBLXTerrainLODTier", requestedTier)
         chunkModel.Parent = packageFolder
         meshWriteCount += 1
 
-        local renderPart = createMeshPartFromBinary(renderBinary, Enum.CollisionFidelity.Box, renderFidelity)
-        renderPart.Name = "RenderMesh"
-        renderPart.Anchored = true
-        renderPart.CanCollide = false
-        renderPart.CanTouch = false
-        renderPart.CanQuery = not useCollision
-        renderPart.CastShadow = manifest.render.cast_shadows
-        renderPart.CFrame = meshPackageCFrame(chunk.origin)
-        renderPart:SetAttribute("RBLXTerrainGenerated", true)
-        renderPart:SetAttribute("RBLXTerrainChunkId", chunk.id)
-        renderPart:SetAttribute("RBLXTerrainLODTier", requestedTier)
-        renderPart.Parent = chunkModel
-        meshWriteCount += 1
-
-        if useCollision and chunk.collision then
-            local collisionPart = createMeshPartFromBinary(
-                data.binaries[chunk.collision.file].bytes,
-                collisionFidelity,
-                Enum.RenderFidelity.Performance
+        local tiers = {}
+        if isDynamicPackage then
+            tiers = {0, 1, 2}
+            local switching = manifest.lod.distance_switching
+            local bounds = chunk.bounds
+            local center = Vector3.new(
+                (bounds[1] + bounds[4]) * 0.5,
+                (bounds[2] + bounds[5]) * 0.5,
+                (bounds[3] + bounds[6]) * 0.5
             )
-            collisionPart.Name = "CollisionProxy"
-            collisionPart.Anchored = true
-            collisionPart.CanCollide = true
-            collisionPart.CanTouch = false
-            collisionPart.CanQuery = true
-            collisionPart.Transparency = 1
-            collisionPart.CastShadow = false
-            collisionPart.CFrame = meshPackageCFrame(chunk.origin)
-            collisionPart:SetAttribute("RBLXTerrainGenerated", true)
-            collisionPart:SetAttribute("RBLXTerrainCollisionProxy", true)
-            collisionPart:SetAttribute("RBLXTerrainCollisionStride", chunk.collision.stride)
-            collisionPart.Parent = chunkModel
+            local radius = (Vector3.new(
+                bounds[4] - bounds[1],
+                bounds[5] - bounds[2],
+                bounds[6] - bounds[3]
+            ) * 0.5).Magnitude
+            chunkModel:SetAttribute("RBLXTerrainLODCenter", center)
+            chunkModel:SetAttribute("RBLXTerrainLODBoundsRadius", radius)
+            chunkModel:SetAttribute("RBLXTerrainLODMidDistance", tonumber(switching.medium_distance_studs))
+            chunkModel:SetAttribute("RBLXTerrainLODLowDistance", tonumber(switching.low_distance_studs))
+            chunkModel:SetAttribute("RBLXTerrainLODHysteresis", tonumber(switching.hysteresis_studs))
+            CollectionService:AddTag(chunkModel, "RBLXTerrainMeshLODGroup")
+        elseif manifest.lod.enabled then
+            tiers = {requestedTier}
+        else
+            tiers = {0}
+        end
+
+        for _, tier in ipairs(tiers) do
+            local lodEntry = chunk.lods[tostring(tier)]
+            local partName = isDynamicPackage and ("RenderLOD" .. tostring(tier)) or
+                (manifest.format_version == 1 and "RenderMesh" or "RenderLOD0")
+            local key = meshAssetKey(chunk.id, "LOD", tier)
+            local renderPart = createPackagePart(lodEntry, key, Enum.CollisionFidelity.Box, renderFidelity)
+            renderPart.Name = partName
+            renderPart.Anchored = true
+            renderPart.CanCollide = false
+            renderPart.CanTouch = false
+            renderPart.CanQuery = not useCollision
+            renderPart.CastShadow = manifest.render.cast_shadows
+            renderPart.CFrame = meshPackageCFrame(chunk.origin)
+            renderPart:SetAttribute("RBLXTerrainGenerated", true)
+            renderPart:SetAttribute("RBLXTerrainChunkId", chunk.id)
+            renderPart:SetAttribute("RBLXTerrainLODTier", tier)
+            renderPart.Parent = chunkModel
             meshWriteCount += 1
         end
 
-        if manifest.lod.enabled and workspace.StreamingEnabled then
+        if useCollision and chunk.collision then
+            local collisionPieces
+            if manifest.format_version >= 2 then
+                collisionPieces = chunk.collision.pieces
+            else
+                collisionPieces = {chunk.collision}
+            end
+            for pieceIndex, piece in ipairs(collisionPieces) do
+                local stableIndex = piece.piece_index or (pieceIndex - 1)
+                local key = meshAssetKey(chunk.id, "Collision", stableIndex)
+                local collisionPart = createPackagePart(
+                    piece, key, collisionFidelity, Enum.RenderFidelity.Performance
+                )
+                collisionPart.Name = string.format("CollisionProxy_%03d", stableIndex)
+                collisionPart.Anchored = true
+                collisionPart.CanCollide = true
+                collisionPart.CanTouch = false
+                collisionPart.CanQuery = true
+                collisionPart.Transparency = 1
+                collisionPart.CastShadow = false
+                collisionPart.CFrame = meshPackageCFrame(chunk.origin)
+                collisionPart:SetAttribute("RBLXTerrainGenerated", true)
+                collisionPart:SetAttribute("RBLXTerrainCollisionProxy", true)
+                collisionPart:SetAttribute("RBLXTerrainCollisionPiece", stableIndex)
+                collisionPart:SetAttribute("RBLXTerrainCollisionVoxelSize", chunk.collision.voxel_size_studs or 0)
+                collisionPart.Parent = chunkModel
+                meshWriteCount += 1
+            end
+        end
+
+        if manifest.format_version == 1 and manifest.lod.enabled and workspace.StreamingEnabled then
             pcall(function()
                 chunkModel.LevelOfDetail = Enum.ModelLevelOfDetail.SLIM
             end)
@@ -1769,6 +2172,7 @@ local function placeMeshPackage(data)
                 chunkModel.LevelOfDetail = Enum.ModelLevelOfDetail.Disabled
             end)
         end
+        chunkModel:SetAttribute("RBLXTerrainLODTier", isDynamicPackage and -1 or tiers[1])
         placedChunks += 1
         if placedChunks % batchSize == 0 then
             setStatus(string.format(
@@ -1780,10 +2184,10 @@ local function placeMeshPackage(data)
     end
     if not importCancelled then
         setStatus(string.format(
-            "Placed %d terrain mesh chunks for %s using LOD%d; collision proxies %s.",
+            "Placed %d terrain mesh chunks for %s using %s; volumetric collision %s.",
             placedChunks,
             manifest.source_name,
-            requestedTier,
+            isDynamicPackage and "camera-distance LOD" or ("legacy LOD" .. tostring(tiers[1])),
             useCollision and ("enabled (" .. requestedCollision .. ")") or "disabled"
         ))
     end
@@ -2051,11 +2455,13 @@ selectMeshButton.Activated:Connect(function()
     if not success then
         importedMesh = nil
         placeMeshButton.Active = false
+        publishMeshButton.Active = false
         setStatus("Mesh package rejected: " .. tostring(prepared))
         return
     end
     importedMesh = prepared
     placeMeshButton.Active = true
+    publishMeshButton.Active = true
     setStatus(string.format(
         "Loaded mesh package %s: %d chunks, %s LOD, collision %s.",
         prepared.manifest.source_name,
@@ -2077,8 +2483,10 @@ placeMeshButton.Activated:Connect(function()
     cancelRequested = false
     importCancelled = false
     meshWriteCount = 0
+    cancelRequested = false
     selectMeshButton.Active = false
     placeMeshButton.Active = false
+    publishMeshButton.Active = false
     importButton.Active = false
     buildButton.Active = false
     environmentButton.Active = false
@@ -2091,6 +2499,7 @@ placeMeshButton.Activated:Connect(function()
         importing = false
         selectMeshButton.Active = true
         placeMeshButton.Active = importedMesh ~= nil
+        publishMeshButton.Active = importedMesh ~= nil
         importButton.Active = true
         buildButton.Active = true
         environmentButton.Active = imported ~= nil and imported.environment ~= nil
@@ -2116,10 +2525,68 @@ placeMeshButton.Activated:Connect(function()
     importing = false
     selectMeshButton.Active = true
     placeMeshButton.Active = importedMesh ~= nil
+    publishMeshButton.Active = importedMesh ~= nil
     importButton.Active = true
     buildButton.Active = imported ~= nil
     environmentButton.Active = imported ~= nil and imported.environment ~= nil
     generateAssetsButton.Active = true
+end)
+
+publishMeshButton.Activated:Connect(function()
+    if importing then return end
+    if not importedMesh then
+        setStatus("Select a valid MeshPackage.json and all referenced .meshbin files first.")
+        return
+    end
+    importing = true
+    cancelRequested = false
+    meshWriteCount = 0
+    selectMeshButton.Active = false
+    placeMeshButton.Active = false
+    publishMeshButton.Active = false
+    importButton.Active = false
+    buildButton.Active = false
+    environmentButton.Active = false
+    generateAssetsButton.Active = false
+    local recording = ChangeHistoryService:TryBeginRecording(
+        "RBLXTerrainStudioMeshAssetPublish",
+        "Register RBLX Terrain Persistent Mesh Asset IDs"
+    )
+    if not recording then
+        importing = false
+        selectMeshButton.Active = true
+        placeMeshButton.Active = importedMesh ~= nil
+        publishMeshButton.Active = importedMesh ~= nil
+        importButton.Active = true
+        buildButton.Active = imported ~= nil
+        environmentButton.Active = imported ~= nil and imported.environment ~= nil
+        generateAssetsButton.Active = true
+        setStatus("Could not start a Studio Undo recording. No persistent asset IDs were written to the place.")
+        return
+    end
+    local ok, err = pcall(publishMeshPackage, importedMesh)
+    local finishOperation = meshWriteCount > 0
+        and Enum.FinishRecordingOperation.Commit
+        or Enum.FinishRecordingOperation.Cancel
+    local finishOk, finishError = pcall(function()
+        ChangeHistoryService:FinishRecording(recording, finishOperation)
+    end)
+    if not finishOk then
+        setStatus("Asset publishing finished, but Studio could not finalize its Undo record: " .. tostring(finishError))
+    elseif not ok then
+        setStatus("Asset publishing stopped after " .. tostring(meshWriteCount) ..
+            " registry change(s): " .. tostring(err) ..
+            ". Any assets already uploaded remain in the creator inventory; registry changes are one Studio Undo.")
+    end
+    importing = false
+    selectMeshButton.Active = true
+    placeMeshButton.Active = importedMesh ~= nil
+    publishMeshButton.Active = importedMesh ~= nil
+    importButton.Active = true
+    buildButton.Active = imported ~= nil
+    environmentButton.Active = imported ~= nil and imported.environment ~= nil
+    generateAssetsButton.Active = true
+    cancelRequested = false
 end)
 
 importButton.Activated:Connect(function()
@@ -2216,7 +2683,7 @@ end)
 cancelButton.Activated:Connect(function()
     if importing then
         cancelRequested = true
-        setStatus("Cancellation requested; stopping after the current write batch.")
+        setStatus("Cancellation requested; stopping after the current write/upload operation.")
     end
 end)
 

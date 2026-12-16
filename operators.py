@@ -10,6 +10,8 @@ from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
 from .rblxterrain.mesh_export import grid_lod_indices, write_mesh_binary
+from .rblxterrain.mesh_volume import build_collision_volume
+from .rblxterrain.caves import build_geology_features
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute, create_point_color_attribute, copy_point_attribute
 from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid
@@ -165,8 +167,13 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     environment_ecology_years: IntProperty(name="Ecological Age (years)", default=30, min=0, max=300)
     environment_lod_enabled: BoolProperty(name="Use Roblox Model LOD", default=True)
     mesh_lod_enabled: BoolProperty(name="Export three mesh LOD tiers", default=True)
-    mesh_collision_enabled: BoolProperty(name="Export simplified collision proxy", default=True)
+    mesh_collision_enabled: BoolProperty(name="Export watertight volumetric collision", default=True)
     mesh_collision_stride: IntProperty(name="Collision Grid Stride", default=4, min=2, max=8, step=2)
+    mesh_collision_voxel_size: IntProperty(name="Collision Volume Voxel Size", default=16, min=8, max=32, step=4)
+    mesh_collision_bottom_depth: FloatProperty(name="Collision Volume Bottom Depth", default=256.0, min=32.0, max=2048.0)
+    mesh_lod_medium_distance: FloatProperty(name="LOD High → Medium Distance", default=600.0, min=100.0, max=5000.0)
+    mesh_lod_low_distance: FloatProperty(name="LOD Medium → Low Distance", default=1600.0, min=200.0, max=10000.0)
+    mesh_lod_hysteresis: FloatProperty(name="LOD Distance Hysteresis", default=100.0, min=10.0, max=500.0)
     mesh_collision_fidelity: EnumProperty(name="Collision Fidelity", items=[
         ("BOX", "Box", "Lowest-cost bounding box"),
         ("HULL", "Hull", "Convex hull collision"),
@@ -718,6 +725,8 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
         wm = context.window_manager
         try:
             cfg = _config(s)
+            if s.mesh_lod_enabled and s.mesh_lod_low_distance <= s.mesh_lod_medium_distance:
+                raise ValueError("LOD Medium → Low Distance must be greater than High → Medium Distance")
             palette = _palette_for_settings(s)
             source = bpy.data.objects.get(s.output_name)
             painted_material_grid = None
@@ -1048,6 +1057,20 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     world_positions.append((float(world.x), float(world.z), float(world.y)))
                 if not all(math.isfinite(value) for position in world_positions for value in position):
                     raise ValueError("%s contains non-finite world-space vertices" % chunk.name)
+                if s.mesh_collision_enabled:
+                    horizontal_tolerance = 0.05
+                    grid_origin_x = world_positions[0][0]
+                    grid_origin_z = world_positions[0][2]
+                    for vertex_index, position in enumerate(world_positions):
+                        local_x = vertex_index % nx
+                        local_z = vertex_index // nx
+                        expected_x = grid_origin_x + width * local_x / (nx - 1)
+                        expected_z = grid_origin_z + depth * local_z / (nz - 1)
+                        if abs(position[0] - expected_x) > horizontal_tolerance or abs(position[2] - expected_z) > horizontal_tolerance:
+                            raise ValueError(
+                                "%s has horizontal vertex displacement; volumetric collision requires an unchanged regular X/Z grid. Use the native voxel route for non-heightfield caves or overhangs."
+                                % chunk.name
+                            )
                 minima = tuple(min(position[axis] for position in world_positions) for axis in range(3))
                 maxima = tuple(max(position[axis] for position in world_positions) for axis in range(3))
                 origin = tuple((minima[axis] + maxima[axis]) * 0.5 for axis in range(3))
@@ -1103,26 +1126,100 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     }
 
                 if s.mesh_collision_enabled:
-                    collision_lod = grid_lod_indices(nx, nz, s.mesh_collision_stride)
-                    collision_positions = [local_positions[source_index] for source_index in collision_lod["source_indices"]]
-                    collision_colors = [colors[source_index] for source_index in collision_lod["source_indices"]]
-                    filename = "%s_Chunk_%04d_Collision.meshbin" % (safe_prefix, index)
-                    stats = write_mesh_binary(
-                        os.path.join(self.directory, filename),
-                        collision_positions, collision_lod["triangles"], collision_colors
+                    top_grid = [
+                        [world_positions[z * nx + x][1] for x in range(nx)]
+                        for z in range(nz)
+                    ]
+                    normalized_grid = [
+                        [(value - float(s.sea_level_y)) / max(1e-6, float(s.height)) for value in row]
+                        for row in top_grid
+                    ]
+                    sample_x = width / (nx - 1)
+                    sample_z = depth / (nz - 1)
+                    collision_voxel_size = min(
+                        128.0,
+                        max(float(s.mesh_collision_voxel_size), sample_x, sample_z),
                     )
+                    slope_grid = []
+                    for z in range(nz):
+                        row = []
+                        for x in range(nx):
+                            left = top_grid[z][max(0, x - 1)]
+                            right = top_grid[z][min(nx - 1, x + 1)]
+                            down = top_grid[max(0, z - 1)][x]
+                            up = top_grid[min(nz - 1, z + 1)][x]
+                            gx = (right - left) / (sample_x * (2 if 0 < x < nx - 1 else 1))
+                            gz = (up - down) / (sample_z * (2 if 0 < z < nz - 1 else 1))
+                            row.append(min(1.0, math.atan(math.sqrt(gx * gx + gz * gz)) / (math.pi * 0.5)))
+                        slope_grid.append(row)
+                    geology = build_geology_features(
+                        normalized_grid, slope_grid, width, depth, origin[0], origin[2],
+                        float(s.height), sea_level_y=float(s.sea_level_y), seed=int(s.seed),
+                        cave_count=int(s.cave_count), cave_radius_studs=float(s.cave_radius_studs),
+                        overhang_density=float(s.overhang_density), overhang_length_studs=float(s.overhang_length_studs), pixel_centers=False,
+                    )
+                    cave_segments = list(geology.get("cave_segments", []))
+                    # Open one vertical entrance from the surface to the first node of each
+                    # network. The same signed-volume extraction carves the entrance and tunnels.
+                    first_nodes = {}
+                    for segment in cave_segments:
+                        network = segment.get("network")
+                        if network not in first_nodes:
+                            first_nodes[network] = segment["start"]
+                    minimum_x = origin[0] - width * 0.5
+                    minimum_z = origin[2] - depth * 0.5
+                    for network, start in first_nodes.items():
+                        gx = max(0.0, min(nx - 1.0, (float(start[0]) - minimum_x) / sample_x))
+                        gz = max(0.0, min(nz - 1.0, (float(start[2]) - minimum_z) / sample_z))
+                        x0, z0 = int(math.floor(gx)), int(math.floor(gz))
+                        x1, z1 = min(nx - 1, x0 + 1), min(nz - 1, z0 + 1)
+                        tx, tz = gx - x0, gz - z0
+                        top = top_grid[z0][x0] * (1.0 - tx) + top_grid[z0][x1] * tx
+                        bottom = top_grid[z1][x0] * (1.0 - tx) + top_grid[z1][x1] * tx
+                        surface_y = top * (1.0 - tz) + bottom * tz
+                        if surface_y > float(start[1]) + 2.0:
+                            cave_segments.append({
+                                "start": [float(start[0]), surface_y + collision_voxel_size * 0.5, float(start[2])],
+                                "end": list(start),
+                                "radius": max(4.0, float(s.cave_radius_studs)),
+                                "network": network,
+                            })
+                    volume_pieces = build_collision_volume(
+                        top_grid, width, depth, origin,
+                        bottom_depth_studs=float(s.mesh_collision_bottom_depth),
+                        voxel_size_studs=collision_voxel_size,
+                        cave_segments=cave_segments,
+                        cave_chambers=geology.get("cave_chambers", []),
+                        overhangs=geology.get("overhangs", []),
+                    )
+                    collision_records = []
+                    for piece_index, piece in enumerate(volume_pieces):
+                        filename = "%s_Chunk_%04d_Collision_%03d.meshbin" % (safe_prefix, index, piece_index)
+                        stats = write_mesh_binary(
+                            os.path.join(self.directory, filename),
+                            piece["vertices"], piece["triangles"], piece["colors"]
+                        )
+                        collision_records.append({
+                            "file": filename,
+                            "piece_index": piece_index,
+                            "vertex_count": stats["vertex_count"],
+                            "triangle_count": stats["triangle_count"],
+                            "bytes": stats["bytes"],
+                        })
                     chunk_record["collision"] = {
-                        "file": filename,
-                        "stride": s.mesh_collision_stride,
-                        "vertex_count": stats["vertex_count"],
-                        "triangle_count": stats["triangle_count"],
-                        "bytes": stats["bytes"],
+                        "stride": int(s.mesh_collision_stride),
+                        "voxel_size_studs": collision_voxel_size,
+                        "bottom_depth_studs": float(s.mesh_collision_bottom_depth),
+                        "caves_enabled": bool(s.cave_count > 0),
+                        "representation": "watertight signed-distance terrain volume with carved cave capsules/chambers and unioned cliff shelves",
+                        "piece_count": len(collision_records),
+                        "pieces": collision_records,
                     }
                 package_chunks.append(chunk_record)
 
             package = {
                 "format": "RBLX Terrain Studio Mesh Chunk Package",
-                "format_version": 1,
+                "format_version": 2,
                 "source_name": source.name,
                 "coordinate_system": "Roblox XYZ studs; Blender X/Z/Y mapped to Roblox X/Y/Z",
                 "binary_format": {
@@ -1146,18 +1243,27 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                         {"id": 1, "name": "Medium", "stride": 2},
                         {"id": 2, "name": "Low", "stride": 4},
                     ] if s.mesh_lod_enabled else [{"id": 0, "name": "High", "stride": 1}],
-                    "selection": "Choose one tier in the Studio companion; Roblox Model SLIM is an additional streaming-based far-field representation.",
+                    "selection": "Client-side camera-distance switching with per-chunk bounding-sphere distance and hysteresis.",
+                    "distance_switching": {
+                        "medium_distance_studs": float(s.mesh_lod_medium_distance),
+                        "low_distance_studs": float(s.mesh_lod_low_distance),
+                        "hysteresis_studs": float(s.mesh_lod_hysteresis),
+                        "update_interval_seconds": 0.20,
+                    },
                 },
                 "collision": {
                     "enabled": bool(s.mesh_collision_enabled),
                     "stride": int(s.mesh_collision_stride),
                     "fidelity": s.mesh_collision_fidelity,
-                    "representation": "independent decimated terrain surface mesh" if s.mesh_collision_enabled else "disabled",
+                    "representation": "watertight signed-distance terrain volume with carved cave capsules/chambers and unioned cliff shelves" if s.mesh_collision_enabled else "disabled",
+                    "requested_voxel_size_studs": int(s.mesh_collision_voxel_size),
+                    "adaptive_source_spacing": True,
+                    "bottom_depth_studs": float(s.mesh_collision_bottom_depth),
                 },
                 "render": {
                     "fidelity": s.mesh_render_fidelity,
                     "cast_shadows": bool(s.mesh_cast_shadows),
-                    "streaming_model_lod": "SLIM when instance streaming is enabled",
+                    "streaming_model_lod": "Legacy version-1 imports only; version-2 uses custom client camera-distance LOD",
                 },
                 "chunk_count": len(package_chunks),
                 "chunks": package_chunks,
@@ -1168,7 +1274,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
             self.report({"INFO"}, "Exported %d mesh chunks with %s LOD and %s collision to %s" % (
                 len(package_chunks),
                 "three-tier" if s.mesh_lod_enabled else "single-tier",
-                "simplified" if s.mesh_collision_enabled else "disabled",
+                "volumetric" if s.mesh_collision_enabled else "disabled",
                 self.directory
             ))
             return {"FINISHED"}

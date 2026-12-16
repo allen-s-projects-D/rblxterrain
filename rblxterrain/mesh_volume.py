@@ -1,0 +1,406 @@
+# SPDX-License-Identifier: MIT
+"""Watertight volumetric collision mesh extraction for regular heightfield chunks.
+
+The signed field represents the solid below a heightfield and above a bottom
+plane. Generated overhangs are unioned into the solid; cave capsules and
+chambers are subtracted before marching tetrahedra extracts its boundary.
+"""
+import math
+
+MAX_VOLUME_TRIANGLES = 19998
+MAX_VOLUME_VERTICES = 30000
+MAX_VOLUME_GRID_POINTS = 1500000
+
+_CUBE_CORNERS = (
+    (0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1),
+    (0, 1, 0), (1, 1, 0), (1, 1, 1), (0, 1, 1),
+)
+_TETRAHEDRA = (
+    (0, 5, 1, 6), (0, 1, 2, 6), (0, 2, 3, 6),
+    (0, 3, 7, 6), (0, 7, 4, 6), (0, 4, 5, 6),
+)
+
+
+def _height_sample(grid, fx, fz):
+    rows = len(grid)
+    columns = len(grid[0])
+    fx = max(0.0, min(columns - 1.0, fx))
+    fz = max(0.0, min(rows - 1.0, fz))
+    x0, z0 = int(math.floor(fx)), int(math.floor(fz))
+    x1, z1 = min(columns - 1, x0 + 1), min(rows - 1, z0 + 1)
+    tx, tz = fx - x0, fz - z0
+    top = float(grid[z0][x0]) * (1.0 - tx) + float(grid[z0][x1]) * tx
+    bottom = float(grid[z1][x0]) * (1.0 - tx) + float(grid[z1][x1]) * tx
+    return top * (1.0 - tz) + bottom * tz
+
+
+def _build_signed_field(top_grid, width, depth, origin, bottom_depth, voxel_size,
+                        cave_segments, cave_chambers, overhangs):
+    rows = len(top_grid)
+    columns = len(top_grid[0])
+    minimum_x = float(origin[0]) - float(width) * 0.5
+    maximum_x = float(origin[0]) + float(width) * 0.5
+    minimum_z = float(origin[2]) - float(depth) * 0.5
+    maximum_z = float(origin[2]) + float(depth) * 0.5
+    minimum_y = min(float(value) for row in top_grid for value in row) - float(bottom_depth)
+    maximum_y = max(float(value) for row in top_grid for value in row)
+    step = float(voxel_size)
+    nx = max(3, int(math.ceil(float(width) / step)) + 3)
+    nz = max(3, int(math.ceil(float(depth) / step)) + 3)
+    ny = max(3, int(math.ceil((maximum_y - minimum_y) / step)) + 3)
+    x_values = [minimum_x - step + i * (float(width) + 2.0 * step) / (nx - 1) for i in range(nx)]
+    z_values = [minimum_z - step + i * (float(depth) + 2.0 * step) / (nz - 1) for i in range(nz)]
+    y_values = [minimum_y - step + i * (maximum_y - minimum_y + 2.0 * step) / (ny - 1) for i in range(ny)]
+    dx = float(width) / (columns - 1)
+    dz = float(depth) / (rows - 1)
+
+    try:
+        import numpy as np
+        xx, zz = np.meshgrid(np.asarray(x_values), np.asarray(z_values))
+        fx = np.clip((xx - minimum_x) / dx, 0.0, columns - 1.0)
+        fz = np.clip((zz - minimum_z) / dz, 0.0, rows - 1.0)
+        x0, z0 = np.floor(fx).astype(np.intp), np.floor(fz).astype(np.intp)
+        x1 = np.minimum(columns - 1, x0 + 1)
+        z1 = np.minimum(rows - 1, z0 + 1)
+        tx, tz = fx - x0, fz - z0
+        source = np.asarray(top_grid, dtype=np.float64)
+        top = source[z0, x0] * (1.0 - tx) + source[z0, x1] * tx
+        bottom = source[z1, x0] * (1.0 - tx) + source[z1, x1] * tx
+        surface = top * (1.0 - tz) + bottom * tz
+        boundary = np.minimum.reduce((
+            xx - minimum_x, maximum_x - xx,
+            zz - minimum_z, maximum_z - zz,
+        ))
+        field = np.empty((ny, nz, nx), dtype=np.float32)
+        segment_data = []
+        for segment in cave_segments:
+            start, end = segment.get("start"), segment.get("end")
+            radius = float(segment.get("radius", 0.0))
+            if radius <= 0 or not start or not end:
+                continue
+            a = np.asarray(start, dtype=np.float64)
+            b = np.asarray(end, dtype=np.float64)
+            vector = b - a
+            segment_data.append((a, vector, float(np.dot(vector, vector)), radius))
+        chamber_data = [
+            (np.asarray(item["center"], dtype=np.float64), float(item["radius"]))
+            for item in cave_chambers
+            if item.get("center") and float(item.get("radius", 0.0)) > 0
+        ]
+        overhang_data = []
+        for item in overhangs:
+            point, direction = item.get("origin"), item.get("direction")
+            if not point or not direction:
+                continue
+            dx, dz = float(direction[0]), float(direction[1])
+            magnitude = math.sqrt(dx * dx + dz * dz)
+            if magnitude <= 1e-8:
+                continue
+            overhang_data.append((
+                float(point[0]), float(point[1]), float(point[2]),
+                dx / magnitude, dz / magnitude,
+                max(0.1, float(item.get("length", 0.0))) * 0.5,
+                max(0.1, float(item.get("half_width", 0.0))),
+                max(0.1, float(item.get("thickness", 0.0))) * 0.5,
+            ))
+        for iy, y in enumerate(y_values):
+            envelope = np.minimum.reduce((
+                np.full_like(surface, y - minimum_y),
+                np.full_like(surface, maximum_y - y),
+                boundary,
+            ))
+            layer = np.minimum(envelope, surface - y)
+            for ox, oy, oz, direction_x, direction_z, half_length, half_width, half_thickness in overhang_data:
+                relative_x = xx - ox
+                relative_z = zz - oz
+                along = np.abs(relative_x * direction_x + relative_z * direction_z) - half_length
+                across = np.abs(-relative_x * direction_z + relative_z * direction_x) - half_width
+                vertical = abs(y - oy) - half_thickness
+                outside = np.sqrt(np.maximum(along, 0.0) ** 2 +
+                                  np.maximum(across, 0.0) ** 2 +
+                                  max(vertical, 0.0) ** 2)
+                shelf_distance = outside + np.minimum(np.maximum(np.maximum(along, across), vertical), 0.0)
+                # The terrain field is positive inside; invert the conventional
+                # box SDF before unioning the shelf into the terrain solid.
+                layer = np.minimum(np.maximum(layer, -shelf_distance), envelope)
+            for a, vector, denominator, radius in segment_data:
+                if denominator > 1e-12:
+                    projection = np.clip(((xx - a[0]) * vector[0] +
+                                          (y - a[1]) * vector[1] +
+                                          (zz - a[2]) * vector[2]) / denominator, 0.0, 1.0)
+                    closest_x = a[0] + projection * vector[0]
+                    closest_y = a[1] + projection * vector[1]
+                    closest_z = a[2] + projection * vector[2]
+                else:
+                    closest_x = a[0]
+                    closest_y = a[1]
+                    closest_z = a[2]
+                distance = np.sqrt((xx - closest_x) ** 2 +
+                                   (y - closest_y) ** 2 +
+                                   (zz - closest_z) ** 2)
+                layer = np.minimum(layer, distance - radius)
+            for center, radius in chamber_data:
+                distance = np.sqrt((xx - center[0]) ** 2 +
+                                   (y - center[1]) ** 2 +
+                                   (zz - center[2]) ** 2)
+                layer = np.minimum(layer, distance - radius)
+            field[iy] = layer.astype(np.float32)
+        return field, x_values, y_values, z_values
+    except ImportError:
+        field = [[[0.0] * nx for _ in range(nz)] for _ in range(ny)]
+        for iy, y in enumerate(y_values):
+            for iz, z in enumerate(z_values):
+                for ix, x in enumerate(x_values):
+                    surface_y = _height_sample(
+                        top_grid, (x - minimum_x) / dx, (z - minimum_z) / dz
+                    )
+                    envelope = min(
+                        y - minimum_y, maximum_y - y,
+                        x - minimum_x, maximum_x - x,
+                        z - minimum_z, maximum_z - z,
+                    )
+                    value = min(envelope, surface_y - y)
+                    point = (x, y, z)
+                    for item in overhangs:
+                        shelf_origin = item.get("origin")
+                        direction = item.get("direction")
+                        if not shelf_origin or not direction:
+                            continue
+                        dx, dz = float(direction[0]), float(direction[1])
+                        magnitude = math.sqrt(dx * dx + dz * dz)
+                        if magnitude <= 1e-8:
+                            continue
+                        dx, dz = dx / magnitude, dz / magnitude
+                        rx, rz = x - float(shelf_origin[0]), z - float(shelf_origin[2])
+                        along = abs(rx * dx + rz * dz) - float(item.get("length", 0.0)) * 0.5
+                        across = abs(-rx * dz + rz * dx) - float(item.get("half_width", 0.0))
+                        vertical = abs(y - float(shelf_origin[1])) - float(item.get("thickness", 0.0)) * 0.5
+                        outside = math.sqrt(max(along, 0.0) ** 2 + max(across, 0.0) ** 2 + max(vertical, 0.0) ** 2)
+                        shelf_distance = outside + min(max(along, across, vertical), 0.0)
+                        value = min(max(value, -shelf_distance), envelope)
+                    for segment in cave_segments:
+                        a, b = segment.get("start"), segment.get("end")
+                        radius = float(segment.get("radius", 0.0))
+                        if radius <= 0 or not a or not b:
+                            continue
+                        vx, vy, vz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+                        denominator = vx * vx + vy * vy + vz * vz
+                        t = 0.0 if denominator <= 1e-12 else max(0.0, min(1.0,
+                            ((x-a[0])*vx + (y-a[1])*vy + (z-a[2])*vz) / denominator))
+                        distance = math.sqrt(
+                            (x-a[0]-t*vx)**2 + (y-a[1]-t*vy)**2 + (z-a[2]-t*vz)**2
+                        )
+                        value = min(value, distance - radius)
+                    for chamber in cave_chambers:
+                        center = chamber.get("center")
+                        radius = float(chamber.get("radius", 0.0))
+                        if center and radius > 0:
+                            distance = math.sqrt(sum((point[i] - center[i])**2 for i in range(3)))
+                            value = min(value, distance - radius)
+                    field[iy][iz][ix] = value
+        return field, x_values, y_values, z_values
+
+
+def _extract_surface(field, x_values, y_values, z_values, origin,
+                     max_triangles=MAX_VOLUME_TRIANGLES,
+                     max_vertices=MAX_VOLUME_VERTICES):
+    ny, nz, nx = field.shape if hasattr(field, "shape") else (
+        len(field), len(field[0]), len(field[0][0])
+    )
+    def sample(iy, iz, ix):
+        return float(field[iy, iz, ix] if hasattr(field, "shape") else field[iy][iz][ix])
+
+    vertices = []
+    triangles = []
+    vertex_cache = {}
+    origin_x, origin_y, origin_z = map(float, origin)
+
+    def node_data(iy, iz, ix):
+        node_id = (iy * nz + iz) * nx + ix
+        return node_id, (
+            float(x_values[ix]) - origin_x,
+            float(y_values[iy]) - origin_y,
+            float(z_values[iz]) - origin_z,
+        ), sample(iy, iz, ix)
+
+    def edge_vertex(first, second):
+        id_a, point_a, value_a = first
+        id_b, point_b, value_b = second
+        epsilon = 1e-8
+        if abs(value_a) <= epsilon:
+            key = (id_a, id_a)
+            point = point_a
+        elif abs(value_b) <= epsilon:
+            key = (id_b, id_b)
+            point = point_b
+        else:
+            key = (min(id_a, id_b), max(id_a, id_b))
+            amount = value_a / (value_a - value_b)
+            point = tuple(point_a[i] + (point_b[i] - point_a[i]) * amount for i in range(3))
+        cached = vertex_cache.get(key)
+        if cached is not None:
+            return cached
+        index = len(vertices)
+        vertices.append(point)
+        vertex_cache[key] = index
+        return index
+
+    if hasattr(field, "shape"):
+        import numpy as np
+        corner_slices = (
+            field[:-1, :-1, :-1], field[:-1, :-1, 1:],
+            field[:-1, 1:, 1:], field[:-1, 1:, :-1],
+            field[1:, :-1, :-1], field[1:, :-1, 1:],
+            field[1:, 1:, 1:], field[1:, 1:, :-1],
+        )
+        cell_minimum = corner_slices[0].copy()
+        cell_maximum = corner_slices[0].copy()
+        for corner in corner_slices[1:]:
+            np.minimum(cell_minimum, corner, out=cell_minimum)
+            np.maximum(cell_maximum, corner, out=cell_maximum)
+        active_cells = np.argwhere((cell_minimum < 0.0) & (cell_maximum >= 0.0))
+        cell_iterator = ((int(cell[0]), int(cell[1]), int(cell[2])) for cell in active_cells)
+    else:
+        cell_iterator = (
+            (iy, iz, ix)
+            for iy in range(ny - 1)
+            for iz in range(nz - 1)
+            for ix in range(nx - 1)
+        )
+
+    for iy, iz, ix in cell_iterator:
+        corners = []
+        values = []
+        for ox, oy, oz in _CUBE_CORNERS:
+            item = node_data(iy + oy, iz + oz, ix + ox)
+            corners.append(item)
+            values.append(item[2])
+        if min(values) >= 0.0 or max(values) < 0.0:
+            continue
+        for tetra in _TETRAHEDRA:
+            inside = [corners[index] for index in tetra if corners[index][2] > 0.0]
+            outside = [corners[index] for index in tetra if corners[index][2] <= 0.0]
+            if not inside or not outside:
+                continue
+            inside_center = tuple(sum(point[1][axis] for point in inside) / len(inside) for axis in range(3))
+            outside_center = tuple(sum(point[1][axis] for point in outside) / len(outside) for axis in range(3))
+            direction = tuple(outside_center[i] - inside_center[i] for i in range(3))
+
+            def emit_triangle(indices):
+                if len(set(indices)) != 3:
+                    return
+                a, b, c = (vertices[index] for index in indices)
+                ux, uy, uz = (b[i] - a[i] for i in range(3))
+                vx, vy, vz = (c[i] - a[i] for i in range(3))
+                normal = (
+                    uy * vz - uz * vy,
+                    uz * vx - ux * vz,
+                    ux * vy - uy * vx,
+                )
+                if sum(normal[i] * direction[i] for i in range(3)) < 0.0:
+                    indices[1], indices[2] = indices[2], indices[1]
+                triangles.append(tuple(indices))
+
+            if len(inside) == 1:
+                a = inside[0]
+                emit_triangle([edge_vertex(a, b) for b in outside])
+            elif len(inside) == 3:
+                a = outside[0]
+                emit_triangle([edge_vertex(a, b) for b in inside])
+            else:
+                a, b = inside
+                c, d = outside
+                ac = edge_vertex(a, c)
+                ad = edge_vertex(a, d)
+                bc = edge_vertex(b, c)
+                bd = edge_vertex(b, d)
+                emit_triangle([ac, ad, bd])
+                emit_triangle([ac, bd, bc])
+
+    if not triangles:
+        raise ValueError("Volumetric collision extraction produced no surface triangles")
+
+    pieces = []
+    piece_map = {}
+    piece_vertices = []
+    piece_triangles = []
+
+    def flush_piece():
+        if piece_triangles:
+            pieces.append({
+                "vertices": piece_vertices[:],
+                "triangles": piece_triangles[:],
+                "colors": [(128, 128, 128)] * len(piece_vertices),
+            })
+
+    for triangle in triangles:
+        required = sum(1 for index in triangle if index not in piece_map)
+        if piece_triangles and (
+            len(piece_triangles) >= int(max_triangles) or
+            len(piece_vertices) + required > int(max_vertices)
+        ):
+            flush_piece()
+            piece_map, piece_vertices, piece_triangles = {}, [], []
+        local_triangle = []
+        for index in triangle:
+            local_index = piece_map.get(index)
+            if local_index is None:
+                local_index = len(piece_vertices)
+                piece_map[index] = local_index
+                piece_vertices.append(vertices[index])
+            local_triangle.append(local_index)
+        piece_triangles.append(tuple(local_triangle))
+    flush_piece()
+    return pieces
+
+
+def build_collision_volume(top_grid, width_studs, depth_studs, origin,
+                           bottom_depth_studs=256.0, voxel_size_studs=16.0,
+                           cave_segments=None, cave_chambers=None, overhangs=None,
+                           max_triangles=MAX_VOLUME_TRIANGLES,
+                           max_vertices=MAX_VOLUME_VERTICES):
+    """Extract a closed solid heightfield volume with optional carved cave paths.
+
+    top_grid is ordered Z rows by X columns and stores Roblox world-Y elevations.
+    All returned vertices are local to the supplied Roblox XYZ origin. Cave
+    capsules/chambers use absolute Roblox XYZ coordinates.
+    """
+    rows = len(top_grid)
+    columns = len(top_grid[0]) if rows else 0
+    numeric = (float(width_studs), float(depth_studs), float(bottom_depth_studs),
+               float(voxel_size_studs), *map(float, origin))
+    if rows < 2 or columns < 2 or any(len(row) != columns for row in top_grid):
+        raise ValueError("Collision volume requires a rectangular height grid of at least 2x2")
+    if not all(math.isfinite(value) for value in numeric):
+        raise ValueError("Collision volume settings and origin must be finite")
+    if width_studs <= 0 or depth_studs <= 0 or bottom_depth_studs <= 0 or voxel_size_studs < 4:
+        raise ValueError("Collision width, depth, bottom depth and voxel size must be positive")
+    if any(not math.isfinite(float(value)) for row in top_grid for value in row):
+        raise ValueError("Collision heightfield contains a non-finite elevation")
+    if max_triangles < 1 or max_vertices < 3:
+        raise ValueError("Collision mesh piece limits must be positive")
+    segments = list(cave_segments or [])
+    # Bounding the signed-field grid prevents an aggressive resolution / depth
+    # combination from exhausting Blender memory before a chunk is written.
+    estimated_nx = max(3, int(math.ceil(float(width_studs) / float(voxel_size_studs))) + 3)
+    estimated_nz = max(3, int(math.ceil(float(depth_studs) / float(voxel_size_studs))) + 3)
+    estimated_ny = max(3, int(math.ceil(
+        (max(float(value) for row in top_grid for value in row) -
+         min(float(value) for row in top_grid for value in row) +
+         float(bottom_depth_studs)) / float(voxel_size_studs)
+    )) + 3)
+    grid_points = estimated_nx * estimated_nz * estimated_ny
+    if grid_points > MAX_VOLUME_GRID_POINTS:
+        raise ValueError(
+            "Collision volume needs approximately %d grid points (limit %d); increase Collision Volume Voxel Size or reduce Bottom Depth"
+            % (grid_points, MAX_VOLUME_GRID_POINTS)
+        )
+    chambers = list(cave_chambers or [])
+    field, x_values, y_values, z_values = _build_signed_field(
+        top_grid, width_studs, depth_studs, origin,
+        bottom_depth_studs, voxel_size_studs, segments, chambers, list(overhangs or []),
+    )
+    return _extract_surface(
+        field, x_values, y_values, z_values, origin,
+        max_triangles=max_triangles, max_vertices=max_vertices,
+    )
