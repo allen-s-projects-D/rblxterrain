@@ -38,6 +38,7 @@ The procedural engine is pure Python and can be tested outside Blender:
 ```bash
 python -m unittest discover -s tests -v
 python scripts/build_extension.py
+blender --background --python tests/blender_smoke.py
 ```
 
 The Blender integration is tested in Blender's own Python runtime. See `docs/ARCHITECTURE.md` and `docs/WORKFLOW.md`.
