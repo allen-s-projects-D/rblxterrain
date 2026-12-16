@@ -1,27 +1,10 @@
 # SPDX-License-Identifier: MIT
 """Road/river curve guides and connected terrain-shaping registration."""
 import bpy
-import math
 from mathutils import Vector
 
 from .operators import _palette_for_settings
 from .rblxterrain.materials import palette_color_linear
-
-
-def _sample_height(source, nx, nz, width, depth, x, y):
-    gx = (float(x) / width + 0.5) * (nx - 1)
-    gy = (float(y) / depth + 0.5) * (nz - 1)
-    if gx < 0 or gy < 0 or gx > nx-1 or gy > nz-1:
-        raise ValueError("Curve point or pad center lies outside terrain")
-    x0, y0 = int(math.floor(gx)), int(math.floor(gy))
-    x1, y1 = min(nx-1,x0+1), min(nz-1,y0+1)
-    tx, ty = gx-x0, gy-y0
-    verts = source.data.vertices
-    h00 = verts[y0*nx+x0].co.z
-    h10 = verts[y0*nx+x1].co.z
-    h01 = verts[y1*nx+x0].co.z
-    h11 = verts[y1*nx+x1].co.z
-    return (h00*(1-tx)+h10*tx)*(1-ty)+(h01*(1-tx)+h11*tx)*ty
 
 
 def _curve_material(curve, name, palette):
@@ -75,59 +58,76 @@ class RBLX_OT_conform_curve_to_terrain(bpy.types.Operator):
     bl_options = {"REGISTER","UNDO"}
 
     def execute(self, context):
-        settings=context.scene.rblx_terrain
-        curve=context.active_object
-        source=bpy.data.objects.get(settings.output_name)
-        if curve is None or curve.type!="CURVE":
-            self.report({"ERROR"},"Select a Blender Curve object")
+        settings = context.scene.rblx_terrain
+        curve = context.active_object
+        if curve is None or curve.type != "CURVE":
+            self.report({"ERROR"}, "Select a Blender Curve object")
             return {"CANCELLED"}
-        if source is None or source.type!="MESH":
-            self.report({"ERROR"},"Generate terrain before conforming a curve")
+        if len(curve.data.splines) != 1:
+            self.report({"ERROR"}, "Conform one road or river spline at a time")
             return {"CANCELLED"}
-        nx=int(source.get("rblxterrain_resolution",0))
-        nz=int(source.get("rblxterrain_resolution_z",nx))
-        width=float(source.get("rblxterrain_width_studs",0))
-        depth=float(source.get("rblxterrain_depth_studs",0))
-        if nx<2 or nz<2 or len(source.data.vertices)!=nx*nz:
-            self.report({"ERROR"},"Terrain is not a supported regular heightfield")
-            return {"CANCELLED"}
-        curve.data.dimensions="3D"
-        source_inverse=source.matrix_world.inverted()
-        curve_inverse=curve.matrix_world.inverted()
-        kind=curve.get("rblxterrain_curve_kind",settings.curve_kind)
-        offset=(-float(settings.river_depth_studs) if kind == "RIVER" else float(settings.curve_surface_offset_studs))
-        moved=0
+
+        from .advanced_shaping_ops import _collect_selected_tiles
+        from .rblxterrain.shaping import sample_height
         try:
+            _, mosaic = _collect_selected_tiles(context)
+            curve.data.dimensions = "3D"
+            curve_inverse = curve.matrix_world.inverted()
+            kind = curve.get("rblxterrain_curve_kind", settings.curve_kind)
+            offset = (
+                -float(settings.river_depth_studs)
+                if kind == "RIVER"
+                else float(settings.curve_surface_offset_studs)
+            )
+            moved = 0
             for spline in curve.data.splines:
-                if spline.type=="BEZIER":
+                if spline.type == "BEZIER":
                     for point in spline.bezier_points:
-                        world=curve.matrix_world @ point.co
-                        terrain_local=source_inverse @ world
-                        height=_sample_height(source,nx,nz,width,depth,terrain_local.x,terrain_local.y)
-                        target_world=source.matrix_world @ Vector((terrain_local.x,terrain_local.y,height+offset))
-                        target_local=curve_inverse @ target_world
-                        delta=target_local.z-point.co.z
-                        point.co.z=target_local.z
-                        point.handle_left.z+=delta
-                        point.handle_right.z+=delta
-                        moved+=1
-                else:
+                        original_local = point.co.copy()
+                        world = curve.matrix_world @ original_local
+                        height = sample_height(
+                            mosaic["grid"], mosaic["min_x"], mosaic["min_y"],
+                            mosaic["spacing_x"], mosaic["spacing_y"],
+                            world.x, world.y,
+                        )
+                        target_world = Vector((world.x, world.y, height + offset))
+                        target_local = curve_inverse @ target_world
+                        delta = target_local - original_local
+                        point.co = target_local
+                        point.handle_left = point.handle_left + delta
+                        point.handle_right = point.handle_right + delta
+                        moved += 1
+                elif spline.type == "POLY":
                     for point in spline.points:
-                        world=curve.matrix_world @ Vector((point.co.x,point.co.y,point.co.z,1.0))
-                        terrain_local=source_inverse @ world
-                        height=_sample_height(source,nx,nz,width,depth,terrain_local.x,terrain_local.y)
-                        target_world=source.matrix_world @ Vector((terrain_local.x,terrain_local.y,height+offset))
-                        target_local=curve_inverse @ target_world
-                        point.co.z=target_local.z
-                        moved+=1
-        except ValueError as exc:
-            self.report({"ERROR"},str(exc))
+                        world = curve.matrix_world @ Vector(
+                            (point.co.x, point.co.y, point.co.z, 1.0)
+                        )
+                        height = sample_height(
+                            mosaic["grid"], mosaic["min_x"], mosaic["min_y"],
+                            mosaic["spacing_x"], mosaic["spacing_y"],
+                            world.x, world.y,
+                        )
+                        target_world = Vector((world.x, world.y, height + offset))
+                        target_local = curve_inverse @ target_world
+                        point.co.x = target_local.x
+                        point.co.y = target_local.y
+                        point.co.z = target_local.z
+                        moved += 1
+                else:
+                    raise ValueError("Terrain conformation supports Bézier and Poly splines")
+        except (ValueError, RuntimeError, TypeError) as exc:
+            self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
         curve.data.update_tag()
-        curve["rblxterrain_conformed_to"]=source.name
-        curve["rblxterrain_curve_kind"]=kind
-        curve["rblxterrain_surface_offset"]=offset
-        self.report({"INFO"},"Conformed %d curve control points to terrain" % moved)
+        curve["rblxterrain_conformed_to"] = ",".join(
+            mapping["name"] for mapping in mosaic["tiles"]
+        )
+        curve["rblxterrain_conformed_tile_count"] = len(mosaic["tiles"])
+        curve["rblxterrain_curve_kind"] = kind
+        curve["rblxterrain_surface_offset"] = offset
+        self.report({"INFO"}, "Conformed %d curve control points across %d terrain tile(s)" % (
+            moved, len(mosaic["tiles"])
+        ))
         return {"FINISHED"}
 
 
