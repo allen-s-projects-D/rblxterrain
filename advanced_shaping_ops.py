@@ -336,7 +336,7 @@ class RBLX_OT_connected_erosion(bpy.types.Operator):
         try:
             _, mosaic = _collect_selected_tiles(context)
             active_signature = _terrain_field_signature(_config(settings), settings.sea_level_y)
-            if active_signature != mosaic["field_signature"]:
+            if mosaic["field_signature"] and active_signature != mosaic["field_signature"]:
                 raise ValueError(
                     "Terrain generation settings differ from the selected tiles. Restore their shared profile/seed/world settings before running connected erosion."
                 )
