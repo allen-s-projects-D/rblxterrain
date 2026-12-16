@@ -6,6 +6,17 @@ A procedural terrain-generation Blender add-on built for Roblox world production
 
 Initial development release. The generator, erosion passes, Blender UI, mesh output, and Roblox-oriented heightmap export are being established as a self-contained Python extension. It does not depend on paid add-ons, external applications, NumPy, or network access.
 
+## Included systems
+
+- Fractal macro, mid-scale and fine surface noise with domain warping.
+- Continent masks, coastal shelves, configurable edge falloff and land coverage.
+- Directional ridged mountain systems, ridge sharpness, valley definition and plateau/terrace controls.
+- Hydraulic droplet erosion, D8 flow accumulation with river carving, and thermal talus relaxation.
+- Climate profiles plus Legends of War region profiles: Snowy Mountains, Highlands, River Valley, Western Plains, Swamplands, Southern Coast, and Volcanic Ranges.
+- World-coordinate tiling: use the same seed and world envelope, then set each tile's world-space center to obtain matching shared-edge samples.
+- Mesh vertex attributes for elevation and normalized slope.
+- 16-bit grayscale PNG heightmaps with JSON sidecars containing Roblox stud dimensions, vertical scale, seed, and tile placement.
+
 ## Compatibility
 
 - Blender 5.3.1 is the primary target.
