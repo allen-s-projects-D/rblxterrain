@@ -32,6 +32,18 @@ class TerrainEngineTests(unittest.TestCase):
         apply_thermal_erosion(grid,iterations=2)
         self.assertEqual(len(grid),33)
         self.assertTrue(all(math.isfinite(v) for row in grid for v in row))
+    def test_hydraulic_droplets_can_reach_grid_edge_without_wrapping(self):
+        # A downhill plane encourages droplets to leave the interior. The
+        # simulation must stop at the boundary rather than wrap or index past it.
+        grid = [[float(20 - x - y) for x in range(9)] for y in range(9)]
+        result = apply_hydraulic_erosion(
+            grid, iterations=200, rain=0.035, capacity=3.0,
+            deposition=0.3, seed=11,
+        )
+        self.assertIs(result, grid)
+        self.assertEqual(len(grid), 9)
+        self.assertTrue(all(math.isfinite(value) for row in grid for value in row))
+
     def test_river_carving_preserves_shape_and_finite_bathymetry(self):
         grid=generate_heightfield(TerrainConfig(resolution=33))
         before=sum(sum(row) for row in grid)

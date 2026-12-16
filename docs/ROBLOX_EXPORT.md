@@ -20,7 +20,7 @@ Every tile uses the same fixed world-height range. The PNG is not normalized ind
 
 Each tile also contains `Studio.txt`, which states the Terrain Editor selection size and position. Selection Y size is exactly `maximum_y - minimum_y`; selection Y position is their midpoint. Use those values exactly. Keep the PNG dimensions unchanged. The black-to-white range is fixed for every tile, while the actual sea plane remains at the configured `sea_level_y`.
 
-Before export, the Blender operator validates that the generated source object's world size, origin, seed and profiles still match the active settings; it also rejects object transforms and incomplete edit attributes. Sculpt and building-pad offsets are captured as world-stud deltas from `RBLX_BaseElevation`. Chunk meshes are sampled back into the master grid by their stored global vertex ranges. The deltas are applied to the current procedural field before heightmaps and automatic material maps are written.
+Before export, the Blender operator validates that the generated source object's world size, origin, seed and profiles still match the active settings; it also rejects object transforms and incomplete edit attributes. Sculpt, building-pad, road, river, deformation-brush and connected-erosion edits are captured as world-stud deltas from `RBLX_BaseElevation`. Chunk meshes are sampled back into the master grid by their stored global vertex ranges. The deltas are applied to the current procedural field before heightmaps and automatic material maps are written.
 
 ## Material keys
 

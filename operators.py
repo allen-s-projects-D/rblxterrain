@@ -26,6 +26,26 @@ def _terrain_config_signature(cfg, sea_level_y):
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+def _terrain_field_signature(cfg, sea_level_y):
+    """Signature for generation parameters shared by adjacent authoring tiles."""
+    import hashlib
+    import json
+    from dataclasses import asdict
+    payload = asdict(cfg)
+    # These vary by tile, mesh tessellation or erosion pass configuration.
+    # Erosion controls may be changed when deliberately running a new connected pass.
+    for key in (
+        "width", "depth", "origin_x", "origin_y", "resolution", "sample_spacing",
+        "erosion_iterations", "erosion_rain", "erosion_capacity",
+        "erosion_deposition", "river_strength", "river_threshold",
+        "thermal_iterations", "thermal_talus", "thermal_strength",
+    ):
+        payload.pop(key, None)
+    payload["sea_level_y_studs"] = float(sea_level_y)
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
 def _paint_material_enum_items(settings, context):
     global _PAINT_ITEM_CACHE
     try:
@@ -69,7 +89,28 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         ("RIVER","River","River / water guide")], default="ROAD")
     curve_width_studs: FloatProperty(name="Curve Width", default=18, min=1, max=256)
     curve_surface_offset_studs: FloatProperty(name="Curve Surface Offset", default=0.25, min=-32, max=32)
-    river_depth_studs: FloatProperty(name="River Depth Metadata", default=3, min=0, max=64)
+    river_depth_studs: FloatProperty(name="River Channel Depth", default=6, min=0.25, max=128)
+    road_shoulder_studs: FloatProperty(name="Road Shoulder", default=12, min=0, max=512)
+    road_crown_studs: FloatProperty(name="Road Crown", default=0.5, min=-8, max=8)
+    road_max_grade_percent: FloatProperty(name="Maximum Road Grade (%)", default=12.0, min=0.5, max=35.0)
+    road_vertical_curve_length_studs: FloatProperty(name="Vertical Curve Length", default=64.0, min=0.0, max=2048.0)
+    river_bank_studs: FloatProperty(name="River Bank Width", default=12, min=0, max=512)
+    river_discharge_m3_s: FloatProperty(name="River Discharge (m³/s)", default=1.5, min=0.01, max=1000.0)
+    river_manning_roughness: FloatProperty(name="Manning Roughness", default=0.035, min=0.005, max=0.2)
+    river_time_step_seconds: FloatProperty(name="River Time Step (s)", default=1.0, min=0.01, max=60.0)
+    river_simulation_steps: IntProperty(name="River Simulation Steps", default=128, min=1, max=4096)
+    river_sediment_capacity: FloatProperty(name="Sediment Capacity", default=0.15, min=0.0, max=2.0)
+    river_erosion_rate_m_per_hour: FloatProperty(name="Bed Erosion (m/hour)", default=2.0, min=0.0, max=100.0)
+    river_deposition_rate_m_per_hour: FloatProperty(name="Sediment Deposition (m/hour)", default=2.0, min=0.0, max=100.0)
+    deform_mode: EnumProperty(name="Brush Mode", items=[
+        ("RAISE", "Raise", "Raise terrain"),
+        ("LOWER", "Lower", "Lower terrain"),
+        ("SMOOTH", "Smooth", "Smooth local elevation variation"),
+        ("FLATTEN", "Flatten", "Blend terrain toward the height under the cursor")], default="RAISE")
+    deform_radius_studs: FloatProperty(name="Brush Radius", default=64, min=4, max=4096)
+    deform_strength_studs: FloatProperty(name="Brush Strength", default=12, min=0.01, max=512)
+    deform_falloff: FloatProperty(name="Brush Falloff", default=0.25, min=0, max=0.95)
+    deform_smooth_factor: FloatProperty(name="Smooth Amount", default=0.35, min=0, max=1)
     resolution: IntProperty(name="Grid Resolution", default=257, min=17, max=1025)
     seed: IntProperty(name="Random Seed", default=42, min=0, max=2147483647)
     landmass: FloatProperty(name="Land Coverage", default=0.48, min=0.05, max=1.0)
@@ -503,8 +544,9 @@ class RBLX_OT_generate(bpy.types.Operator):
         if s.smooth_shading:
             for poly in mesh.polygons:
                 poly.use_smooth = True
-        obj["rblxterrain_version"] = "0.5.1"
+        obj["rblxterrain_version"] = "0.7.0"
         obj["rblxterrain_config_signature"] = _terrain_config_signature(cfg, s.sea_level_y)
+        obj["rblxterrain_field_signature"] = _terrain_field_signature(cfg, s.sea_level_y)
         obj["rblxterrain_seed"] = s.seed
         obj["rblxterrain_region_profile"] = s.region_profile
         obj["rblxterrain_climate_profile"] = s.biome

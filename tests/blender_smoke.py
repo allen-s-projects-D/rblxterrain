@@ -115,6 +115,105 @@ try:
     assert curve_obj.get("rblxterrain_conformed_to") == "RBLX_Terrain"
     assert curve_data.bevel_depth == 6.0
 
+    # Build a second adjacent terrain mesh and exercise edits across their shared edge.
+    settings.output_name = "RBLX_Terrain_East"
+    settings.origin_x = 256.0
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    east = bpy.data.objects.get("RBLX_Terrain_East")
+    assert east is not None and east.type == "MESH"
+    settings.output_name = "RBLX_Terrain"
+    settings.origin_x = 128.0
+
+    bpy.ops.object.select_all(action="DESELECT")
+    source = bpy.data.objects.get("RBLX_Terrain")
+    source.select_set(True)
+    east.select_set(True)
+    bpy.context.view_layer.objects.active = source
+    context_scene.cursor.location = (192.0, -256.0, 0.0)
+    baseline_before_multi_edit = source.data.attributes.get("RBLX_BaseElevation").data[16 * 33 + 32].value
+    settings.pad_width_studs = 32.0
+    settings.pad_depth_studs = 32.0
+    settings.pad_falloff_studs = 12.0
+    result = bpy.ops.rblx_terrain.flatten_building_pad()
+    assert "FINISHED" in result, result
+    west_edge = source.data.vertices[16 * 33 + 32].co.z
+    east_edge = east.data.vertices[16 * 33].co.z
+    assert abs(west_edge - east_edge) < 1e-5
+    baseline_after_pad = source.data.attributes.get("RBLX_BaseElevation").data[16 * 33 + 32].value
+    assert abs(baseline_before_multi_edit - baseline_after_pad) < 1e-5
+
+    # Apply an actual road and river channel from a shared world-space Poly path.
+    cross_data = bpy.data.curves.new("RBLX_CrossTilePath_Curve", "CURVE")
+    cross_data.dimensions = "3D"
+    cross_spline = cross_data.splines.new("POLY")
+    cross_spline.points.add(1)
+    cross_spline.points[0].co = (-64.0, 0.0, 0.0, 1.0)
+    cross_spline.points[1].co = (64.0, 0.0, 0.0, 1.0)
+    cross_curve = bpy.data.objects.new("RBLX_CrossTilePath", cross_data)
+    bpy.context.collection.objects.link(cross_curve)
+    cross_curve.location = (192.0, -256.0, 0.0)
+    bpy.ops.object.select_all(action="DESELECT")
+    source.select_set(True)
+    east.select_set(True)
+    cross_curve.select_set(True)
+    bpy.context.view_layer.objects.active = cross_curve
+    settings.curve_kind = "ROAD"
+    settings.curve_width_studs = 16.0
+    result = bpy.ops.rblx_terrain.style_curve()
+    assert "FINISHED" in result, result
+    result = bpy.ops.rblx_terrain.conform_curve()
+    assert "FINISHED" in result, result
+    assert cross_curve.get("rblxterrain_conformed_tile_count") == 2
+    result = bpy.ops.rblx_terrain.apply_path_shaping()
+    assert "FINISHED" in result, result
+    west_edge = source.data.vertices[16 * 33 + 32].co.z
+    east_edge = east.data.vertices[16 * 33].co.z
+    assert abs(west_edge - east_edge) < 1e-5
+
+    settings.curve_kind = "RIVER"
+    settings.river_depth_studs = 6.0
+    result = bpy.ops.rblx_terrain.style_curve()
+    assert "FINISHED" in result, result
+    result = bpy.ops.rblx_terrain.apply_path_shaping()
+    assert "FINISHED" in result, result
+    assert cross_curve.get("rblxterrain_river_reach_count", 0) >= 2
+    water_in = cross_curve.get("rblxterrain_river_water_in_m3", 0.0)
+    water_out = cross_curve.get("rblxterrain_river_water_out_m3", 0.0)
+    water_stored = cross_curve.get("rblxterrain_river_water_stored_m3", 0.0)
+    assert abs(water_in - water_out - water_stored) < 1e-4
+    sediment_balance = (
+        cross_curve.get("rblxterrain_river_sediment_eroded_m3", 0.0)
+        - cross_curve.get("rblxterrain_river_sediment_deposited_m3", 0.0)
+    )
+    sediment_accounted = (
+        cross_curve.get("rblxterrain_river_sediment_exported_m3", 0.0)
+        + cross_curve.get("rblxterrain_river_sediment_stored_m3", 0.0)
+    )
+    assert abs(sediment_balance - sediment_accounted) < 1e-4
+
+    settings.deform_mode = "RAISE"
+    settings.deform_radius_studs = 24.0
+    settings.deform_strength_studs = 2.0
+    result = bpy.ops.rblx_terrain.deform_terrain_brush()
+    assert "FINISHED" in result, result
+
+    settings.erosion_iterations = 8
+    settings.river_strength = 0.025
+    settings.thermal_iterations = 1
+    result = bpy.ops.rblx_terrain.connected_erosion()
+    assert "FINISHED" in result, result
+    settings.erosion_iterations = 0
+    settings.river_strength = 0.0
+    settings.thermal_iterations = 0
+
+    # Restore the original export target and its generation settings.
+    settings.output_name = "RBLX_Terrain"
+    settings.origin_x = 128.0
+    bpy.ops.object.select_all(action="DESELECT")
+    source.select_set(True)
+    bpy.context.view_layer.objects.active = source
+
     # Capture edits after chunking; adjacent chunk borders are merged by global sample index.
     source = bpy.data.objects.get("RBLX_Terrain")
     sculpt_probe = 16 * 33 + 16

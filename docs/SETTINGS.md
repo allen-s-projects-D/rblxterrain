@@ -45,11 +45,17 @@ The Material Palette JSON points to the editable Roblox stock/custom palette. Th
 
 During Roblox export, painted colors are quantized back to exact palette RGB keys. Keep the palette file with the tile package.
 
-## Site shaping and curve guides
+## Site shaping, paths and deformation
 
-- Place the 3D cursor at the center of a proposed building site, set **Building Pad Width**, **Building Pad Depth** and **Pad Transition**, then choose **Flatten Building Pad**. The operation blends surrounding vertices toward the sampled center elevation and preserves the difference from RBLX_BaseElevation as a sculpt delta.
-- Draw an editable Blender Bézier or Poly curve, select it, choose Road or River, set its width and use **Style Road / River Curve**.
-- Choose **Conform Curve to Terrain** to move the curve's control points and Bézier handles onto the generated surface. Curves use the configured surface offset and remain editable Blender objects. This creates guides/surface ribbons; it does not yet carve a physical trench or perform road cut-and-fill.
+For multi-tile edits, select every adjoining generated terrain mesh that the operation should affect. The selected tiles must form a complete rectangular world-space sample grid, use identical X/Z sample spacing, and share the same terrain-field signature, seed, world envelope, elevation range and sea level. For multi-tile edits, regenerate older meshes with RBLX Terrain Studio 0.7.0 or newer to add the field signature; single-tile shaping remains compatible with older generated meshes. Connected edit mosaics are limited to 1.5 million samples; reduce mesh resolution or edit a smaller connected group if the limit is reached. Do not select Roblox mesh chunks; regenerate the original tile meshes before editing if the source has been chunked. Shared sample rows are edited once and written back identically to both sides of each tile boundary.
+
+- Place the 3D cursor at the center of a proposed building site, set **Building Pad Width**, **Building Pad Depth** and **Pad Transition**, then choose **Flatten Building Pad**. The operation grades a rectangular pad to the sampled center elevation with a smooth surrounding transition. It preserves the difference from RBLX_BaseElevation as a sculpt delta.
+- Draw an editable Blender Bézier or Poly curve, select it, choose Road or River, set its width and use **Style Road / River Curve**. Use **Conform Curve to Terrain** to snap the editable guide to the terrain surface.
+- Choose **Apply Road / River to Terrain** to make the curve physical. Roads use **Maximum Road Grade (%)** to cap longitudinal slope and **Vertical Curve Length** to smooth grade transitions while preserving both endpoint elevations; **Road Shoulder** and **Road Crown** shape the cross-section. If the endpoint elevations alone exceed the grade limit, the operation stops and asks for a route or grade adjustment.
+- Rivers first cut a recessed cross-section using **River Channel Depth** and **River Bank Width**, then simulate flow through channel reaches. **River Discharge** and **Manning Roughness** control the hydraulic capacity; **Time Step** and **Simulation Steps** bound the run; **Sediment Capacity**, **Bed Erosion** and **Sediment Deposition** control sediment transport and bed changes. Water and sediment input/output/storage totals are saved as custom properties on the curve for review.
+- The road profile is an authoring grade solution, not a stamped civil-engineering design. River flow is a 1D reach approximation, not a 2D fluid/particle simulation or visible water object. The curve remains editable and the terrain edit is stored separately from its procedural baseline.
+- Place the 3D cursor at the brush center, choose **Brush Mode**, set **Brush Radius**, **Brush Strength** and **Brush Falloff**, then choose **Apply Terrain Deformation Brush**. Modes are Raise, Lower, Smooth and Flatten. Flatten uses the elevation under the cursor; Smooth blends toward a local weighted average.
+- Set the hydraulic, D8 river and thermal controls in **Erosion**, select all adjoining tiles, and choose **Run Connected Erosion**. Each enabled pass runs over one assembled terrain mosaic, allowing drainage and material transfer to cross selected tile seams. Erosion controls are normalized to the generated elevation range.
 
 ## Preview and scale analysis
 
