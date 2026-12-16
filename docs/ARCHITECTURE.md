@@ -12,7 +12,8 @@ RBLX Terrain Studio separates the procedural field, Blender authoring, Roblox pa
 - `rblxterrain/roblox_package.py`: 4-stud sample generation, balanced tiling, material maps, raw streams, JSON metadata and Studio instructions.
 - `rblxterrain/mesh_chunks.py`: crack-free regular-grid chunk planning and Roblox mesh preflight metrics.
 - `rblxterrain/export.py`: streaming, stdlib PNG and raw binary writers.
-- `operators.py`, `preview_ops.py`, `shaping_ops.py` and `ui.py`: Blender properties, generation, painting, mesh splitting, preflight, Roblox export, stepped 4-stud preview, slope visualization and character scale reference.
+- `operators.py`, `preview_ops.py`, `shaping_ops.py`, `advanced_shaping_ops.py` and `ui.py`: Blender properties, generation, painting, mesh splitting, preflight, Roblox export, stepped 4-stud preview, slope visualization, character scale reference and terrain editing.
+- `rblxterrain/shaping.py`: Blender-independent multi-tile mosaics, building pads, road cut/fill, river-channel carving, deformation brushes, slope recomputation and connected erosion.
 - `blender_compat.py`: the only location for Blender version checks and small API adapters.
 
 The procedural engine does not require `bpy`. NumPy is used by the fast Blender path when available; the pure-Python generator remains available for standalone tests and portability.
@@ -39,7 +40,9 @@ Heightmap rows are emitted north-to-south (positive Z to negative Z); columns ru
 
 ## Site shaping
 
-`shaping_ops.py` applies building-pad flattening directly to regular-grid mesh vertices, preserving the delta against `RBLX_BaseElevation` for later regeneration. It also styles existing Blender Bezier/Poly curves as road or river guides and conforms their control points to bilinearly sampled terrain height. These are editable curve guides and do not yet perform physical road cut/fill or channel carving.
+`advanced_shaping_ops.py` collects selected generated meshes into one world-space sample mosaic through `rblxterrain/shaping.py`. It requires a complete rectangular sample lattice with equal per-axis spacing and matching seed/world envelope/height/sea-level metadata. Shared edge samples are averaged on input, edited once, then written back identically to every tile. Building pads, road grading, river carving, deformation brushes and connected erosion all use this shared grid; `RBLX_BaseElevation` is left unchanged so edits remain persistent offsets. The existing curve tools style and conform Bézier/Poly guides; applying a styled curve is a separate physical terrain operation.
+
+Connected erosion normalizes the selected world elevations to the generated height range, runs hydraulic droplets, D8 drainage and thermal relaxation once over the assembled mosaic, then converts the result back to world studs. This allows flow paths and thermal movement to cross tile boundaries instead of restarting at each mesh edge.
 
 ## Preview and analysis
 
