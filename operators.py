@@ -392,7 +392,7 @@ class RBLX_OT_generate(bpy.types.Operator):
         if s.smooth_shading:
             for poly in mesh.polygons:
                 poly.use_smooth = True
-        obj["rblxterrain_version"] = "0.4.0"
+        obj["rblxterrain_version"] = "0.5.0"
         obj["rblxterrain_seed"] = s.seed
         obj["rblxterrain_region_profile"] = s.region_profile
         obj["rblxterrain_climate_profile"] = s.biome
