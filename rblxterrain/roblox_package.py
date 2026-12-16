@@ -209,6 +209,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 "column": col,
                 "heightmap": os.path.relpath(height_path, output_dir).replace("\\", "/"),
                 "colormap": os.path.relpath(color_path, output_dir).replace("\\", "/"),
+                "height_raw16": os.path.relpath(raw_height_path, output_dir).replace("\\", "/"),
+                "colormap_raw24": os.path.relpath(raw_color_path, output_dir).replace("\\", "/"),
                 "studio_instructions": os.path.relpath(studio_path, output_dir).replace("\\", "/"),
                 "width_pixels": pixel_width,
                 "height_pixels": pixel_height,
