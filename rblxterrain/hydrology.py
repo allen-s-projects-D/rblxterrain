@@ -42,6 +42,8 @@ def apply_river_carving(grid, strength=0.035, threshold_ratio=0.002):
         if flow <= threshold:
             continue
         x, y = idx % width, idx // width
+        if grid[y][x] <= 0.0:
+            continue
         strength_factor = min(1.0, math.log1p(flow / threshold) / scale)
         grid[y][x] = max(0.0, grid[y][x] - strength * strength_factor)
     return grid
