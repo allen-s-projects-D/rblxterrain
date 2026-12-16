@@ -131,6 +131,21 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         self.assertTrue(enabled["generation"]["ecology"]["enabled"])
         self.assertFalse(disabled["generation"]["ecology"]["enabled"])
 
+    def test_instance_budget_must_match_studio_hard_limit(self):
+        height, slope, biome = sample_fields(0, 0, 256, 256, 9, 9)
+        with self.assertRaisesRegex(ValueError, "from 1 to 50000"):
+            build_environment_manifest(
+                height, slope, biome, 128, 128, 0, 0, 100,
+                sample_width_studs=256, sample_depth_studs=256,
+                max_instances_per_tile=0,
+            )
+        with self.assertRaisesRegex(ValueError, "from 1 to 50000"):
+            build_environment_manifest(
+                height, slope, biome, 128, 128, 0, 0, 100,
+                sample_width_studs=256, sample_depth_studs=256,
+                max_instances_per_tile=50001,
+            )
+
     def test_asset_catalog_lists_all_template_keys(self):
         catalog = asset_catalog_manifest()
         self.assertEqual(catalog["format_version"], 2)

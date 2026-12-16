@@ -77,6 +77,11 @@ class MeshVolumeTests(unittest.TestCase):
         self.assertGreater(len(pieces), 1)
         self.assertTrue(all(len(piece["triangles"]) <= 64 for piece in pieces))
         self.assertTrue(all(len(piece["vertices"]) <= 256 for piece in pieces))
+        for piece in pieces:
+            self.assertTrue(
+                all(count == 2 for count in self._edge_counts([piece]).values()),
+                "Each collision MeshPart must be a closed two-manifold surface",
+            )
 
 
 if __name__ == "__main__":

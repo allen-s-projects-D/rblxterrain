@@ -12,7 +12,8 @@ from .biomes import build_biome_fields
 from .caves import build_geology_features, add_tile_boundary_cave_connections
 from .strata import build_strata_profiles
 from .environment import (
-    ENVIRONMENT_HALO_PIXELS, build_environment_manifest, asset_catalog_manifest
+    ENVIRONMENT_HALO_PIXELS, MAX_ENVIRONMENT_INSTANCES_PER_TILE,
+    build_environment_manifest, asset_catalog_manifest
 )
 from .export import (
     write_heightmap_png, write_heightmap_png_8bit, write_material_colormap_from_fields,
@@ -282,6 +283,11 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         raise ValueError("Vertical terrain range must be a positive finite value")
     if cfg.width > MAX_TILE_STUDS * 256 or cfg.depth > MAX_TILE_STUDS * 256:
         raise ValueError("Requested world exceeds supported tiling bounds")
+    if not 1 <= int(environment_max_instances_per_tile) <= MAX_ENVIRONMENT_INSTANCES_PER_TILE:
+        raise ValueError(
+            "Maximum environment placements per tile must be from 1 to %d"
+            % MAX_ENVIRONMENT_INSTANCES_PER_TILE
+        )
     palette = load_palette(palette_path)
     os.makedirs(output_dir, exist_ok=True)
     world_min_x = cfg.origin_x - cfg.width * 0.5

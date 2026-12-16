@@ -8,6 +8,7 @@ from .biomes import BIOME_NAMES
 # model uses at most 64 studs, leaving room for normal sampling at the edge.
 ENVIRONMENT_HALO_PIXELS = 20
 ENVIRONMENT_INTERACTION_BUFFER_STUDS = 64.0
+MAX_ENVIRONMENT_INSTANCES_PER_TILE = 50000
 _COLLISION_BUCKET_STUDS = 32.0
 _ECOLOGY_BUCKET_STUDS = 52.0
 _ECOLOGY_INFLUENCE_STUDS = 48.0
@@ -342,8 +343,11 @@ def build_environment_manifest(
     if minimum_scale < 0.25 or maximum_scale > 2.5 or maximum_scale < minimum_scale:
         raise ValueError("Environmental scale range must be ordered within 0.25-2.5")
     max_instances_per_tile = int(max_instances_per_tile)
-    if max_instances_per_tile < 0:
-        raise ValueError("Maximum instances per tile cannot be negative")
+    if not 1 <= max_instances_per_tile <= MAX_ENVIRONMENT_INSTANCES_PER_TILE:
+        raise ValueError(
+            "Maximum instances per tile must be from 1 to %d"
+            % MAX_ENVIRONMENT_INSTANCES_PER_TILE
+        )
     ecology_years = int(ecology_years)
     if not 0 <= ecology_years <= 300:
         raise ValueError("Ecological simulation years must be from 0 to 300")
@@ -448,7 +452,7 @@ def build_environment_manifest(
             tile_candidates.append(item)
 
     before_budget = len(tile_candidates)
-    if max_instances_per_tile and before_budget > max_instances_per_tile:
+    if before_budget > max_instances_per_tile:
         tile_candidates.sort(key=lambda item: (
             _hash32(int(item["id"].split(":")[1]), int(item["id"].split(":")[2]),
                     seed, _CATEGORY_DEFAULTS[item["category"]]["salt"] + 7),

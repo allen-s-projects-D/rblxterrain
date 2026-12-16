@@ -12,7 +12,7 @@ from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight
 from .rblxterrain.mesh_export import grid_lod_indices, write_mesh_binary
 from .rblxterrain.mesh_volume import build_collision_volume
 from .rblxterrain.caves import build_geology_features
-from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS
+from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MAX_MESH_CHUNKS
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute, create_point_color_attribute, copy_point_attribute
 from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid
 from .rblxterrain.materials import load_palette, classify_material_name, palette_color_linear, paint_color_grid_to_material_names
@@ -160,7 +160,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     vegetation_spacing_studs: FloatProperty(name="Vegetation Scatter Spacing", default=28.0, min=8.0, max=256.0)
     environment_min_scale: FloatProperty(name="Minimum Instance Scale", default=0.78, min=0.25, max=2.5)
     environment_max_scale: FloatProperty(name="Maximum Instance Scale", default=1.28, min=0.25, max=2.5)
-    environment_max_instances_per_tile: IntProperty(name="Maximum Instances per Tile (0 = unlimited)", default=12000, min=0, max=50000)
+    environment_max_instances_per_tile: IntProperty(name="Maximum Instances per Tile", default=12000, min=1, max=50000)
     environment_collision_enabled: BoolProperty(name="Avoid Environment Collisions", default=True)
     environment_collision_margin_studs: FloatProperty(name="Collision Clearance (studs)", default=1.0, min=0.0, max=8.0)
     environment_ecology_enabled: BoolProperty(name="Simulate Ecological Growth", default=True)
@@ -191,7 +191,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     river_strength: FloatProperty(name="River Carving", default=0.025, min=0, max=0.2)
     river_threshold: FloatProperty(name="Drainage Accumulation Threshold", default=0.002, min=0.0001, max=0.1)
     edge_falloff: FloatProperty(name="Edge Falloff", default=0.10, min=0.01, max=0.8)
-    region_profile: EnumProperty(name="Legends of War Region", items=[
+    region_profile: EnumProperty(name="Region Profile", items=[
         ("CUSTOM","Custom","Use the climate and individual controls without a regional multiplier"),
         ("SNOWY_MOUNTAINS","Snowy Mountains","High alpine relief and connected mountain chains"),
         ("HIGHLANDS","Highlands","Rolling elevated terrain with broad shoulders"),
@@ -899,7 +899,7 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
             depth = float(source.get("rblxterrain_depth_studs", 0))
             if nx < 2 or nz < 2 or len(source.data.vertices) != nx * nz:
                 raise ValueError("Active mesh is not a supported generated regular heightfield")
-            chunks = plan_grid_chunks(nx, nz, width, depth)
+            chunks = plan_grid_chunks(nx, nz, width, depth, max_chunks=MAX_MESH_CHUNKS)
             collection_name = source.name + "_RobloxChunks"
             collection = bpy.data.collections.get(collection_name)
             if collection is None:
@@ -993,6 +993,9 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
         )
         if not chunks:
             self.report({"ERROR"}, "The Roblox chunk collection contains no mesh objects")
+            return {"CANCELLED"}
+        if len(chunks) > MAX_MESH_CHUNKS:
+            self.report({"ERROR"}, "Mesh package exceeds the %d-chunk import limit" % MAX_MESH_CHUNKS)
             return {"CANCELLED"}
 
         try:
@@ -1235,6 +1238,8 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 "limits": {
                     "maximum_triangles_per_mesh": MAX_MESH_TRIANGLES,
                     "maximum_horizontal_side_studs": MAX_MESH_SIDE_STUDS,
+                    "maximum_chunks": MAX_MESH_CHUNKS,
+                    "maximum_collision_pieces_per_chunk": 128,
                 },
                 "lod": {
                     "enabled": bool(s.mesh_lod_enabled),
