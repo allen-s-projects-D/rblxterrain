@@ -26,10 +26,11 @@ Use range direction to establish coherent connected mountain systems before chan
 2. Establish continent shape, coast, great lake/valley basins and mountain-chain direction.
 3. Generate focused region meshes at 513–1025 samples for hand sculpting.
 4. Use sculpting to adjust shoulders and landmarks. The generator stores sculpt deltas separately and reapplies them when the same region is regenerated.
-5. Set the palette-driven Vertex Paint brush and paint biome materials. `RBLX_MaterialPaint` is preserved across regeneration and chunking.
-6. Use mesh chunking and the Roblox preflight checker for the mesh route.
-7. Export the tiled Roblox package. Import the L orientation fixture before production tiles.
-8. Import large tiles through Roblox's native Terrain heightmap/colormap workflow. Use the Studio companion for smaller regions that need direct voxel channels, water or experimental cave carving.
+5. Place the 3D cursor at settlement/building locations and use the building-pad operator. Draw road/river curves as Blender Bézier or Poly curves, style them from the selected palette and conform them to the terrain surface.
+6. Set the palette-driven Vertex Paint brush and paint biome materials. `RBLX_MaterialPaint` is preserved across regeneration and chunking.
+7. Use mesh chunking and the Roblox preflight checker for the mesh route.
+8. Export the tiled Roblox package. Import the L orientation fixture before production tiles.
+9. Import large tiles through Roblox's native Terrain heightmap/colormap workflow. Use the Studio companion for smaller regions that need direct voxel channels, water or experimental cave carving.
 
 ## Erosion
 
