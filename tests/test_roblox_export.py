@@ -417,6 +417,7 @@ class RobloxExportTests(unittest.TestCase):
                     split_instances.extend(json.load(stream)["instances"])
             full_by_id = {item["id"]: item for item in full_instances}
             split_by_id = {item["id"]: item for item in split_instances}
+            self.assertGreater(len(full_instances), 0, "The fixture should produce environment placements")
             self.assertEqual(set(full_by_id), set(split_by_id))
             self.assertEqual(full_by_id, split_by_id)
 

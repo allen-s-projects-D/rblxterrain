@@ -338,6 +338,9 @@ local function prepareFiles(files)
                 placement.position[3] < minZ - 1 or placement.position[3] > maxZ + 1 then
                 error("Instances.json contains a placement outside the tile bounds")
             end
+            if placement.position[2] < minHeight - 0.1 or placement.position[2] > maxHeight + 0.1 then
+                error("Instances.json contains a placement outside the imported elevation range")
+            end
             local nx, ny, nz = placement.normal[1], placement.normal[2], placement.normal[3]
             local normalLength = math.sqrt(nx * nx + ny * ny + nz * nz)
             if normalLength < 0.95 or normalLength > 1.05 or ny <= 0 then
