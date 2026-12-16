@@ -307,3 +307,82 @@ def add_tile_boundary_cave_connections(
     if len(chambers) > 64:
         chambers[:] = chambers[:64]
     return geology
+
+
+def clip_manual_cave_features(cave_segments, cave_chambers,
+                              minimum_x, maximum_x, minimum_z, maximum_z):
+    """Clip authored cave paths to a tile/chunk footprint, retaining radius overlap.
+
+    Coordinates use Roblox XYZ (X horizontal, Y elevation, Z horizontal).
+    Segment centerlines are clipped to footprint bounds expanded by tube radius.
+    """
+    bounds = tuple(float(value) for value in (
+        minimum_x, maximum_x, minimum_z, maximum_z
+    ))
+    if not all(math.isfinite(value) for value in bounds):
+        raise ValueError("Manual cave bounds must be finite")
+    min_x, max_x, min_z, max_z = bounds
+    if min_x >= max_x or min_z >= max_z:
+        raise ValueError("Manual cave bounds must have positive horizontal area")
+    clipped_segments, clipped_chambers = [], []
+    for index, segment in enumerate(cave_segments or []):
+        if not isinstance(segment, dict):
+            raise ValueError("Manual cave segment %d must be a mapping" % index)
+        start = tuple(float(value) for value in segment.get("start", ()))
+        end = tuple(float(value) for value in segment.get("end", ()))
+        radius = float(segment.get("radius", 0.0))
+        if len(start) != 3 or len(end) != 3 or not all(
+            math.isfinite(value) for value in start + end + (radius,)
+        ) or radius <= 0.0:
+            raise ValueError("Manual cave segment %d has invalid endpoints or radius" % index)
+        t0, t1 = 0.0, 1.0
+        accepted = True
+        for origin, delta, lower, upper in (
+            (start[0], end[0] - start[0], min_x - radius, max_x + radius),
+            (start[2], end[2] - start[2], min_z - radius, max_z + radius),
+        ):
+            if abs(delta) <= 1e-12:
+                if origin < lower or origin > upper:
+                    accepted = False
+                    break
+            else:
+                a = (lower - origin) / delta
+                b = (upper - origin) / delta
+                if a > b:
+                    a, b = b, a
+                t0, t1 = max(t0, a), min(t1, b)
+                if t0 > t1:
+                    accepted = False
+                    break
+        if not accepted:
+            continue
+        def interpolate(t):
+            return [
+                start[axis] + (end[axis] - start[axis]) * t
+                for axis in range(3)
+            ]
+        clipped_segments.append({
+            "start": interpolate(t0),
+            "end": interpolate(t1),
+            "radius": radius,
+            "network": str(segment.get("network", "manual")),
+            "authored": True,
+        })
+    for index, chamber in enumerate(cave_chambers or []):
+        if not isinstance(chamber, dict):
+            raise ValueError("Manual cave chamber %d must be a mapping" % index)
+        center = tuple(float(value) for value in chamber.get("center", ()))
+        radius = float(chamber.get("radius", 0.0))
+        if len(center) != 3 or not all(
+            math.isfinite(value) for value in center + (radius,)
+        ) or radius <= 0.0:
+            raise ValueError("Manual cave chamber %d has an invalid center or radius" % index)
+        nearest_x = min(max(center[0], min_x), max_x)
+        nearest_z = min(max(center[2], min_z), max_z)
+        if (center[0] - nearest_x) ** 2 + (center[2] - nearest_z) ** 2 <= radius ** 2:
+            clipped_chambers.append({
+                "center": list(center),
+                "radius": radius,
+                "authored": True,
+            })
+    return clipped_segments, clipped_chambers

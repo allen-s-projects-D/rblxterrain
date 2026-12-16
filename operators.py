@@ -11,7 +11,7 @@ from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
 from .rblxterrain.mesh_export import grid_lod_indices, write_mesh_binary, write_texture_rgba
 from .rblxterrain.mesh_volume import build_collision_volume, rasterize_displaced_heightfield
-from .rblxterrain.caves import build_geology_features
+from .rblxterrain.caves import build_geology_features, clip_manual_cave_features
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MAX_MESH_CHUNKS
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute, create_point_color_attribute, copy_point_attribute
 from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid
@@ -149,6 +149,8 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     subsoil_depth_studs: FloatProperty(name="Subsoil Depth (studs)", default=32.0, min=4.0, max=512.0)
     cave_count: IntProperty(name="Cave Networks", default=2, min=0, max=8)
     cave_radius_studs: FloatProperty(name="Cave Radius (studs)", default=12.0, min=4.0, max=64.0)
+    manual_cave_radius_studs: FloatProperty(name="Manual Cave Radius", default=10.0, min=2.0, max=64.0)
+    manual_cave_length_studs: FloatProperty(name="New Cave Segment Length", default=64.0, min=8.0, max=512.0)
     overhang_density: FloatProperty(name="Overhang Density", default=0.22, min=0.0, max=1.0)
     overhang_length_studs: FloatProperty(name="Overhang Length (studs)", default=48.0, min=8.0, max=128.0)
     environment_enabled: BoolProperty(name="Generate Environmental Instances", default=True)
@@ -709,6 +711,110 @@ class RBLX_OT_export_heightmap(bpy.types.Operator):
         self.report({"INFO"},"16-bit heightmap exported")
         return {"FINISHED"}
 
+
+
+def _collect_manual_cave_descriptors(scene):
+    """Read tagged Blender curves and chamber markers as Roblox-space descriptors."""
+    from mathutils import Vector
+    segments, chambers = [], []
+    for obj in scene.objects:
+        if obj.get("rblxterrain_manual_cave_graph", False):
+            if obj.type != "CURVE":
+                raise ValueError("%s is marked as a cave graph but is not a curve" % obj.name)
+            if any(abs(float(value) - 1.0) > 1e-4 for value in obj.scale):
+                raise ValueError("%s must have unit scale; edit control points instead" % obj.name)
+            radius = float(obj.get("rblxterrain_manual_cave_radius_studs", 0.0))
+            if not math.isfinite(radius) or radius <= 0:
+                raise ValueError("%s has an invalid cave radius" % obj.name)
+            for spline_index, spline in enumerate(obj.data.splines):
+                if spline.type != "POLY":
+                    raise ValueError("%s requires Poly splines for manual cave export" % obj.name)
+                points = [
+                    obj.matrix_world @ Vector((p.co[0], p.co[1], p.co[2]))
+                    for p in spline.points
+                ]
+                for start, end in zip(points, points[1:]):
+                    segments.append({
+                        "start": [float(start.x), float(start.z), float(start.y)],
+                        "end": [float(end.x), float(end.z), float(end.y)],
+                        "radius": radius,
+                        "network": "manual:%s:%d" % (obj.name, spline_index),
+                    })
+        if obj.get("rblxterrain_manual_cave_chamber", False):
+            center = obj.matrix_world.translation
+            radius = float(obj.get("rblxterrain_manual_cave_chamber_radius_studs", 0.0))
+            if not math.isfinite(radius) or radius <= 0:
+                raise ValueError("%s has an invalid cave chamber radius" % obj.name)
+            chambers.append({
+                "center": [float(center.x), float(center.z), float(center.y)],
+                "radius": radius,
+            })
+    if len(segments) > 4096 or len(chambers) > 512:
+        raise ValueError("Manual cave authoring exceeds 4,096 segments or 512 chambers")
+    return segments, chambers
+
+
+class RBLX_OT_add_manual_cave_graph(bpy.types.Operator):
+    bl_idname = "rblx_terrain.add_manual_cave_graph"
+    bl_label = "Add Editable Cave Graph"
+    bl_description = "Create an editable Poly cave tunnel centered below the 3D cursor"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        settings = context.scene.rblx_terrain
+        cursor = context.scene.cursor.location.copy()
+        half = float(settings.manual_cave_length_studs) * 0.5
+        depth = max(8.0, float(settings.manual_cave_radius_studs) * 2.0)
+        curve = bpy.data.curves.new("ManualCaveGraph", type="CURVE")
+        curve.dimensions = "3D"
+        curve.resolution_u = 1
+        curve.bevel_depth = float(settings.manual_cave_radius_studs) * 0.12
+        curve.bevel_resolution = 2
+        spline = curve.splines.new("POLY")
+        spline.points.add(2)
+        offsets = (
+            (-half, -half * 0.15, -depth),
+            (0.0, 0.0, -depth * 1.15),
+            (half, half * 0.2, -depth),
+        )
+        for point, offset in zip(spline.points, offsets):
+            point.co = (
+                cursor.x + offset[0], cursor.y + offset[1],
+                cursor.z + offset[2], 1.0
+            )
+        obj = bpy.data.objects.new("ManualCaveGraph", curve)
+        context.collection.objects.link(obj)
+        obj["rblxterrain_manual_cave_graph"] = True
+        obj["rblxterrain_manual_cave_radius_studs"] = float(settings.manual_cave_radius_studs)
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
+        self.report({"INFO"}, "Edit the Poly control points to shape the cave path.")
+        return {"FINISHED"}
+
+
+class RBLX_OT_add_manual_cave_chamber(bpy.types.Operator):
+    bl_idname = "rblx_terrain.add_manual_cave_chamber"
+    bl_label = "Add Cave Chamber"
+    bl_description = "Place a spherical cave chamber marker at the 3D cursor"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        radius = float(context.scene.rblx_terrain.manual_cave_radius_studs) * 1.8
+        obj = bpy.data.objects.new("ManualCaveChamber", None)
+        context.collection.objects.link(obj)
+        obj.empty_display_type = "SPHERE"
+        obj.empty_display_size = radius
+        obj.location = context.scene.cursor.location.copy()
+        obj["rblxterrain_manual_cave_chamber"] = True
+        obj["rblxterrain_manual_cave_chamber_radius_studs"] = radius
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
+        self.report({"INFO"}, "Cave chamber marker created at the 3D cursor.")
+        return {"FINISHED"}
+
+
 class RBLX_OT_export_roblox_package(bpy.types.Operator):
     bl_idname = "rblx_terrain.export_roblox_package"
     bl_label = "Export Roblox Terrain Package"
@@ -792,6 +898,7 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
             try:
                 def update_progress(value, message):
                     wm.progress_update(float(value))
+                manual_cave_segments, manual_cave_chambers = _collect_manual_cave_descriptors(context.scene)
                 manifest = export_roblox_tiles(
                     cfg, bpy.path.abspath(self.directory), s.tile_size_studs,
                     s.sea_level_y, (bpy.path.abspath(s.palette_file) if s.palette_file else None),
@@ -801,6 +908,8 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     biome_moisture_offset=s.biome_moisture_offset,
                     cave_count=s.cave_count,
                     cave_radius_studs=s.cave_radius_studs,
+                    manual_cave_segments=manual_cave_segments,
+                    manual_cave_chambers=manual_cave_chambers,
                     overhang_density=s.overhang_density,
                     overhang_length_studs=s.overhang_length_studs,
                     topsoil_depth_studs=s.topsoil_depth_studs,
@@ -1021,6 +1130,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
             os.makedirs(self.directory, exist_ok=True)
 
             package_chunks = []
+            manual_cave_segments, manual_cave_chambers = _collect_manual_cave_descriptors(context.scene)
             expected_index = 0
             for chunk in chunks:
                 index = int(chunk.get("rblxterrain_chunk_index", -1))
@@ -1173,6 +1283,15 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                         overhang_density=float(s.overhang_density), overhang_length_studs=float(s.overhang_length_studs), pixel_centers=False,
                     )
                     cave_segments = list(geology.get("cave_segments", []))
+                    manual_segments, manual_chambers = clip_manual_cave_features(
+                        manual_cave_segments, manual_cave_chambers,
+                        collision_origin[0] - collision_width * 0.5,
+                        collision_origin[0] + collision_width * 0.5,
+                        collision_origin[2] - collision_depth * 0.5,
+                        collision_origin[2] + collision_depth * 0.5,
+                    )
+                    cave_segments.extend(manual_segments)
+                    cave_chambers = list(geology.get("cave_chambers", [])) + manual_chambers
                     # Open one vertical entrance from the surface to the first node of each
                     # network. The same signed-volume extraction carves the entrance and tunnels.
                     first_nodes = {}
@@ -1203,7 +1322,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                         bottom_depth_studs=float(s.mesh_collision_bottom_depth),
                         voxel_size_studs=collision_voxel_size,
                         cave_segments=cave_segments,
-                        cave_chambers=geology.get("cave_chambers", []),
+                        cave_chambers=cave_chambers,
                         overhangs=geology.get("overhangs", []),
                     )
                     collision_records = []
@@ -1227,7 +1346,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                         "stride": int(s.mesh_collision_stride),
                         "voxel_size_studs": collision_voxel_size,
                         "bottom_depth_studs": float(s.mesh_collision_bottom_depth),
-                        "caves_enabled": bool(s.cave_count > 0),
+                        "caves_enabled": bool(s.cave_count > 0 or manual_segments or manual_chambers),
                         "representation": "watertight signed-distance terrain volume with carved cave capsules/chambers and unioned cliff shelves",
                         "piece_count": len(collision_records),
                         "pieces": collision_records,
@@ -1378,4 +1497,4 @@ class RBLX_OT_preflight(bpy.types.Operator):
 from .preview_ops import CLASSES as PREVIEW_CLASSES
 from .shaping_ops import CLASSES as SHAPING_CLASSES
 
-CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight) + PREVIEW_CLASSES + SHAPING_CLASSES
+CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight, RBLX_OT_add_manual_cave_graph, RBLX_OT_add_manual_cave_chamber) + PREVIEW_CLASSES + SHAPING_CLASSES

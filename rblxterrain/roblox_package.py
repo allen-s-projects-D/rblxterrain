@@ -9,7 +9,7 @@ from .engine import generate_heightfield, apply_hydraulic_erosion, apply_thermal
 from .hydrology import apply_river_carving
 from .materials import load_palette
 from .biomes import build_biome_fields
-from .caves import build_geology_features, add_tile_boundary_cave_connections
+from .caves import build_geology_features, add_tile_boundary_cave_connections, clip_manual_cave_features
 from .strata import build_strata_profiles
 from .environment import (
     ENVIRONMENT_HALO_PIXELS, MAX_ENVIRONMENT_INSTANCES_PER_TILE,
@@ -260,6 +260,7 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                         cave_count=2, cave_radius_studs=12.0, overhang_density=0.22,
                         overhang_length_studs=48.0, topsoil_depth_studs=8.0,
                         subsoil_depth_studs=32.0,
+                        manual_cave_segments=None, manual_cave_chambers=None,
                         environment_enabled=True,
                         tree_density=0.12, rock_density=0.055,
                         vegetation_density=0.012,
@@ -440,6 +441,21 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 connect_south=row > 0, connect_north=row < rows - 1,
                 sample_spacing=STUDS_PER_PIXEL,
             )
+            tile_manual_segments, tile_manual_chambers = clip_manual_cave_features(
+                manual_cave_segments or [], manual_cave_chambers or [],
+                tile_x0, tile_x0 + tile_width, tile_z0, tile_z0 + tile_depth,
+            )
+            if len(tile_manual_segments) > 512 or len(tile_manual_chambers) > 128:
+                raise ValueError(
+                    "%s contains more than 512 manual cave segments or 128 chambers; "
+                    "split the authored graph or export fewer tiles at once." % tile_name
+                )
+            geology["cave_segments"].extend(tile_manual_segments)
+            geology["cave_chambers"].extend(tile_manual_chambers)
+            geology["manual_authoring"] = {
+                "segment_count": len(tile_manual_segments),
+                "chamber_count": len(tile_manual_chambers),
+            }
             geology["biome_id_map"] = {
                 str(value): name for value, name in biome_fields["biome_names"].items()
             }
