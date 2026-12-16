@@ -1,19 +1,19 @@
-# Legends of War terrain workflow
+# Terrain authoring workflow
 
-## World and region strategy
+## World and tile strategy
 
-The master region is 36,864 × 36,864 studs. Do not generate it as one dense Blender mesh. Generate low-resolution previews first, then export the production world as 4-stud heightmap tiles. Use one seed and one world envelope for all tiles; set every tile's world-space center in the origin fields.
+Do not generate a large world as one dense Blender mesh. Begin with low-resolution previews, then export production terrain as 4-stud heightmap tiles. Use one seed and one world envelope for all adjoining tiles, and set each tile's world-space center in the origin fields.
 
-With the default 8,192-stud maximum tile setting, the 36,864-stud map is balanced into a 5 × 5 tile grid. Exporter tile dimensions are multiples of 4 studs and stay under 4096 pixels per image axis.
+The default maximum tile dimension is 8,192 studs. The exporter balances tile dimensions to multiples of 4 studs and keeps every image below 4,096 pixels per axis. Choose a tile grid based on available memory and the complexity of the area being edited.
 
-## Regional presets
+## Landform presets
 
-Use the built-in Legends of War profiles as starting points, not as finished hand-authored geography:
+Use the built-in landform profiles as starting points rather than finished hand-authored geography:
 
-- Snowy Mountains for the northwest alpine region.
-- Highlands for rolling elevated uplands and mountain shoulders.
-- River Valley for the starting region and central drainage basin.
-- Western Plains for broad low-relief grasslands.
+- Snowy Mountains for high alpine terrain and glacial relief.
+- Highlands for rolling uplands and broad mountain shoulders.
+- River Valley for lowland basins and connected drainage.
+- Plains for broad low-relief grasslands.
 - Swamplands for wet lowlands.
 - Southern Coast for cliffs, beaches and coastal shelves.
 - Volcanic Ranges for high-contrast volcanic landforms.
@@ -29,11 +29,11 @@ Use range direction to establish coherent connected mountain systems before chan
 5. For building pads, road cut/fill, river channels or erosion across tile edges, select every adjoining generated tile that should participate. The selected tiles must make one complete rectangular sample mosaic and must not be Roblox mesh chunks.
 6. Place the 3D cursor at settlement/building locations and use the building-pad operator. Draw Bézier or Poly road/river curves, style them from the selected palette, conform them to terrain if needed, then apply the curve. Roads use a maximum longitudinal grade and vertical-curve length to fit a smooth cut/fill profile between both path endpoints. Rivers use the configured discharge and Manning roughness to route water through channel reaches while sediment is eroded, transported and deposited.
 7. Use **Run Connected Erosion** on the selected tile mosaic to run advected hydraulic droplets, Priority-Flood/MFD drainage and conservative thermal passes across tile boundaries. Do not run erosion independently on adjoining tiles when continuous drainage is required.
-8. Set the palette-driven Vertex Paint brush and paint biome materials. `RBLX_MaterialPaint` is preserved across regeneration and chunking.
+8. Set the palette-driven Vertex Paint brush and paint surface material transitions. `RBLX_MaterialPaint` is preserved across regeneration and chunking.
 9. Use mesh chunking and the Roblox preflight checker for the mesh route.
 10. Export the tiled Roblox package. Import the L orientation fixture before production tiles.
 11. Set the Environmental Generation controls. Trees, rocks and vegetation use separate density and spacing values, biome/slope rules, seeded cluster noise and a per-tile instance budget. Keep densities restrained for Roblox performance.
-12. Export the tiled Roblox package. The exporter writes `Instances.json` for each tile and a root `EnvironmentAssets.json` catalog when environmental generation is enabled.
+12. Confirm the export package contains the required height, material, biome and geology files. When environmental generation is enabled, it also writes `Instances.json` per tile and a root `EnvironmentAssets.json` catalog.
 13. Use Roblox's native Terrain heightmap/colormap workflow for surface-only terrain. For material strata, water, caves or overhangs, use the Studio companion and select all six terrain files (`Height.raw16`, `Colormap.raw24`, `Height.json`, `palette.json`, `Biome.raw8`, `Geology.json`) from the same tile folder. Direct voxel writes are streamed in bounded blocks and can process the full 4096 × 4096-pixel export tile.
 14. For trees, rocks and vegetation, create `ServerStorage/RBLXTerrainAssets` in Studio using the catalog's exact keys. Select the six terrain files plus that tile's `Instances.json` and click **Place environment instances**. Place each adjacent tile using its matching manifest. See `docs/ENVIRONMENT.md`.
 
