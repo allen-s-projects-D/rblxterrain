@@ -1,0 +1,222 @@
+{
+  "schema_version": 1,
+  "source": "Roblox Creator Hub terrain heightmap/colormap material color key",
+  "notes": "The default colors are the documented stock import key. With Expanded Terrain enabled, Roblox matches against the current terrain material slot colors instead.",
+  "rules": {
+    "water_below": 0.015,
+    "sand_below": 0.1,
+    "rock_slope_above": 0.56,
+    "rock_height_above": 0.7,
+    "snow_above": 0.84
+  },
+  "materials": [
+    {
+      "name": "Air",
+      "enum": "Air",
+      "rgb": [
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "name": "Asphalt",
+      "enum": "Asphalt",
+      "rgb": [
+        115,
+        123,
+        107
+      ]
+    },
+    {
+      "name": "Basalt",
+      "enum": "Basalt",
+      "rgb": [
+        30,
+        30,
+        37
+      ]
+    },
+    {
+      "name": "Brick",
+      "enum": "Brick",
+      "rgb": [
+        138,
+        86,
+        62
+      ]
+    },
+    {
+      "name": "Cobblestone",
+      "enum": "Cobblestone",
+      "rgb": [
+        132,
+        123,
+        90
+      ]
+    },
+    {
+      "name": "Concrete",
+      "enum": "Concrete",
+      "rgb": [
+        127,
+        102,
+        63
+      ]
+    },
+    {
+      "name": "CrackedLava",
+      "enum": "CrackedLava",
+      "rgb": [
+        232,
+        156,
+        74
+      ]
+    },
+    {
+      "name": "Glacier",
+      "enum": "Glacier",
+      "rgb": [
+        101,
+        176,
+        234
+      ]
+    },
+    {
+      "name": "Grass",
+      "enum": "Grass",
+      "rgb": [
+        106,
+        127,
+        63
+      ]
+    },
+    {
+      "name": "Ground",
+      "enum": "Ground",
+      "rgb": [
+        102,
+        92,
+        59
+      ]
+    },
+    {
+      "name": "Ice",
+      "enum": "Ice",
+      "rgb": [
+        129,
+        194,
+        224
+      ]
+    },
+    {
+      "name": "LeafyGrass",
+      "enum": "LeafyGrass",
+      "rgb": [
+        115,
+        132,
+        74
+      ]
+    },
+    {
+      "name": "Limestone",
+      "enum": "Limestone",
+      "rgb": [
+        206,
+        173,
+        148
+      ]
+    },
+    {
+      "name": "Mud",
+      "enum": "Mud",
+      "rgb": [
+        58,
+        46,
+        36
+      ]
+    },
+    {
+      "name": "Pavement",
+      "enum": "Pavement",
+      "rgb": [
+        148,
+        148,
+        140
+      ]
+    },
+    {
+      "name": "Rock",
+      "enum": "Rock",
+      "rgb": [
+        102,
+        108,
+        111
+      ]
+    },
+    {
+      "name": "Salt",
+      "enum": "Salt",
+      "rgb": [
+        198,
+        189,
+        181
+      ]
+    },
+    {
+      "name": "Sand",
+      "enum": "Sand",
+      "rgb": [
+        143,
+        126,
+        95
+      ]
+    },
+    {
+      "name": "Sandstone",
+      "enum": "Sandstone",
+      "rgb": [
+        137,
+        90,
+        71
+      ]
+    },
+    {
+      "name": "Slate",
+      "enum": "Slate",
+      "rgb": [
+        63,
+        127,
+        107
+      ]
+    },
+    {
+      "name": "Snow",
+      "enum": "Snow",
+      "rgb": [
+        195,
+        199,
+        218
+      ]
+    },
+    {
+      "name": "WoodPlanks",
+      "enum": "WoodPlanks",
+      "rgb": [
+        139,
+        109,
+        79
+      ]
+    },
+    {
+      "name": "Water",
+      "enum": "Water",
+      "rgb": [
+        12,
+        84,
+        92
+      ]
+    }
+  ],
+  "custom_materials": []
+}
