@@ -3,8 +3,8 @@
 bl_info = {
     "name": "RBLX Terrain Studio",
     "author": "RBLX Terrain Studio contributors",
-    "version": (0, 1, 0),
-    "blender": (3, 6, 0),
+    "version": (0, 2, 0),
+    "blender": (4, 2, 0),
     "location": "View3D > Sidebar > RBLX Terrain",
     "description": "Procedural terrain generation and Roblox-oriented heightmap export",
     "category": "Add Mesh",
@@ -12,8 +12,10 @@ bl_info = {
 
 import bpy
 from . import ui
+from .blender_compat import require_supported_version
 
 def register():
+    require_supported_version()
     ui.register()
 
 def unregister():
