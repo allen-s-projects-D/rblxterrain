@@ -97,6 +97,7 @@ def _np_ridged(x, y, seed, np, octaves=6, lacunarity=2.05, persistence=0.52):
     return total / max(norm, 1e-12)
 
 def _generate_heightfield_numpy(cfg, nx, ny, progress=None):
+    """Generate in row slabs to cap peak working memory on large heightmaps."""
     import numpy as np
     if cfg.sample_spacing > 0:
         xv = cfg.origin_x-cfg.width*0.5+(np.arange(nx,dtype=np.float64)+0.5)*cfg.sample_spacing
@@ -104,38 +105,44 @@ def _generate_heightfield_numpy(cfg, nx, ny, progress=None):
     else:
         xv = cfg.origin_x+(np.arange(nx,dtype=np.float64)/max(1,nx-1)-0.5)*cfg.width
         yv = cfg.origin_y+(np.arange(ny,dtype=np.float64)/max(1,ny-1)-0.5)*cfg.depth
-    xx, yy = np.meshgrid(xv/max(1.0,cfg.world_span*0.5), yv/max(1.0,cfg.world_span*0.5))
-    wx = xx + _np_fbm(xx*cfg.warp_scale+17.3,yy*cfg.warp_scale-9.1,cfg.seed+71,np,3)*cfg.warp_strength
-    wy = yy + _np_fbm(xx*cfg.warp_scale-31.7,yy*cfg.warp_scale+23.9,cfg.seed+193,np,3)*cfg.warp_strength
-    radial = np.sqrt((wx*0.92)**2+(wy*1.04)**2)
-    continent_noise = _np_fbm(wx*cfg.continent_scale+8,wy*cfg.continent_scale-4,cfg.seed+3,np,5)
-    land = np.clip((cfg.landmass+continent_noise*0.22-radial*0.62+0.38)*cfg.continent_power,0.0,1.0)
-    macro = _np_fbm(wx*1.7,wy*1.7,cfg.seed+11,np,5)*cfg.macro_amplitude
-    hills = _np_fbm(wx*7.0,wy*7.0,cfg.seed+23,np,5)*cfg.hills_amplitude
-    detail = _np_fbm(wx*28.0,wy*28.0,cfg.seed+37,np,4)*cfg.detail_amplitude
+    xrow = xv/max(1.0,cfg.world_span*0.5)
     angle = math.radians(cfg.range_angle)
     ca, sa = math.cos(angle), math.sin(angle)
-    rx = (wx*ca+wy*sa)*cfg.range_frequency
-    ry = (-wx*sa+wy*ca)*cfg.range_frequency
-    ridge_field = _np_ridged(rx*cfg.mountain_scale,ry*cfg.mountain_scale,cfg.seed+47,np,6)
-    ridge_mask = np.clip((_np_fbm(rx*1.4,ry*1.4,cfg.seed+59,np,4)-0.12)/(0.78-0.12),0.0,1.0)
-    ridge_mask = ridge_mask*ridge_mask*(3.0-2.0*ridge_mask)
-    ridge = np.power(np.maximum(ridge_field,0.0),max(0.25,cfg.mountain_ridge_width))*ridge_mask
-    valley = np.abs(_np_fbm(rx*1.2+9,ry*1.2-6,cfg.seed+67,np,4))
-    mountain = ridge*cfg.mountain_amplitude*np.clip(1.0-valley*cfg.valley_strength,0.0,1.0)
-    base = (0.42+macro+hills+detail+mountain)*land
-    shelf_t = np.clip(land/max(0.02,cfg.coastal_shelf),0.0,1.0)
-    shelf = shelf_t*shelf_t*(3.0-2.0*shelf_t)
-    edge = np.clip((1.0-np.maximum(np.abs(xx),np.abs(yy)))/max(0.01,cfg.edge_falloff),0.0,1.0)
-    h = (base*(0.35+0.65*shelf) - (1.0-land)*cfg.ocean_depth)*edge + cfg.sea_level
-    if cfg.plateau_strength:
-        plateau = np.round(h*5.0)/5.0
-        h = h*(1.0-cfg.plateau_strength)+plateau*cfg.plateau_strength
-    if cfg.terrace_steps > 1:
-        h = np.round(h*cfg.terrace_steps)/float(cfg.terrace_steps)
-    result = h.astype(np.float64)
-    if progress:
-        progress(1.0,"Built NumPy terrain field")
+    result = np.empty((ny,nx),dtype=np.float32)
+    batch_rows = max(8,min(64,262144//max(1,nx)))
+    for row_start in range(0,ny,batch_rows):
+        row_end = min(ny,row_start+batch_rows)
+        yrow = yv[row_start:row_end]/max(1.0,cfg.world_span*0.5)
+        xx, yy = np.meshgrid(xrow,yrow)
+        wx = xx + _np_fbm(xx*cfg.warp_scale+17.3,yy*cfg.warp_scale-9.1,cfg.seed+71,np,3)*cfg.warp_strength
+        wy = yy + _np_fbm(xx*cfg.warp_scale-31.7,yy*cfg.warp_scale+23.9,cfg.seed+193,np,3)*cfg.warp_strength
+        radial = np.sqrt((wx*0.92)**2+(wy*1.04)**2)
+        continent_noise = _np_fbm(wx*cfg.continent_scale+8,wy*cfg.continent_scale-4,cfg.seed+3,np,5)
+        land = np.clip((cfg.landmass+continent_noise*0.22-radial*0.62+0.38)*cfg.continent_power,0.0,1.0)
+        macro = _np_fbm(wx*1.7,wy*1.7,cfg.seed+11,np,5)*cfg.macro_amplitude
+        hills = _np_fbm(wx*7.0,wy*7.0,cfg.seed+23,np,5)*cfg.hills_amplitude
+        detail = _np_fbm(wx*28.0,wy*28.0,cfg.seed+37,np,4)*cfg.detail_amplitude
+        rx = (wx*ca+wy*sa)*cfg.range_frequency
+        ry = (-wx*sa+wy*ca)*cfg.range_frequency
+        ridge_field = _np_ridged(rx*cfg.mountain_scale,ry*cfg.mountain_scale,cfg.seed+47,np,6)
+        ridge_mask = np.clip((_np_fbm(rx*1.4,ry*1.4,cfg.seed+59,np,4)-0.12)/(0.78-0.12),0.0,1.0)
+        ridge_mask = ridge_mask*ridge_mask*(3.0-2.0*ridge_mask)
+        ridge = np.power(np.maximum(ridge_field,0.0),max(0.25,cfg.mountain_ridge_width))*ridge_mask
+        valley = np.abs(_np_fbm(rx*1.2+9,ry*1.2-6,cfg.seed+67,np,4))
+        mountain = ridge*cfg.mountain_amplitude*np.clip(1.0-valley*cfg.valley_strength,0.0,1.0)
+        base = (0.42+macro+hills+detail+mountain)*land
+        shelf_t = np.clip(land/max(0.02,cfg.coastal_shelf),0.0,1.0)
+        shelf = shelf_t*shelf_t*(3.0-2.0*shelf_t)
+        edge = np.clip((1.0-np.maximum(np.abs(xx),np.abs(yy)))/max(0.01,cfg.edge_falloff),0.0,1.0)
+        h = (base*(0.35+0.65*shelf)-(1.0-land)*cfg.ocean_depth)*edge+cfg.sea_level
+        if cfg.plateau_strength:
+            plateau = np.round(h*5.0)/5.0
+            h = h*(1.0-cfg.plateau_strength)+plateau*cfg.plateau_strength
+        if cfg.terrace_steps > 1:
+            h = np.round(h*cfg.terrace_steps)/float(cfg.terrace_steps)
+        result[row_start:row_end,:] = h
+        if progress:
+            progress(row_end/float(ny),"Building landforms (%d/%d rows)" % (row_end,ny))
     return result
 
 def _generate_heightfield_python(cfg, nx, ny, progress=None):
