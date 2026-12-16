@@ -3036,7 +3036,7 @@ selectMeshButton.Activated:Connect(function()
         return
     end
     local ok, files = pcall(function()
-        return StudioService:PromptImportFilesAsync({"meshbin", "json"})
+        return StudioService:PromptImportFilesAsync({"meshbin", "json", "rgba"})
     end)
     if not ok then
         setStatus("Mesh package file import failed: " .. tostring(files))
@@ -3071,7 +3071,7 @@ placeMeshButton.Activated:Connect(function()
         return
     end
     if not importedMesh then
-        setStatus("Select MeshPackage.json and all referenced .meshbin files first.")
+        setStatus("Select MeshPackage.json, all referenced .meshbin files and all referenced .rgba texture sidecars first.")
         return
     end
     importing = true
@@ -3130,7 +3130,7 @@ end)
 publishMeshButton.Activated:Connect(function()
     if importing then return end
     if not importedMesh then
-        setStatus("Select a valid MeshPackage.json and all referenced .meshbin files first.")
+        setStatus("Select a valid MeshPackage.json, all referenced .meshbin files and all referenced .rgba texture sidecars first.")
         return
     end
     importing = true
