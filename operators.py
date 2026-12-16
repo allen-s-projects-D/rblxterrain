@@ -2,7 +2,7 @@
 """Blender operators and scene settings."""
 import bpy
 from bpy.props import IntProperty, FloatProperty, EnumProperty, StringProperty, BoolProperty
-from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion
+from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion, apply_river_carving
 from .rblxterrain.export import write_heightmap_png
 
 class RBLXTerrainSettings(bpy.types.PropertyGroup):
@@ -34,6 +34,8 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     thermal_iterations: IntProperty(name="Thermal Passes", default=0, min=0, max=100)
     thermal_talus: FloatProperty(name="Talus Threshold", default=0.035, min=0, max=0.5)
     thermal_strength: FloatProperty(name="Thermal Strength", default=0.18, min=0, max=1)
+    river_strength: FloatProperty(name="River Carving", default=0.025, min=0, max=0.2)
+    river_threshold: FloatProperty(name="River Flow Threshold", default=0.002, min=0.0001, max=0.1)
     edge_falloff: FloatProperty(name="Edge Falloff", default=0.10, min=0.01, max=0.8)
     biome: EnumProperty(name="Climate Profile", items=[
         ("TEMPERATE","Temperate","Balanced hills, forests and mountains"),
@@ -76,6 +78,8 @@ class RBLX_OT_generate(bpy.types.Operator):
         if s.erosion_iterations:
             apply_hydraulic_erosion(grid, s.erosion_iterations, s.erosion_rain,
                                     s.erosion_capacity, s.erosion_deposition, s.seed)
+        if s.river_strength:
+            apply_river_carving(grid, s.river_strength, s.river_threshold)
         if s.thermal_iterations:
             apply_thermal_erosion(grid, s.thermal_iterations, s.thermal_talus, s.thermal_strength)
         n = len(grid)
@@ -104,6 +108,25 @@ class RBLX_OT_generate(bpy.types.Operator):
         obj["rblxterrain_depth_studs"] = s.depth
         obj["rblxterrain_height_studs"] = s.height
         obj["rblxterrain_resolution"] = n
+        # Per-vertex attributes provide useful elevation/slope data for material authoring.
+        elevations = [value * s.height for row in grid for value in row]
+        slopes = []
+        dx = max(1e-9, s.width / (n - 1))
+        dy = max(1e-9, s.depth / (n - 1))
+        for y in range(n):
+            for x in range(n):
+                left = grid[y][max(0, x-1)] * s.height
+                right = grid[y][min(n-1, x+1)] * s.height
+                down = grid[max(0, y-1)][x] * s.height
+                up = grid[min(n-1, y+1)][x] * s.height
+                gx = (right-left) / (dx * (2 if 0 < x < n-1 else 1))
+                gy = (up-down) / (dy * (2 if 0 < y < n-1 else 1))
+                import math
+                slopes.append(min(1.0, math.atan(math.sqrt(gx*gx+gy*gy)) / (math.pi*0.5)))
+        elevation_attr = mesh.attributes.new(name="RBLX_Elevation", type="FLOAT", domain="POINT")
+        elevation_attr.data.foreach_set("value", elevations)
+        slope_attr = mesh.attributes.new(name="RBLX_Slope", type="FLOAT", domain="POINT")
+        slope_attr.data.foreach_set("value", slopes)
         bpy.ops.object.select_all(action="DESELECT")
         obj.select_set(True)
         context.view_layer.objects.active = obj
@@ -126,6 +149,8 @@ class RBLX_OT_export_heightmap(bpy.types.Operator):
         grid = generate_heightfield(cfg)
         if s.erosion_iterations:
             apply_hydraulic_erosion(grid,s.erosion_iterations,s.erosion_rain,s.erosion_capacity,s.erosion_deposition,s.seed)
+        if s.river_strength:
+            apply_river_carving(grid,s.river_strength,s.river_threshold)
         if s.thermal_iterations:
             apply_thermal_erosion(grid,s.thermal_iterations,s.thermal_talus,s.thermal_strength)
         try:
