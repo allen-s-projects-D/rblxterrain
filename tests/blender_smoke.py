@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Run with: blender --background --python tests/blender_smoke.py"""
+import bpy
 import importlib.util
 import sys
 from pathlib import Path
