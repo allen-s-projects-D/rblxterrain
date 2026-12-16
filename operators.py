@@ -32,8 +32,14 @@ def _terrain_field_signature(cfg, sea_level_y):
     import json
     from dataclasses import asdict
     payload = asdict(cfg)
-    # These vary by tile or mesh tessellation; the procedural field itself does not.
-    for key in ("width", "depth", "origin_x", "origin_y", "resolution", "sample_spacing"):
+    # These vary by tile, mesh tessellation or erosion pass configuration.
+    # Erosion controls may be changed when deliberately running a new connected pass.
+    for key in (
+        "width", "depth", "origin_x", "origin_y", "resolution", "sample_spacing",
+        "erosion_iterations", "erosion_rain", "erosion_capacity",
+        "erosion_deposition", "river_strength", "river_threshold",
+        "thermal_iterations", "thermal_talus", "thermal_strength",
+    ):
         payload.pop(key, None)
     payload["sea_level_y_studs"] = float(sea_level_y)
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
