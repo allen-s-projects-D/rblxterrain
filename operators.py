@@ -47,6 +47,15 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     tile_size_studs: IntProperty(name="Maximum Export Tile (studs)", default=8192, min=8, max=16384)
     palette_file: StringProperty(name="Material Palette JSON", subtype="FILE_PATH", default="")
     package_directory: StringProperty(name="Roblox Package Directory", subtype="DIR_PATH", default="//RBLX_Terrain_Package")
+    pad_width_studs: FloatProperty(name="Building Pad Width", default=128, min=8, max=4096)
+    pad_depth_studs: FloatProperty(name="Building Pad Depth", default=128, min=8, max=4096)
+    pad_falloff_studs: FloatProperty(name="Pad Transition", default=24, min=0, max=1024)
+    curve_kind: EnumProperty(name="Curve Type", items=[
+        ("ROAD","Road","Road guide"),
+        ("RIVER","River","River / water guide")], default="ROAD")
+    curve_width_studs: FloatProperty(name="Curve Width", default=18, min=1, max=256)
+    curve_surface_offset_studs: FloatProperty(name="Curve Surface Offset", default=0.25, min=-32, max=32)
+    river_depth_studs: FloatProperty(name="River Depth Metadata", default=3, min=0, max=64)
     resolution: IntProperty(name="Grid Resolution", default=257, min=17, max=1025)
     seed: IntProperty(name="Random Seed", default=42, min=0, max=2147483647)
     landmass: FloatProperty(name="Land Coverage", default=0.48, min=0.05, max=1.0)
@@ -708,5 +717,6 @@ class RBLX_OT_preflight(bpy.types.Operator):
         return {"FINISHED"}
 
 from .preview_ops import CLASSES as PREVIEW_CLASSES
+from .shaping_ops import CLASSES as SHAPING_CLASSES
 
-CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight) + PREVIEW_CLASSES
+CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight) + PREVIEW_CLASSES + SHAPING_CLASSES
