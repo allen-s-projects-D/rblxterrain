@@ -13,6 +13,10 @@ class TerrainEngineTests(unittest.TestCase):
         a=generate_heightfield(cfg); b=generate_heightfield(cfg)
         self.assertEqual(a,b)
         self.assertEqual(len(a),33); self.assertEqual(len(a[0]),33)
+    def test_adjacent_tiles_share_exact_edge_samples(self):
+        left=generate_heightfield(TerrainConfig(width=32,depth=32,world_span=256,origin_x=0,origin_y=0,resolution=33))
+        right=generate_heightfield(TerrainConfig(width=32,depth=32,world_span=256,origin_x=32,origin_y=0,resolution=33))
+        self.assertEqual([row[-1] for row in left],[row[0] for row in right])
     def test_seed_changes_output(self):
         a=generate_heightfield(TerrainConfig(resolution=33,seed=42))
         b=generate_heightfield(TerrainConfig(resolution=33,seed=43))
