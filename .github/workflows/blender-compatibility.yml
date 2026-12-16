@@ -10,9 +10,30 @@ permissions:
   contents: read
 
 jobs:
+  unit-tests:
+    name: Pure Python unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Record runner diagnostics
+        run: |
+          set -euo pipefail
+          uname -a
+          python3 --version
+          df -h "$RUNNER_TEMP"
+      - name: Run pure Python unit tests
+        run: python3 -m unittest discover -s tests -v
+
   test:
+    needs: unit-tests
     name: Blender ${{ matrix.version }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -29,13 +50,17 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Record runner diagnostics
+        run: |
+          set -euo pipefail
+          uname -a
+          python3 --version
+          df -h "$RUNNER_TEMP"
+
       - name: Install headless Blender runtime libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y libegl1 libgl1 libxi6 libxrender1 libxkbcommon0 libsm6 libxxf86vm1
-
-      - name: Run pure Python unit tests
-        run: python3 -m unittest discover -s tests -v
 
       - name: Download and verify Blender ${{ matrix.version }}
         env:
