@@ -5,7 +5,8 @@ The functions in this module are Blender-independent. A set of adjacent mesh
 tiles is first assembled into one complete, shared sample grid; shaping is
 performed once on that grid and the result is scattered back to the source
 tiles. Shared border samples are averaged on input and become identical on
-output, preventing edit seams.
+output, preventing edit seams. Interior overlaps, gaps and oversized mosaics
+are rejected before any source mesh is changed.
 """
 import math
 
