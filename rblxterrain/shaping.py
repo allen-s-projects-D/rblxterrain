@@ -672,7 +672,7 @@ def simulate_river_hydrology(grid, min_x, min_y, spacing_x, spacing_y, points,
                     (hydraulic_radius ** (2.0 / 3.0)) * math.sqrt(slope) * dt
                 )
                 if capacity > 1.0e-12:
-                    capacities.append((neighbour if neighbour in cells else None, capacity, slope))
+                    capacities.append((neighbour if neighbour in cells else None, capacity, slope, False))
 
             # The outlet is an explicit open boundary, allowing the channel to
             # discharge even when the last grid row has no lower neighbour.
@@ -685,7 +685,7 @@ def simulate_river_hydrology(grid, min_x, min_y, spacing_x, spacing_y, points,
                     math.sqrt(outlet_slope) * dt
                 )
                 if capacity > 1.0e-12:
-                    capacities.append((None, capacity, outlet_slope))
+                    capacities.append((None, capacity, outlet_slope, True))
 
             total_capacity = sum(item[1] for item in capacities)
             total_outflow = min(available_water, total_capacity)
@@ -719,25 +719,19 @@ def simulate_river_hydrology(grid, min_x, min_y, spacing_x, spacing_y, points,
             sediment_out = min(available_sediment, sediment_capacity_volume)
             sediment_out *= min(1.0, total_outflow / max(available_water, 1.0e-12))
             sediment_delta[key] -= sediment_out
-            for destination, capacity, slope in capacities:
+            for destination, capacity, slope, is_terminal in capacities:
                 transfer_volume = capacity * scale
                 fraction = transfer_volume / total_outflow
                 transfer_sediment = sediment_out * fraction
                 if destination is None:
-                    water_spill += transfer_volume
+                    if is_terminal:
+                        water_downstream += transfer_volume
+                    else:
+                        water_spill += transfer_volume
                     sediment_exported += transfer_sediment
                 else:
                     water_delta[destination] += transfer_volume
                     sediment_delta[destination] += transfer_sediment
-                transfers.append((destination, transfer_volume, transfer_sediment))
-            if key in outlet_set:
-                # The explicit terminal flux is included in the spill counter;
-                # report it separately as downstream outlet discharge.
-                terminal_volume = sum(
-                    item[1] * scale for item in capacities
-                    if item[0] is None
-                )
-                water_downstream += terminal_volume
 
         for key in cells:
             water[key] = max(0.0, water[key] + water_delta[key])
