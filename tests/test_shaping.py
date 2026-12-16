@@ -41,6 +41,13 @@ class MultiTileShapingTests(unittest.TestCase):
                 self.tile("right", flat_grid(3, 3), 5.0, 1.0, 2.0, 2.0),
             ])
 
+    def test_mosaic_rejects_interior_tile_overlap(self):
+        with self.assertRaisesRegex(ValueError, "overlap away from a shared border"):
+            build_heightfield_mosaic([
+                self.tile("first", flat_grid(3, 3), 1.0, 1.0, 2.0, 2.0),
+                self.tile("second", flat_grid(3, 3), 1.0, 1.0, 2.0, 2.0),
+            ])
+
     def test_mosaic_rejects_different_sample_spacing(self):
         with self.assertRaisesRegex(ValueError, "identical X sample spacing"):
             build_heightfield_mosaic([
