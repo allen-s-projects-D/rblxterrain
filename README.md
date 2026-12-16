@@ -57,7 +57,7 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - A green/yellow/red slope overlay visualizes terrain gradients.
 - A block-humanoid reference dummy measures 4.82 studs tall.
 
-These are Blender inspection tools. The stepped preview is not native voxel Terrain; use the companion plugin or Studio importer for that.
+These are Blender inspection tools. The stepped preview is not native voxel Terrain; use the companion plugin or Studio importer for that. The separate 2D surface-hydrology tool simulates rainfall-runoff and sediment exchange across selected adjacent tiles.
 
 ### Mesh output
 
@@ -100,7 +100,7 @@ The default Roblox export tile ceiling is 8,192 studs. The exporter balances til
 1. Generate the terrain and click Create Roblox Mesh Chunks.
 2. Configure camera-distance LOD thresholds, volumetric collision voxel size/depth, collision fidelity, render fidelity and shadows. Export the Roblox Mesh Package.
 3. Keep MeshPackage.json, every referenced .meshbin file and every referenced .rgba texture sidecar together.
-4. In the Studio companion, select the manifest, all referenced mesh binaries and RGBA texture sidecars, then click Place mesh chunks with dynamic LOD. The plugin adds a LocalScript to StarterPlayerScripts. When all three render meshes have been published and registered, only the active tier is loaded per chunk; otherwise it retains the three-tier visibility fallback.
+4. In the Studio companion, select the manifest, all referenced mesh binaries and RGBA texture sidecars, then click Place mesh chunks with dynamic LOD. The plugin requires the existing non-creatable StarterPlayerScripts container and installs a marked LocalScript there. When all three render meshes have been published and registered, only the active tier is loaded per chunk; otherwise it retains the three-tier visibility fallback.
 5. For persistent reuse, click Publish/update persistent mesh assets. Set the asset name prefix and User/Group creator details. Roblox asset IDs and versions are registered under ReplicatedStorage/RBLXTerrainMeshAssets; save the place to keep the registry.
 
 The mesh path uses EditableMesh construction and CreateMeshPartAsync. Asset publishing is a separate explicit operation and depends on a locally loaded Studio plugin plus Roblox asset-creation API availability and permissions; partial uploads are not undone by Studio Undo. Version-3 render meshes contain normalized UVs and per-chunk RGBA atlases; collision meshes are partitioned into individually closed volume pieces and use generated or manually authored cave descriptors, but Roblox still approximates MeshPart physics collision. Published and registered render assets can be loaded on demand so inactive tiers are not retained; packages without all registered render assets use the three-part visibility fallback. Version-1 packages remain importable with the legacy package-wide tier selector. See docs/MESH_EXPORT.md.

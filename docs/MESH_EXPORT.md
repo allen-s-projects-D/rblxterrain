@@ -44,7 +44,7 @@ This is a volume derived from a single-valued heightfield plus generated or manu
 
 The Studio companion separates asset publishing from placement:
 
-1. Select the version 3 package, every referenced mesh binary and every referenced RGBA texture sidecar.
+1. Select the version 3 package, every referenced mesh binary and every referenced RGBA texture sidecar. Earlier manifest versions 1 and 2 do not include texture sidecars.
 2. Enter an asset-name prefix and choose User or Group ownership. Leave Creator ID blank for the logged-in Studio user, or enter a group/user ID as appropriate.
 3. Click **Publish/update persistent mesh assets**. The plugin uploads every render LOD and collision piece, creates new Mesh assets when no registry entry exists, and creates a new version for an existing registered asset.
 4. The returned asset IDs are stored as StringValues under `ReplicatedStorage/RBLXTerrainMeshAssets/<package>`. Save the place to preserve the registry.

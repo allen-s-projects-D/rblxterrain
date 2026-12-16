@@ -26,7 +26,7 @@ Use range direction to establish coherent connected mountain systems before chan
 4. Use the cursor-centered deformation brush or Blender sculpting to raise, lower, smooth and flatten local terrain. The generator stores sculpt deltas separately and reapplies them when the same terrain source is regenerated.
 5. For building pads, road cut/fill, river channels or erosion across tile edges, select every adjoining generated tile that should participate. The selected tiles must make one complete rectangular sample mosaic and must not be Roblox mesh chunks.
 6. Place the 3D cursor at settlement/building locations and use the building-pad operator. Draw Bézier or Poly road/river curves, style them from the selected palette, conform them to terrain if needed, then apply the curve. Roads use a maximum longitudinal grade and vertical-curve length to fit a smooth cut/fill profile between both path endpoints. Rivers use the configured discharge and Manning roughness to route water through channel reaches while sediment is eroded, transported and deposited.
-7. Use **Run Connected Erosion** on the selected tile mosaic to run advected hydraulic droplets, Priority-Flood/MFD drainage and conservative thermal passes across tile boundaries. Do not run erosion independently on adjoining tiles when continuous drainage is required.
+7. Use **Run Connected Erosion** on the selected connected tile mosaic to run advected hydraulic droplets, Priority-Flood/MFD drainage and conservative thermal passes across tile boundaries. Do not run erosion independently on adjoining tiles when continuous drainage is required.
 8. Set the palette-driven Vertex Paint brush and paint material colors. Use the biome transition brush for soft-edged categorical biome overrides; both painted layers are preserved across regeneration and chunking.
 9. Use mesh chunking and the Roblox preflight checker for the mesh route.
 10. Export the tiled Roblox package. Import the L orientation fixture before production tiles.
@@ -42,6 +42,13 @@ Road Maximum Road Grade caps the longitudinal grade between sampled stations. Ve
 River discharge is specified in cubic meters per second. The reach solver converts Roblox studs to meters (0.28 m per stud), routes stored water downstream using Manning channel capacity and the configured roughness, then moves sediment according to a slope-dependent transport capacity. Bed erosion and deposition are rate-limited in meters per hour. The operator stores water and sediment totals on the curve object as rblxterrain_river_* properties for inspection.
 
 The river model is a deterministic 1D reach approximation. It accounts for reach water storage, outlet flow, sediment transport, channel-bed erosion and deposition; it is not a full 2D free-surface model and does not generate visible water geometry.
+
+
+## 2D rainfall runoff and sediment simulation
+
+For connected overland drainage rather than a hand-authored channel, select adjacent unchunked terrain tiles and use **Run 2D Surface Hydrology**. The solver applies rainfall, soil infiltration and four-neighbour surface flow using a wide-channel Manning approximation. It transports sediment according to local flow and a capacity factor, then erodes or deposits the bed at configured rates. Open boundaries discharge to a fixed exterior stage; closed boundaries retain water for basin studies.
+
+The operation writes changed elevations back to the selected tile mosaic and reports rainfall input, infiltration, boundary discharge, storage, eroded/deposited/exported sediment and water/sediment balance errors. It is bounded to a maximum of four million cell-steps per run. This is an explicit authoring-scale shallow surface-flow model, not a full Navier–Stokes solver or a calibrated watershed prediction. It does not generate visible water geometry. The existing path-based river tool remains useful for designing a specific channel route.
 
 ## Erosion
 

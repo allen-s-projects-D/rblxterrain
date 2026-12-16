@@ -343,6 +343,18 @@ def build_biome_fields(
                             BIOME_IDS["TUNDRA"]: "Ground",
                             BIOME_IDS["VOLCANIC"]: "Basalt",
                         }.get(override_id, "Ground")
+                        if (slope >= float(rules.get("rock_slope_above", 0.56)) and
+                                override_id not in (BIOME_IDS["COASTAL"], BIOME_IDS["VOLCANIC"])):
+                            material = "Rock"
+                        if (
+                            (temperature < 0.18 and elevation > 0.48 and
+                             override_id != BIOME_IDS["VOLCANIC"]) or
+                            (override_id == BIOME_IDS["TUNDRA"] and
+                             (elevation >= 0.56 or temperature < 0.16))
+                        ):
+                            material = "Snow"
+                        if elevation <= float(rules.get("water_below", water_threshold)):
+                            material = "Water"
                         if material not in available:
                             material = "Ground" if "Ground" in available else "Grass"
                 temperature_row.append(temperature)

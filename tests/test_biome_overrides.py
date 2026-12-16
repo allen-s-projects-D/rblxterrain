@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: MIT
+import builtins
 import unittest
+from unittest import mock
+
 from rblxterrain.biomes import BIOME_IDS, build_biome_fields
 
 
@@ -38,6 +41,35 @@ class BiomeOverrideTests(unittest.TestCase):
         first = first.tolist() if hasattr(first, "tolist") else first
         second = second.tolist() if hasattr(second, "tolist") else second
         self.assertEqual(first, second)
+
+    def test_python_fallback_matches_override_material_masks(self):
+        try:
+            import numpy  # noqa: F401
+        except ImportError:
+            self.skipTest("NumPy is not installed; the package will use the scalar path")
+        heights = [[0.6 for _ in range(3)] for _ in range(3)]
+        slopes = [[0.8 for _ in range(3)] for _ in range(3)]
+        overrides = [[BIOME_IDS["DESERT"] for _ in range(3)] for _ in range(3)]
+        strengths = [[1.0 for _ in range(3)] for _ in range(3)]
+        args = dict(
+            seed=42, world_span=1024.0, width_studs=512.0, depth_studs=512.0,
+            biome_override_grid=overrides,
+            biome_override_strength_grid=strengths,
+        )
+        fast = build_biome_fields(heights, slopes, **args)
+        original_import = builtins.__import__
+
+        def no_numpy(name, *import_args, **import_kwargs):
+            if name == "numpy":
+                raise ImportError("NumPy disabled for scalar fallback test")
+            return original_import(name, *import_args, **import_kwargs)
+
+        with mock.patch("builtins.__import__", side_effect=no_numpy):
+            scalar = build_biome_fields(heights, slopes, **args)
+        fast_ids = fast["biome_ids"].tolist()
+        self.assertEqual(scalar["biome_ids"], fast_ids)
+        self.assertEqual(scalar["materials"], fast["materials"].tolist())
+        self.assertTrue(all(value == "Rock" for row in scalar["materials"] for value in row))
 
     def test_invalid_ids_are_rejected(self):
         with self.assertRaises(ValueError):
