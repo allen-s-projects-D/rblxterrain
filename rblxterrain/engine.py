@@ -195,15 +195,16 @@ def generate_heightfield(cfg, progress=None):
 
 def apply_hydraulic_erosion(grid, iterations=20, rain=0.035, capacity=3.0, deposition=0.3, seed=42):
     """Deterministic droplet erosion with bounded work and conservative sediment updates."""
-    n = len(grid)
-    if n < 3:
+    height = len(grid)
+    width = len(grid[0]) if height else 0
+    if width < 3 or height < 3:
         return grid
     iterations = max(0, min(200000, int(iterations)))
     for drop in range(iterations):
-        x = 1 + ((drop * 2654435761 + seed * 97) % (n-2))
-        y = 1 + ((drop * 2246822519 + seed * 193) % (n-2))
+        x = 1 + ((drop * 2654435761 + seed * 97) % (width-2))
+        y = 1 + ((drop * 2246822519 + seed * 193) % (height-2))
         sediment = 0.0
-        for step in range(min(36, n)):
+        for step in range(min(36, max(width,height))):
             h = grid[y][x]
             best = (x, y, h)
             for oy in (-1,0,1):
@@ -226,11 +227,12 @@ def apply_hydraulic_erosion(grid, iterations=20, rain=0.035, capacity=3.0, depos
 
 def apply_thermal_erosion(grid, iterations=8, talus=0.035, strength=0.18):
     """Relax slopes by moving material from steep cells to their lowest neighbor."""
-    n = len(grid)
+    height = len(grid)
+    width = len(grid[0]) if height else 0
     for _ in range(max(0, min(100, int(iterations)))):
-        delta = [[0.0]*n for _ in range(n)]
-        for y in range(1,n-1):
-            for x in range(1,n-1):
+        delta = [[0.0]*width for _ in range(height)]
+        for y in range(1,height-1):
+            for x in range(1,width-1):
                 h = grid[y][x]
                 low_x, low_y, low = x, y, h
                 for oy in (-1,0,1):
@@ -242,7 +244,7 @@ def apply_thermal_erosion(grid, iterations=8, talus=0.035, strength=0.18):
                     move = excess*strength
                     delta[y][x] -= move
                     delta[low_y][low_x] += move
-        for y in range(1,n-1):
-            for x in range(1,n-1):
+        for y in range(1,height-1):
+            for x in range(1,width-1):
                 grid[y][x] = max(0.0,grid[y][x]+delta[y][x])
     return grid
