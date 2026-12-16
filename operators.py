@@ -126,10 +126,14 @@ class RBLX_OT_generate(bpy.types.Operator):
         mesh.update()
         obj = bpy.data.objects.new(s.output_name, mesh)
         context.collection.objects.link(obj)
+        obj.location.x = s.origin_x
+        obj.location.y = s.origin_y
         if s.smooth_shading:
             for poly in mesh.polygons: poly.use_smooth = True
         obj["rblxterrain_version"] = "0.1.0"
         obj["rblxterrain_seed"] = s.seed
+        obj["rblxterrain_region_profile"] = s.region_profile
+        obj["rblxterrain_climate_profile"] = s.biome
         obj["rblxterrain_width_studs"] = s.width
         obj["rblxterrain_depth_studs"] = s.depth
         obj["rblxterrain_world_span_studs"] = s.world_span
