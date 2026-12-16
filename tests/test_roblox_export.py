@@ -201,6 +201,10 @@ class RobloxExportTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(directory, "OrientationTest", "Height_L_Test.png")))
             self.assertTrue(os.path.isfile(os.path.join(directory, "OrientationTest", "Height_L_Test_8bit.png")))
             self.assertTrue(os.path.isfile(os.path.join(directory, "OrientationTest", "Colormap_L_Test.png")))
+            with open(os.path.join(directory, "OrientationTest", "Studio_L_Test.txt"), encoding="utf-8") as stream:
+                orientation_instructions = stream.read()
+            self.assertIn("Selection Size Y: 64.000", orientation_instructions)
+            self.assertIn("Selection Position Y: 32.000", orientation_instructions)
             self.assertTrue(os.path.isfile(os.path.join(directory, "package.json")))
 
     def test_raw_height_stream_matches_png_pixel_encoding(self):

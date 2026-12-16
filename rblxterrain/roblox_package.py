@@ -224,10 +224,12 @@ def write_orientation_test(output_dir, palette):
     write_heightmap_png(height_path, heights, minimum=0.0, maximum=1.0)
     write_heightmap_png_8bit(fallback_height_path, heights, minimum=0.0, maximum=1.0)
     write_colormap_png(color_path, materials, palette)
+    orientation_height_range = 64.0
     write_roblox_studio_instructions(
         os.path.join(output_dir, "Studio_L_Test.txt"),
-        side * STUDS_PER_PIXEL, side * STUDS_PER_PIXEL, 1.0,
+        side * STUDS_PER_PIXEL, side * STUDS_PER_PIXEL, orientation_height_range,
         0.0, 0.0, 0.0, "Orientation L Test",
+        minimum_y=0.0, maximum_y=orientation_height_range,
         fallback_heightmap="Height_L_Test_8bit.png"
     )
     with open(os.path.join(output_dir, "EXPECTED_ORIENTATION.txt"), "w", encoding="utf-8") as stream:
