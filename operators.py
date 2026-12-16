@@ -9,7 +9,11 @@ from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_er
 from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
-from .rblxterrain.mesh_export import grid_lod_indices, write_mesh_binary, write_texture_rgba
+from .rblxterrain.mesh_export import (
+    grid_lod_indices, write_mesh_binary, write_texture_rgba,
+    MAX_MESH_PACKAGE_BYTES, MAX_MESH_PACKAGE_TEXTURE_BYTES,
+    validate_mesh_package_budgets,
+)
 from .rblxterrain.mesh_volume import build_collision_volume, rasterize_displaced_heightfield
 from .rblxterrain.caves import build_geology_features, clip_manual_cave_features
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MAX_MESH_CHUNKS
@@ -1255,6 +1259,8 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
             os.makedirs(self.directory, exist_ok=True)
 
             package_chunks = []
+            total_mesh_payload_bytes = 0
+            total_texture_payload_bytes = 0
             manual_cave_segments, manual_cave_chambers = _collect_manual_cave_descriptors(context.scene)
             expected_index = 0
             for chunk in chunks:
@@ -1331,6 +1337,10 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 texture_stats = write_texture_rgba(
                     os.path.join(self.directory, texture_filename), colors, nx, nz
                 )
+                total_texture_payload_bytes += int(texture_stats["bytes"])
+                validate_mesh_package_budgets(
+                    total_mesh_payload_bytes, total_texture_payload_bytes
+                )
                 chunk_record["texture"] = {
                     "file": texture_filename,
                     "width": texture_stats["width"],
@@ -1359,6 +1369,10 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     stats = write_mesh_binary(
                         os.path.join(self.directory, filename),
                         selected_positions, lod["triangles"], selected_colors, uvs=selected_uvs
+                    )
+                    total_mesh_payload_bytes += int(stats["bytes"])
+                    validate_mesh_package_budgets(
+                        total_mesh_payload_bytes, total_texture_payload_bytes
                     )
                     chunk_record["lods"][str(tier)] = {
                         "file": filename,
@@ -1458,6 +1472,10 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                             os.path.join(self.directory, filename),
                             piece["vertices"], piece["triangles"], piece["colors"]
                         )
+                        total_mesh_payload_bytes += int(stats["bytes"])
+                        validate_mesh_package_budgets(
+                            total_mesh_payload_bytes, total_texture_payload_bytes
+                        )
                         collision_records.append({
                             "file": filename,
                             "piece_index": piece_index,
@@ -1502,6 +1520,8 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     "maximum_horizontal_side_studs": MAX_MESH_SIDE_STUDS,
                     "maximum_chunks": MAX_MESH_CHUNKS,
                     "maximum_collision_pieces_per_chunk": 128,
+                    "maximum_package_bytes": MAX_MESH_PACKAGE_BYTES,
+                    "maximum_texture_bytes": MAX_MESH_PACKAGE_TEXTURE_BYTES,
                 },
                 "lod": {
                     "enabled": bool(s.mesh_lod_enabled),
@@ -1535,8 +1555,14 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 "chunk_count": len(package_chunks),
                 "chunks": package_chunks,
             }
+            manifest_payload = json.dumps(package, indent=2, allow_nan=False)
+            validate_mesh_package_budgets(
+                total_mesh_payload_bytes,
+                total_texture_payload_bytes,
+                len(manifest_payload.encode("utf-8")) + 1,
+            )
             with open(os.path.join(self.directory, "MeshPackage.json"), "w", encoding="utf-8") as stream:
-                json.dump(package, stream, indent=2, allow_nan=False)
+                stream.write(manifest_payload)
                 stream.write("\n")
             self.report({"INFO"}, "Exported %d mesh chunks with %s LOD and %s collision to %s" % (
                 len(package_chunks),

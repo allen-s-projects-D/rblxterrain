@@ -10,8 +10,39 @@ MESH_HEADER = struct.Struct("<8sIII")
 MESH_VERTEX_V1 = struct.Struct("<fffBBB")
 MESH_VERTEX_V2 = struct.Struct("<fffBBBff")
 TEXTURE_MAX_DIMENSION = 256
+MAX_MESH_PACKAGE_BYTES = 128 * 1024 * 1024
+MAX_MESH_PACKAGE_TEXTURE_BYTES = 64 * 1024 * 1024
 MESH_TRIANGLE = struct.Struct("<III")
 MAX_MESH_BINARY_TRIANGLES = 19998
+
+
+def validate_mesh_package_budgets(mesh_payload_bytes, texture_payload_bytes, manifest_bytes=0):
+    """Enforce the payload budgets shared with the Studio companion."""
+    values = tuple(int(value) for value in (
+        mesh_payload_bytes, texture_payload_bytes, manifest_bytes
+    ))
+    if any(value < 0 for value in values):
+        raise ValueError("Mesh package byte counts cannot be negative")
+    mesh_bytes, texture_bytes, metadata_bytes = values
+    if texture_bytes > MAX_MESH_PACKAGE_TEXTURE_BYTES:
+        raise ValueError(
+            "Mesh package RGBA textures use %d bytes; the maximum is %d. "
+            "Reduce texture resolution or split the export into smaller packages."
+            % (texture_bytes, MAX_MESH_PACKAGE_TEXTURE_BYTES)
+        )
+    total = mesh_bytes + texture_bytes + metadata_bytes
+    if total > MAX_MESH_PACKAGE_BYTES:
+        raise ValueError(
+            "Mesh package payload uses %d bytes; the maximum is %d. "
+            "Export fewer chunks per package."
+            % (total, MAX_MESH_PACKAGE_BYTES)
+        )
+    return {
+        "mesh_bytes": mesh_bytes,
+        "texture_bytes": texture_bytes,
+        "manifest_bytes": metadata_bytes,
+        "total_bytes": total,
+    }
 
 
 def _finite_triplet(value, label):

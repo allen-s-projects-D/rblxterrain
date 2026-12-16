@@ -8,6 +8,9 @@ from rblxterrain.mesh_export import (
     decode_mesh_binary,
     encode_mesh_binary,
     grid_lod_indices,
+    MAX_MESH_PACKAGE_BYTES,
+    MAX_MESH_PACKAGE_TEXTURE_BYTES,
+    validate_mesh_package_budgets,
 )
 
 
@@ -58,6 +61,22 @@ class MeshExportTests(unittest.TestCase):
             decode_mesh_binary(b"BADMAGIC" + payload[8:])
         with self.assertRaisesRegex(ValueError, "byte length"):
             decode_mesh_binary(payload[:-1])
+
+    def test_package_payload_budgets_accept_boundary_and_reject_overflow(self):
+        result = validate_mesh_package_budgets(
+            MAX_MESH_PACKAGE_BYTES - 1024, 512, 512
+        )
+        self.assertEqual(result["total_bytes"], MAX_MESH_PACKAGE_BYTES)
+        with self.assertRaisesRegex(ValueError, "package payload"):
+            validate_mesh_package_budgets(
+                MAX_MESH_PACKAGE_BYTES - 100, 50, 100
+            )
+        with self.assertRaisesRegex(ValueError, "RGBA textures"):
+            validate_mesh_package_budgets(
+                0, MAX_MESH_PACKAGE_TEXTURE_BYTES + 1, 0
+            )
+        with self.assertRaisesRegex(ValueError, "cannot be negative"):
+            validate_mesh_package_budgets(-1, 0, 0)
 
     def test_texture_rgba_is_bounded_and_top_down(self):
         from rblxterrain.mesh_export import encode_texture_rgba

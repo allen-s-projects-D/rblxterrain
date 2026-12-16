@@ -17,6 +17,8 @@ local Terrain = workspace.Terrain
 local MAX_ENVIRONMENT_INSTANCES_PER_TILE = 50000
 local MAX_MESH_CHUNKS = 1000
 local MAX_COLLISION_PIECES_PER_CHUNK = 128
+local MAX_MESH_PACKAGE_BYTES = 128 * 1024 * 1024
+local MAX_MESH_PACKAGE_TEXTURE_BYTES = 64 * 1024 * 1024
 
 local toolbar = plugin:CreateToolbar("RBLX Terrain")
 local toggleButton = toolbar:CreateButton(
@@ -259,12 +261,25 @@ end
 
 local function prepareMeshPackage(files)
     local byName = {}
+    local totalPackageBytes = 0
+    local totalTextureBytes = 0
     for _, file in ipairs(files) do
         if file:IsA("File") then
             if byName[file.Name] then
                 error("Duplicate mesh package file name: " .. file.Name)
             end
-            byName[file.Name] = file:GetBinaryContents()
+            local contents = file:GetBinaryContents()
+            totalPackageBytes += #contents
+            if totalPackageBytes > MAX_MESH_PACKAGE_BYTES then
+                error("Selected mesh package exceeds the 128 MiB package payload budget; export fewer chunks per package.")
+            end
+            if string.lower(file.Name):match("%.rgba$") then
+                totalTextureBytes += #contents
+                if totalTextureBytes > MAX_MESH_PACKAGE_TEXTURE_BYTES then
+                    error("Selected RGBA texture sidecars exceed the 64 MiB texture budget; reduce texture resolution or split the package.")
+                end
+            end
+            byName[file.Name] = contents
         end
     end
     local manifest = decodeJson(byName["MeshPackage.json"], "MeshPackage.json")
