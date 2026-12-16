@@ -364,7 +364,9 @@ local function prepareFiles(files)
             if type(placement.yaw_radians) ~= "number" or
                 placement.yaw_radians ~= placement.yaw_radians or
                 placement.yaw_radians == math.huge or placement.yaw_radians == -math.huge or
-                type(placement.scale) ~= "number" or placement.scale < 0.25 or placement.scale > 2.5 then
+                type(placement.scale) ~= "number" or placement.scale ~= placement.scale or
+                placement.scale == math.huge or placement.scale == -math.huge or
+                placement.scale < 0.25 or placement.scale > 2.5 then
                 error("Instances.json contains an invalid scale or yaw")
             end
             if environmentVersion == 2 then
@@ -1272,9 +1274,12 @@ local function placeEnvironmentInstances(data)
         if clone:IsA("Model") then
             clone:ScaleTo(scale)
             local lod = manifest.generation.lod
-            if lod and lod.enabled and workspace.StreamingEnabled then
+            if lod then
+                local requestedLod = lod.enabled
+                    and Enum.ModelLevelOfDetail.SLIM
+                    or Enum.ModelLevelOfDetail.Disabled
                 pcall(function()
-                    clone.LevelOfDetail = Enum.ModelLevelOfDetail.SLIM
+                    clone.LevelOfDetail = requestedLod
                 end)
             end
         else
@@ -1464,9 +1469,6 @@ local function buildStarterAsset(assetKey, preset)
             end
         end
     end
-    pcall(function()
-        model.LevelOfDetail = Enum.ModelLevelOfDetail.SLIM
-    end)
     return model
 end
 

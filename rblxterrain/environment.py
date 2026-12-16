@@ -217,8 +217,11 @@ def _ecological_snapshot(candidates, enabled, simulation_years):
     """Apply age-cohort growth, tree competition, shade and vegetation mortality."""
     if not enabled:
         for item in candidates:
-            item["ecology"] = {"age_years": 0, "growth": 1.0, "health": 1.0,
-                               "biomass": 1.0, "shade": 0.0}
+            item["ecology"] = {
+                "age_years": 0, "growth": 1.0, "health": 1.0,
+                "biomass": 1.0 if item["category"] == "tree" else 0.0,
+                "shade": 0.0,
+            }
             item["scale"] = round(item["_base_scale"], 5)
         return candidates, 0
 
@@ -336,8 +339,8 @@ def build_environment_manifest(
         if len(grid) != rows or any(len(row) != columns for row in grid):
             raise ValueError("Environmental %s grid must match the height grid" % label)
     minimum_scale, maximum_scale = _finite(minimum_scale, "Minimum scale"), _finite(maximum_scale, "Maximum scale")
-    if minimum_scale <= 0 or maximum_scale < minimum_scale:
-        raise ValueError("Environmental scale range must be positive and ordered")
+    if minimum_scale < 0.25 or maximum_scale > 2.5 or maximum_scale < minimum_scale:
+        raise ValueError("Environmental scale range must be ordered within 0.25-2.5")
     max_instances_per_tile = int(max_instances_per_tile)
     if max_instances_per_tile < 0:
         raise ValueError("Maximum instances per tile cannot be negative")

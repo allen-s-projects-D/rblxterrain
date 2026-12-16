@@ -162,6 +162,11 @@ class EnvironmentalGenerationTests(unittest.TestCase):
                 height, slope, biome, 8, 8, 0, 0, 100,
                 tree_spacing_studs=4.0, sample_width_studs=144, sample_depth_studs=144,
             )
+        with self.assertRaisesRegex(ValueError, "0.25-2.5"):
+            build_environment_manifest(
+                height, slope, biome, 8, 8, 0, 0, 100,
+                minimum_scale=0.1, sample_width_studs=144, sample_depth_studs=144,
+            )
 
 
 if __name__ == "__main__":
