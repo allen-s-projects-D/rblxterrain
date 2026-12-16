@@ -17,6 +17,7 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - World-coordinate climate fields classify Grassland, Temperate Forest, Wetland, Desert, Tropical Forest, Alpine, Tundra, Volcanic and Coastal biomes from temperature, moisture, elevation and slope.
 - Biome-driven surface materials and per-biome topsoil, subsoil, fractured-rock and bedrock strata.
 - Deterministic connected cave networks with chambers and cliff-shelf overhang descriptors; the Studio companion writes them as 3D voxel occupancy.
+- Biome- and slope-aware tree, rock and ground-vegetation scatter with world-anchored candidate lattices, seeded clusters, surface alignment and per-tile instance budgets.
 - NumPy-accelerated rectangular heightfield generation when NumPy is available; a pure-Python fallback is retained for portability.
 
 ### Non-destructive editing
@@ -31,13 +32,14 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 
 - Production heightmaps use **one pixel per 4 × 4-stud Terrain voxel**.
 - Tiles never exceed **4096 × 4096 pixels**. Large regions are split into balanced tiles.
-- Every tile includes a primary 16-bit grayscale PNG, an 8-bit grayscale compatibility fallback with identical elevation bounds, an exact RGB colormap PNG, raw height/material streams, an unsigned-byte `Biome.raw8` field, a `Geology.json` cave/overhang/strata sidecar, JSON metadata, a palette snapshot and exact Studio selection instructions.
+- Every tile includes a primary 16-bit grayscale PNG, an 8-bit grayscale compatibility fallback with identical elevation bounds, an exact RGB colormap PNG, raw height/material streams, an unsigned-byte `Biome.raw8` field, a `Geology.json` cave/overhang/strata sidecar, optional `Instances.json` environmental placements, JSON metadata, a palette snapshot and exact Studio selection instructions. The package root also contains `EnvironmentAssets.json` with the expected Roblox template keys.
 - Height values use one fixed shared world range across tiles. No independent tile normalization.
 - Erosion is built once over the world domain, and each tile uses a one-voxel halo for border slope evaluation; tile partitioning does not change exported height or automatic colormap samples.
 - Sculpt, building-pad, road, river, deformation-brush and connected-erosion offsets are captured from `RBLX_BaseElevation` in world studs and applied to the regenerated export field, including edited chunk meshes. Export rejects incomplete edit layers, mismatched source settings and unapplied object transforms.
 - An orientation fixture contains an L-shaped landmark to detect mirrored or rotated image mapping.
 - The editable stock palette contains Roblox's documented standard material RGB keys. Additional Expanded Terrain material definitions use fixed slots 23–63; stock material slots 2–22 are not reassigned. The Studio companion can validate/configure empty custom slots before using the native Heightmap/Colormap importer.
-- The Roblox Studio companion writes native 4-stud voxels with biome-dependent strata, water, connected cave tunnels, chambers and cliff overhangs. Adjacent export tiles receive deterministic shared-edge cave portals, and small export tiles retain cave and overhang generation. The importer streams bounded voxel-write blocks and retains compatibility with older four-file packages.
+- The Roblox Studio companion writes native 4-stud voxels with biome-dependent strata, water, connected cave tunnels, chambers and cliff overhangs. Adjacent export tiles receive deterministic shared-edge cave portals, and small export tiles retain cave and overhang generation. The importer streams bounded voxel-write blocks and retains compatibility with older packages.
+- The companion also validates `Instances.json` and clones the referenced Models/BaseParts from `ServerStorage/RBLXTerrainAssets`, aligning their up axis to the sampled terrain normal. Environment placement is separately undoable and supports tile re-import.
 
 ### Complete terrain shaping
 
@@ -72,7 +74,7 @@ python scripts/build_extension.py
 
 For Blender 4.5 LTS and newer, choose **Edit → Preferences → Get Extensions → Install from Disk** and select:
 
-`dist/rblx_terrain_studio-0.8.0.zip`
+`dist/rblx_terrain_studio-0.9.0.zip`
 
 The script also produces a manual add-on ZIP for environments that use the legacy add-on installer. It does **not** restore Blender 3.6 compatibility.
 
@@ -91,7 +93,8 @@ The default Roblox export tile ceiling is 8,192 studs. The exporter balances til
 3. Use **Export Roblox Terrain Package**.
 4. Import large heightmap/colormap tiles through **Terrain Editor → Create → Import**. Follow each tile's `Studio.txt` values exactly.
 5. Import the 64×64 L fixture before the production world to verify axes in your Studio environment. Use `docs/STUDIO_VALIDATION.md` for the acceptance checklist.
-6. Use the Studio companion whenever the export requires depth-based strata, water, cave networks, chambers or overhangs. Select all six handoff files from the same tile folder. The companion processes large tiles in bounded voxel-write blocks; the native importer remains a surface-only alternative.
+6. Use the Studio companion whenever the export requires depth-based strata, water, cave networks, chambers or overhangs. Select the six terrain handoff files from the same tile folder. The companion processes large tiles in bounded voxel-write blocks; the native importer remains a surface-only alternative.
+7. For environmental placement, create `ServerStorage/RBLXTerrainAssets` in Studio and add Models/BaseParts using the keys in the package's `EnvironmentAssets.json`. Select the same six terrain files plus that tile's `Instances.json`, then click **Place environment instances**. See `docs/ENVIRONMENT.md`.
 
 ## Build the Studio companion
 
@@ -108,7 +111,7 @@ See its README for import steps and the direct voxel import limit.
 
 ## Tests
 
-Run the core/export/chunk/edit-layer suite:
+Run the core/export/chunk/edit-layer and environmental scatter suite (including deterministic tile-partition checks):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -124,7 +127,7 @@ A GitHub Actions matrix is configured for Blender 4.5 LTS, 5.2 LTS and 5.3.1. A 
 
 ## Known limitations
 
-This is an active development project, not complete Gaea parity. Biome and cave generation are deterministic procedural approximations rather than climate simulation or hand-authored geological modeling. Cave and overhang generation is supported on every valid export tile; feature radii and extents adapt to the tile dimensions. Cave networks use stable shared-edge portals, allowing tunnels to continue across adjacent exported tiles when those tiles are imported with the companion plugin. The heightmap/colormap importer is surface-only; the Studio companion writes bounded voxel blocks rather than allocating a world-sized voxel volume. Multi-tile shaping requires selecting the complete rectangular group of adjoining, unchunked generated meshes; all selected tiles must have been generated with RBLX Terrain Studio 0.7.0 or newer and share a world sample spacing, terrain-field signature, seed, world envelope, elevation range and sea level. The connected edit mosaic is capped at 1.5 million samples; reduce mesh resolution or edit a smaller connected tile group when that limit is exceeded. Gaps, rotated/scaled meshes, chunk meshes and incompatible tile grids are rejected rather than bridged. Road profiles now preserve both route tie-ins, smooth vertical transitions over a configurable curve length and enforce a maximum longitudinal grade; routes are rejected when their endpoint elevations cannot meet that grade. This is terrain-authoring design, not a stamped civil-engineering road design or compliance certification. River shaping now routes a configured discharge through a series of channel reaches using Manning flow capacity, conserves water volume between reach storage and the downstream outlet, and transports sediment with channel-bed erosion and deposition. The river solver is a 1D reach approximation, not a full 2D free-surface or grain-size CFD model, and it does not create a separate visible water surface. Other future work includes manually authored cave graph editing, explicit biome transition painting, vegetation/rock instance scattering with Roblox asset manifests, and automatic Studio mesh-proxy placement.
+This is an active development project, not complete Gaea parity. Biome and cave generation are deterministic procedural approximations rather than climate simulation or hand-authored geological modeling. Cave and overhang generation is supported on every valid export tile; feature radii and extents adapt to the tile dimensions. Cave networks use stable shared-edge portals, allowing tunnels to continue across adjacent exported tiles when those tiles are imported with the companion plugin. The heightmap/colormap importer is surface-only; the Studio companion writes bounded voxel blocks rather than allocating a world-sized voxel volume. Multi-tile shaping requires selecting the complete rectangular group of adjoining, unchunked generated meshes; all selected tiles must have been generated with RBLX Terrain Studio 0.7.0 or newer and share a world sample spacing, terrain-field signature, seed, world envelope, elevation range and sea level. The connected edit mosaic is capped at 1.5 million samples; reduce mesh resolution or edit a smaller connected tile group when that limit is exceeded. Gaps, rotated/scaled meshes, chunk meshes and incompatible tile grids are rejected rather than bridged. Road profiles now preserve both route tie-ins, smooth vertical transitions over a configurable curve length and enforce a maximum longitudinal grade; routes are rejected when their endpoint elevations cannot meet that grade. This is terrain-authoring design, not a stamped civil-engineering road design or compliance certification. River shaping now routes a configured discharge through a series of channel reaches using Manning flow capacity, conserves water volume between reach storage and the downstream outlet, and transports sediment with channel-bed erosion and deposition. The river solver is a 1D reach approximation, not a full 2D free-surface or grain-size CFD model, and it does not create a separate visible water surface. Environmental placements are generated as deterministic, surface-based manifests, but the Roblox tree/rock/vegetation Models and BaseParts must be supplied by the developer. The scatter does not simulate growth, ecology, collision avoidance or LOD, and highly dense output can exceed practical Studio instance budgets. Other future work includes manually authored cave graph editing, explicit biome transition painting and automatic Studio mesh-proxy placement.
 
 ## License
 

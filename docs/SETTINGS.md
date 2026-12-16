@@ -49,6 +49,25 @@ The Material Palette JSON points to the editable Roblox stock/custom palette. Th
 
 During Roblox export, painted colors are quantized back to exact palette RGB keys. Keep the palette file with the tile package.
 
+## Environmental generation
+
+**Generate Environmental Instances** enables the per-tile `Instances.json` exporter and root `EnvironmentAssets.json` catalog.
+
+| Setting | Default | Meaning |
+|---|---:|---|
+| Tree Density | 0.12 | Tree candidate probability multiplier before biome/slope weighting. |
+| Tree Scatter Spacing | 88 studs | World-anchored tree candidate cell size. |
+| Rock Density | 0.055 | Rock candidate probability multiplier before biome/slope weighting. |
+| Rock Scatter Spacing | 64 studs | World-anchored rock candidate cell size. |
+| Ground Vegetation Density | 0.012 | Shrub/fern/reed/grass/plant-clump candidate probability multiplier. |
+| Vegetation Scatter Spacing | 28 studs | World-anchored ground-cover candidate cell size. |
+| Minimum / Maximum Instance Scale | 0.78 / 1.28 | Seeded uniform scale range for each placement. |
+| Maximum Instances per Tile | 12,000 | Deterministic candidate budget; zero disables the budget. |
+
+Density controls are multipliers on a jittered candidate lattice rather than a percent of land area. Low-frequency noise clusters the candidates. Biome rules choose tree, rock and vegetation asset families; slope rules thin trees/ground cover and emphasize rock on steeper ground. Water cells and the coastal water biome are excluded. The scatter uses a world-anchored lattice and halo sampling so candidate positions and transforms remain stable across adjacent tile exports. A saturated per-tile candidate budget can make final selection depend on tile partition.
+
+The Blender extension creates placement records, not the models. Supply the required direct-child Models/BaseParts under `ServerStorage/RBLXTerrainAssets` in Studio. The companion applies the transform and surface alignment. Group many small plants into clump assets to control Workspace instance counts; see `docs/ENVIRONMENT.md`.
+
 ## Site shaping, paths and deformation
 
 For multi-tile edits, select every adjoining generated terrain mesh that the operation should affect. The selected tiles must form a complete rectangular world-space sample grid, use identical X/Z sample spacing, and share the same terrain-field signature, seed, world envelope, elevation range and sea level. For multi-tile edits, regenerate older meshes with RBLX Terrain Studio 0.7.0 or newer to add the field signature; single-tile shaping remains compatible with older generated meshes. Connected edit mosaics are limited to 1.5 million samples; reduce mesh resolution or edit a smaller connected group if the limit is reached. Do not select Roblox mesh chunks; regenerate the original tile meshes before editing if the source has been chunked. Shared sample rows are edited once and written back identically to both sides of each tile boundary.
