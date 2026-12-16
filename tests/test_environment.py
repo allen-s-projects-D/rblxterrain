@@ -183,6 +183,22 @@ class EnvironmentalGenerationTests(unittest.TestCase):
             for item in second_generation
         ))
 
+    def test_seed_dispersal_sources_must_survive_the_ecology_pass(self):
+        doomed = {
+            "id": "tree:0:0", "asset_key": "tree_willow", "category": "tree",
+            "position": [0.0, 10.0, 0.0], "normal": [0.0, 1.0, 0.0],
+            "yaw_radians": 0.0, "scale": 1.0, "collision_radius_studs": 7.5,
+            "_priority": 1, "_cell_x": 0, "_cell_z": 0, "_seed": 42,
+            "_base_scale": 1.0, "_age_years": 300, "_quality": 1.0,
+            "_soil_nutrient": 0.8, "_water_availability": 0.9,
+            "_fire_risk": 1.0, "_seedling": False,
+        }
+        self.assertNotIn(
+            doomed["id"],
+            _ecological_survivor_ids([doomed], True, 1.0, 300, 1.0, 1.0),
+        )
+        self.assertNotIn("_fire_event", doomed)
+
     def test_ecology_emits_climate_and_disturbance_metadata(self):
         height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
         manifest = scatter(height, slope, biome, 32, 32, 0, 0, 192, 192)
