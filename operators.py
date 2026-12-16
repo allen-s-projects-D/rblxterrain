@@ -176,7 +176,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     environment_ecology_years: IntProperty(name="Ecological Age (years)", default=30, min=0, max=300)
     environment_lod_enabled: BoolProperty(name="Use Roblox Model LOD", default=True)
     mesh_lod_enabled: BoolProperty(name="Export three mesh LOD tiers", default=True)
-    mesh_texture_asset_id: IntProperty(name="Texture Image Asset ID (0 = none)", default=0, min=0, max=2147483647)
+    mesh_texture_asset_id: StringProperty(name="Texture Image Asset ID (blank = none)", default="")
     mesh_texture_tile_size_studs: FloatProperty(name="Texture Repeat Size (studs)", default=64.0, min=1.0, max=4096.0)
     mesh_collision_enabled: BoolProperty(name="Export watertight volumetric collision", default=True)
     mesh_collision_stride: IntProperty(name="Collision Grid Stride", default=4, min=2, max=8, step=2)
@@ -760,6 +760,12 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
             cfg = _config(s)
             if s.mesh_lod_enabled and s.mesh_lod_low_distance <= s.mesh_lod_medium_distance:
                 raise ValueError("LOD Medium → Low Distance must be greater than High → Medium Distance")
+            texture_asset_text = str(s.mesh_texture_asset_id).strip()
+            if texture_asset_text and (
+                not texture_asset_text.isdigit() or int(texture_asset_text) <= 0 or
+                int(texture_asset_text) > 9007199254740991
+            ):
+                raise ValueError("Texture Image Asset ID must be a positive integer no larger than 9007199254740991")
             palette = _palette_for_settings(s)
             source = bpy.data.objects.get(s.output_name)
             painted_material_grid = None
@@ -1531,7 +1537,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 "render": {
                     "fidelity": s.mesh_render_fidelity,
                     "cast_shadows": bool(s.mesh_cast_shadows),
-                    "texture_asset_id": int(s.mesh_texture_asset_id) if int(s.mesh_texture_asset_id) > 0 else None,
+                    "texture_asset_id": int(s.mesh_texture_asset_id.strip()) if s.mesh_texture_asset_id.strip() else None,
                     "texture_tile_size_studs": float(s.mesh_texture_tile_size_studs),
                     "uv_projection": "world-aligned X/Z planar projection",
                     "streaming_model_lod": "Atomic model streaming with engine SLIM when place streaming is enabled",
