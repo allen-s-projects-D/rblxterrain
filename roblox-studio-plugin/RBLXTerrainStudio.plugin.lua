@@ -2200,7 +2200,7 @@ local function placeMeshPackage(data)
             end
         end
 
-        if manifest.lod.enabled and workspace.StreamingEnabled then
+        if workspace.StreamingEnabled then
             pcall(function()
                 chunkModel.LevelOfDetail = Enum.ModelLevelOfDetail.SLIM
                 chunkModel.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
