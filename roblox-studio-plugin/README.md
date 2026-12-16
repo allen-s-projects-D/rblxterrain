@@ -14,7 +14,7 @@ Install the resulting plugin model in Roblox Studio's plugins folder, restart St
 
 ## Import a tile
 
-Use a smaller tile size for direct voxel writes. The plugin rejects imports above 30 million cells. For the entire Legends of War world, use the native Terrain heightmap importer.
+Direct voxel writes are streamed in bounded blocks; there is no fixed per-tile voxel-cell ceiling. Keep each export tile within the add-on's 4096-pixel-per-axis package limit. For surface-only imports, the native Terrain heightmap importer remains available.
 
 Select all six files from the *same* exported tile folder for the new Milestone 3 features:
 
@@ -40,11 +40,11 @@ For direct voxel import, click **Write voxel Terrain**. The plugin caches each s
 - Supports 21 stock terrain slots (2–22) and fixed additional custom slots (23–63) when Expanded Terrain is enabled in the place. Built-in slots are resolved and preserved; occupied custom slots must match the exported palette exactly.
 - Carves deterministic connected tunnel segments and junction chambers from `Geology.json`.
 - Writes oriented rock ledges as additional solid voxel occupancy to create cliff overhangs.
-- Uses 128 × 128-pixel spatial buckets so tunnel and shelf checks stay local to each import chunk. Cave networks are generated per tile and are not automatically stitched across tile boundaries. Cave and overhang generation is disabled when either tile dimension is below 256 studs.
+- Uses 128 × 128-pixel spatial buckets so tunnel and shelf checks stay local to each import chunk. Adjacent export tiles receive deterministic matching cave portals at their shared edges. Cave and overhang geometry adapts to small valid tiles instead of being disabled by a 256-stud minimum.
 - Reads back the unique four tile corners and center after a completed import, checking solid occupancy, surface material/material index and water occupancy where applicable.
-- 30 million voxel-cell safety cap per import.
+- Bounded voxel-write blocks (at most one million cells per Terrain API write); no fixed total per-tile cell cap.
 - Rejects malformed raw lengths, invalid sample counts, non-4-stud spacing, unknown RGB keys and conflicting custom material slot configurations.
 
 GitHub Actions compiles the Luau source and builds the plugin model with Rojo on each push and pull request. This is a syntax/package check, not a substitute for a real Studio import and undo test.
 
-The large-map surface workflow remains the native Terrain Editor heightmap/colormap importer. Heightmaps cannot encode caves or overhangs; these require the companion's direct voxel writer, which is capped at 30 million cells per tile. See `docs/ROBLOX_EXPORT.md`.
+The native Terrain Editor heightmap/colormap workflow remains a surface-only alternative. Heightmaps cannot encode caves or overhangs; these require the companion's direct voxel writer. The companion streams the terrain in bounded blocks and supports the package's full 4096 × 4096-pixel tile dimensions. See `docs/ROBLOX_EXPORT.md`.

@@ -65,7 +65,7 @@ Blender generation evaluates temperature and moisture from absolute world coordi
 
 Roblox export writes `Biome.raw8` in the same north-to-south row order as the height/material streams. `Geology.json` contains deterministic 3D cave segments and chamber spheres, oriented overhang descriptors, a biome-ID lookup and per-biome depth profiles. The Studio companion buckets cave/ledge descriptors by 128-pixel spatial chunks before evaluating voxels, applies strata below the surface, carves graph geometry and adds ledge occupancy. These data are optional for legacy packages but must be loaded together.
 
-The cave graph is generated per export tile; it is not automatically stitched across tile boundaries. Cave and overhang generation is disabled when either tile dimension is below 256 studs. Heightmap and colormap imports remain surface-only. Direct voxel import is bounded by the companion's 30-million-cell safety limit.
+Tile-local cave graphs are joined by deterministic shared-edge portals. Both sides derive the portal coordinate and vertical placement from the shared one-cell height halo, so tunnel segments and junction chambers meet across adjacent exports. Cave and overhang dimensions adapt to the tile footprint and remain enabled on small valid tiles. Heightmap and colormap imports remain surface-only; the Studio companion uses bounded voxel-write blocks for full 3D features.
 
 ## Version policy
 

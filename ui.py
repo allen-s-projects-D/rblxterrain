@@ -46,7 +46,7 @@ class RBLX_PT_terrain(bpy.types.Panel):
         box=layout.box(); box.label(text="Caves & Overhangs",icon="MESH_CUBE")
         box.prop(s,"cave_count"); box.prop(s,"cave_radius_studs")
         box.prop(s,"overhang_density"); box.prop(s,"overhang_length_studs")
-        box.label(text="Graph caves and ledges require the companion plugin direct voxel import; native heightmaps are surface-only.",icon="INFO")
+        box.label(text="Caves and ledges export on small tiles; shared-edge portals connect adjacent tiles. Use the companion voxel importer; native heightmaps are surface-only.",icon="INFO")
         box=layout.box(); box.label(text="Site Shaping & Curves",icon="CURVE_BEZCURVE")
         box.label(text="Select all adjoining unchunked terrain tiles; place the cursor at the pad center.")
         row=box.row(align=True); row.prop(s,"pad_width_studs"); row.prop(s,"pad_depth_studs")
