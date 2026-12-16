@@ -180,6 +180,11 @@ class RobloxExportTests(unittest.TestCase):
             self.assertEqual(manifest["tile_count"], 2)
             self.assertEqual(manifest["studs_per_pixel"], 4)
             self.assertEqual(manifest["heightmap_primary_encoding"], "16-bit grayscale PNG")
+            self.assertEqual(manifest["format_version"], 2)
+            self.assertTrue(manifest["environment_generation_enabled"])
+            self.assertEqual(manifest["environment_instances_file"], "per-tile Instances.json")
+            self.assertEqual(manifest["environment_asset_catalog"], "EnvironmentAssets.json")
+            self.assertTrue(os.path.isfile(os.path.join(directory, "EnvironmentAssets.json")))
             self.assertEqual(manifest["biome_model"], "world-coordinate temperature-moisture-elevation-slope-v1")
             self.assertEqual(
                 manifest["heightmap_compatibility_fallback"],
@@ -194,6 +199,19 @@ class RobloxExportTests(unittest.TestCase):
                 self.assertTrue(os.path.isfile(os.path.join(directory, tile["colormap"])))
                 self.assertTrue(os.path.isfile(os.path.join(directory, tile["biome_raw8"])))
                 self.assertTrue(os.path.isfile(os.path.join(directory, tile["geology_json"])))
+                self.assertIn("instances_manifest", tile)
+                instances_path = os.path.join(directory, tile["instances_manifest"])
+                self.assertTrue(os.path.isfile(instances_path))
+                with open(instances_path, encoding="utf-8") as stream:
+                    instances = json.load(stream)
+                self.assertEqual(instances["format_version"], 1)
+                self.assertEqual(instances["tile"]["name"], tile["name"])
+                self.assertEqual(instances["tile"]["origin_x_studs"], tile["origin_x_studs"])
+                self.assertEqual(instances["tile"]["origin_z_studs"], tile["origin_z_studs"])
+                self.assertEqual(instances["tile"]["width_studs"], tile["width_studs"])
+                self.assertEqual(instances["tile"]["depth_studs"], tile["depth_studs"])
+                self.assertEqual(len(instances["instances"]), tile["environment_instance_count"])
+                self.assertEqual(instances["generation"]["counts"], tile["environment_counts"])
                 with open(os.path.join(directory, tile["biome_raw8"]), "rb") as stream:
                     biome_bytes = stream.read()
                 self.assertEqual(len(biome_bytes), tile["width_pixels"] * tile["height_pixels"])
@@ -353,6 +371,54 @@ class RobloxExportTests(unittest.TestCase):
             biome_full = open(os.path.join(full_auto_root, full_auto["tiles"][0]["biome_raw8"]), "rb").read()
             biome_split = assemble_tiles(split_auto_root, split_auto["tiles"], "biome_raw8", 1)
             self.assertEqual(biome_split, biome_full)
+
+
+    def test_environment_export_can_be_disabled_without_sidecars(self):
+        cfg = TerrainConfig(width=8, depth=8, world_span=32, resolution=17, seed=42)
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = export_roblox_tiles(
+                cfg, directory, tile_size_studs=8,
+                include_orientation_test=False, environment_enabled=False,
+            )
+            self.assertFalse(manifest["environment_generation_enabled"])
+            self.assertIsNone(manifest["environment_asset_catalog"])
+            self.assertNotIn("instances_manifest", manifest["tiles"][0])
+            self.assertFalse(os.path.exists(os.path.join(directory, "EnvironmentAssets.json")))
+            self.assertFalse(os.path.exists(os.path.join(directory, manifest["tiles"][0]["name"], "Instances.json")))
+
+    def test_environment_manifests_are_invariant_to_export_tile_layout(self):
+        cfg = TerrainConfig(
+            width=64, depth=64, world_span=128, resolution=17, seed=83,
+            origin_x=0, origin_y=0, height=300,
+        )
+        options = dict(
+            tree_density=1.0, rock_density=0.55, vegetation_density=0.3,
+            tree_spacing_studs=16.0, rock_spacing_studs=12.0,
+            vegetation_spacing_studs=8.0, environment_max_instances_per_tile=0,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            full_root = os.path.join(directory, "full")
+            split_root = os.path.join(directory, "split")
+            full = export_roblox_tiles(
+                cfg, full_root, tile_size_studs=64,
+                include_orientation_test=False, **options
+            )
+            split = export_roblox_tiles(
+                cfg, split_root, tile_size_studs=32,
+                include_orientation_test=False, **options
+            )
+            full_instances = json.load(open(
+                os.path.join(full_root, full["tiles"][0]["instances_manifest"]),
+                encoding="utf-8"
+            ))["instances"]
+            split_instances = []
+            for tile in split["tiles"]:
+                with open(os.path.join(split_root, tile["instances_manifest"]), encoding="utf-8") as stream:
+                    split_instances.extend(json.load(stream)["instances"])
+            full_by_id = {item["id"]: item for item in full_instances}
+            split_by_id = {item["id"]: item for item in split_instances}
+            self.assertEqual(set(full_by_id), set(split_by_id))
+            self.assertEqual(full_by_id, split_by_id)
 
     def test_export_rejects_unaligned_world_origin(self):
         cfg = TerrainConfig(width=16, depth=8, world_span=32, origin_x=0, origin_y=2)
