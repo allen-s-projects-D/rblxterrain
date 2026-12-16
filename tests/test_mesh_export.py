@@ -25,7 +25,19 @@ class MeshExportTests(unittest.TestCase):
         self.assertEqual(result["vertices"], [tuple(map(float, v)) for v in self.vertices])
         self.assertEqual(result["colors"], self.colors)
         self.assertEqual(result["triangles"], self.triangles)
-        self.assertEqual(len(payload), MESH_HEADER.size + 4 * 15 + 2 * 12)
+        self.assertEqual(result["version"], 2)
+        self.assertEqual(result["uvs"], [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)])
+        self.assertEqual(len(payload), MESH_HEADER.size + 4 * 23 + 2 * 12)
+
+    def test_binary_round_trip_preserves_authored_uvs(self):
+        uvs = [(0.0, 0.0), (8.0, 0.0), (0.0, 8.0), (8.0, 8.0)]
+        result = decode_mesh_binary(encode_mesh_binary(self.vertices, self.triangles, self.colors, uvs))
+        self.assertEqual(result["uvs"], uvs)
+
+    def test_binary_rejects_non_finite_uv_coordinates(self):
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            encode_mesh_binary(self.vertices, self.triangles, self.colors,
+                               [(0, 0), (1, 0), (math.nan, 1), (1, 1)])
 
     def test_binary_rejects_non_finite_vertices(self):
         with self.assertRaisesRegex(ValueError, "non-finite"):
