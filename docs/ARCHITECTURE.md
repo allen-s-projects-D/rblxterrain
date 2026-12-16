@@ -13,7 +13,7 @@ RBLX Terrain Studio separates the procedural field, Blender authoring, Roblox pa
 - `rblxterrain/mesh_chunks.py`: crack-free regular-grid chunk planning and Roblox mesh preflight metrics.
 - `rblxterrain/export.py`: streaming, stdlib PNG and raw binary writers.
 - `operators.py`, `preview_ops.py`, `shaping_ops.py`, `advanced_shaping_ops.py` and `ui.py`: Blender properties, generation, painting, mesh splitting, preflight, Roblox export, stepped 4-stud preview, slope visualization, character scale reference and terrain editing.
-- `rblxterrain/shaping.py`: Blender-independent multi-tile mosaics, building pads, road cut/fill, river-channel carving, deformation brushes, slope recomputation and connected erosion.
+- `rblxterrain/shaping.py`: Blender-independent multi-tile mosaics, building pads, constrained road-grade profiles with vertical-curve smoothing, river reach hydraulics and sediment transport, deformation brushes, slope recomputation and connected erosion.
 - `blender_compat.py`: the only location for Blender version checks and small API adapters.
 
 The procedural engine does not require `bpy`. NumPy is used by the fast Blender path when available; the pure-Python generator remains available for standalone tests and portability.
@@ -40,9 +40,11 @@ Heightmap rows are emitted north-to-south (positive Z to negative Z); columns ru
 
 ## Site shaping
 
-`advanced_shaping_ops.py` collects selected generated meshes into one world-space sample mosaic through `rblxterrain/shaping.py`. It requires a complete rectangular sample lattice with equal per-axis spacing and matching terrain-field signature, seed/world envelope/height/sea-level metadata. Interior overlaps, gaps and mosaics above 1.5 million samples are rejected; for multi-tile edits, older meshes must be regenerated with version 0.6.0 or newer to stamp the shared field signature; single-tile edits remain compatible with older generated meshes. Shared edge samples are averaged on input, edited once, then written back identically to every tile. Building pads, road grading, river carving, deformation brushes and connected erosion all use this shared grid; `RBLX_BaseElevation` is left unchanged so edits remain persistent offsets. The existing curve tools style and conform Bézier/Poly guides; applying a styled curve is a separate physical terrain operation.
+`advanced_shaping_ops.py` collects selected generated meshes into one world-space sample mosaic through `rblxterrain/shaping.py`. It requires a complete rectangular sample lattice with equal per-axis spacing and matching terrain-field signature, seed/world envelope/height/sea-level metadata. Interior overlaps, gaps and mosaics above 1.5 million samples are rejected; for multi-tile edits, older meshes must be regenerated with version 0.7.0 or newer to stamp the shared field signature; single-tile edits remain compatible with older generated meshes. Shared edge samples are averaged on input, edited once, then written back identically to every tile. Building pads, constrained road grading, river-channel excavation plus reach-scale water/sediment simulation, deformation brushes and connected erosion all use this shared grid; `RBLX_BaseElevation` is left unchanged so edits remain persistent offsets. The existing curve tools style and conform Bézier/Poly guides; applying a styled curve is a separate physical terrain operation.
 
 Connected erosion normalizes the selected world elevations to the generated height range, runs hydraulic droplets, D8 drainage and thermal relaxation once over the assembled mosaic, then converts the result back to world studs. This allows flow paths and thermal movement to cross tile boundaries instead of restarting at each mesh edge.
+
+Road design resamples the centerline by world station, smooths its target profile over a configurable vertical-curve length, preserves endpoint tie-ins and iteratively enforces a maximum longitudinal grade. River design first carves a cross-section, then uses a 1D reach solver. The solver routes water storage using Manning flow capacity in SI units, tracks sediment solid volume, and applies rate-limited bed erosion and deposition. Its water and sediment balances are exposed as curve custom properties.
 
 ## Preview and analysis
 
