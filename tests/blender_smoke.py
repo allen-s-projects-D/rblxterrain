@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: MIT
 """Run with: blender --background --python tests/blender_smoke.py"""
 import bpy
+import importlib
 import importlib.util
+import json
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,6 +55,11 @@ try:
     assert abs((obj.data.vertices[0].co.z - base) - 12.5) < 1e-4
     paint = obj.data.attributes.get("RBLX_MaterialPaint")
     assert all(abs(paint.data[0].color[i] - (0.1, 0.2, 0.3, 1.0)[i]) < 1e-4 for i in range(4))
+
+    # Export capture must read the same edit field used by regeneration.
+    operator_module = importlib.import_module("rblx_terrain_studio.operators")
+    captured = operator_module._capture_sculpt_delta_grid(obj, 33, 33)
+    assert abs(float(captured[0][0]) - 12.5) < 1e-4
 
     # Check 4-stud preview, slope overlay and character scale reference operators.
     result = bpy.ops.rblx_terrain.create_voxel_preview()
@@ -106,6 +114,35 @@ try:
     assert "FINISHED" in result, result
     assert curve_obj.get("rblxterrain_conformed_to") == "RBLX_Terrain"
     assert curve_data.bevel_depth == 6.0
+
+    # Capture edits after chunking; adjacent chunk borders are merged by global sample index.
+    source = bpy.data.objects.get("RBLX_Terrain")
+    sculpt_probe = 16 * 33 + 16
+    source.data.vertices[sculpt_probe].co.z += 7.25
+    expected_delta = (
+        source.data.vertices[sculpt_probe].co.z -
+        source.data.attributes.get("RBLX_BaseElevation").data[sculpt_probe].value
+    )
+    bpy.ops.object.select_all(action="DESELECT")
+    source.select_set(True)
+    bpy.context.view_layer.objects.active = source
+    result = bpy.ops.rblx_terrain.chunk_mesh()
+    assert "FINISHED" in result, result
+    captured_chunks = operator_module._capture_sculpt_delta_grid(source, 33, 33)
+    assert abs(float(captured_chunks[16][16]) - expected_delta) < 1e-4
+
+    # Exercise the full Blender-to-Roblox package handoff with the edited chunks.
+    with tempfile.TemporaryDirectory() as export_directory:
+        result = bpy.ops.rblx_terrain.export_roblox_package(directory=export_directory)
+        assert "FINISHED" in result, result
+        with open(Path(export_directory) / "package.json", encoding="utf-8") as stream:
+            package = json.load(stream)
+        assert package["sculpted_elevation_applied"] is True
+        assert package["tile_count"] == 1
+        tile = package["tiles"][0]
+        assert (Path(export_directory) / tile["height_raw16"]).is_file()
+        assert (Path(export_directory) / tile["colormap_raw24"]).is_file()
+
     print("RBLX Terrain Studio Blender smoke test passed:", bpy.app.version_string)
 finally:
     addon.unregister()

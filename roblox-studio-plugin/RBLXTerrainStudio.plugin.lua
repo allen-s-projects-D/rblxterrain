@@ -109,8 +109,8 @@ local function makeInput(labelText, defaultText, order)
 end
 
 local helpLabel = makeLabel(
-    "Import a single tile's raw data files from the same folder. The native Studio Heightmap Importer remains the recommended route for very large maps.",
-    56,
+    "Load all four files from one tile. For custom palettes, prepare the slots before importing Height.png and Colormap.png through Terrain Editor. The native importer is recommended for large maps.",
+    70,
     1
 )
 local importButton = makeButton("1. Select tile package files", 2)
@@ -124,6 +124,8 @@ local statusLabel = makeLabel("No tile loaded.", 56, 7)
 local imported = nil
 local cancelRequested = false
 local importing = false
+local importWriteCount = 0
+local importCancelled = false
 
 local function setStatus(message)
     statusLabel.Text = message
@@ -158,15 +160,42 @@ local function buildPalette(paletteData)
     end
     local byColor = {}
     local byName = {}
+    local usedSlots = {}
+    local solidCount = 0
     for _, material in ipairs(paletteData.materials) do
-        if type(material.rgb) == "table" and #material.rgb == 3 then
-            local key = string.format("%d,%d,%d", material.rgb[1], material.rgb[2], material.rgb[3])
-            byColor[key] = material
-            byName[material.name] = material
+        if type(material) ~= "table" or type(material.name) ~= "string" or material.name == "" then
+            error("Palette material entry has no valid name")
+        end
+        if byName[material.name] then
+            error("Duplicate material name in palette: " .. material.name)
+        end
+        if type(material.rgb) ~= "table" or #material.rgb ~= 3 then
+            error("Palette material needs exactly three RGB channels: " .. material.name)
+        end
+        for _, channel in ipairs(material.rgb) do
+            if type(channel) ~= "number" or channel < 0 or channel > 255 or channel % 1 ~= 0 then
+                error("Palette RGB channels must be integer bytes: " .. material.name)
+            end
+        end
+        local key = string.format("%d,%d,%d", material.rgb[1], material.rgb[2], material.rgb[3])
+        if byColor[key] then
+            error("Duplicate RGB material key in palette: " .. key)
+        end
+        byColor[key] = material
+        byName[material.name] = material
+        if material.name ~= "Air" and material.name ~= "Water" then
+            solidCount += 1
+        end
+        if material.custom then
+            local slot = tonumber(material.slot_index)
+            if not slot or slot % 1 ~= 0 or slot < 23 or slot > 63 or usedSlots[slot] then
+                error("Additional custom material slots must be unique integers from 23 through 63")
+            end
+            usedSlots[slot] = true
         end
     end
-    if not byName.Grass and not byName.Ground then
-        error("Palette needs a Grass or Ground material")
+    if solidCount == 0 then
+        error("Palette requires at least one solid terrain material")
     end
     return byColor, byName
 end
@@ -185,8 +214,19 @@ local function prepareFiles(files)
     local palette = decodeJson(paletteBytes, "palette.json")
     local width = tonumber(metadata.width_samples)
     local depth = tonumber(metadata.height_samples)
-    if not width or not depth or width < 2 or depth < 2 then
-        error("Heightmap metadata has invalid sample dimensions")
+    if not width or not depth or width < 2 or depth < 2 or
+        width % 1 ~= 0 or depth % 1 ~= 0 or width > 4096 or depth > 4096 then
+        error("Heightmap metadata has invalid sample dimensions (expected 2-4096 integer samples per axis)")
+    end
+    if tonumber(metadata.studs_per_pixel) ~= 4 or
+        tonumber(metadata.width_studs) ~= width * 4 or
+        tonumber(metadata.depth_studs) ~= depth * 4 then
+        error("Heightmap metadata must describe one 4-stud Terrain voxel per pixel")
+    end
+    local minHeight = tonumber(metadata.heightmap_minimum_y_studs)
+    local maxHeight = tonumber(metadata.heightmap_maximum_y_studs)
+    if not minHeight or not maxHeight or maxHeight <= minHeight then
+        error("Heightmap metadata has an invalid shared black-to-white elevation range")
     end
     if #heightBytes ~= width * depth * 2 then
         error("Height.raw16 byte count does not match metadata dimensions")
@@ -242,6 +282,13 @@ local function enumMaterial(material, fallback)
     return fallback
 end
 
+local function colorMatches(color, rgb)
+    return color ~= nil and
+        math.abs(color.R - rgb[1] / 255) < (1 / 510) and
+        math.abs(color.G - rgb[2] / 255) < (1 / 510) and
+        math.abs(color.B - rgb[3] / 255) < (1 / 510)
+end
+
 local function prepareMaterialSlots(data, usedNames)
     local customUsed = false
     for name in pairs(usedNames) do
@@ -255,50 +302,193 @@ local function prepareMaterialSlots(data, usedNames)
         return false, {}
     end
 
-    local slots = {}
-    local reserved = {}
+    local slots = { Air = 0, Water = 1 }
+    local names = {}
     for name in pairs(usedNames) do
+        if name ~= "Air" and name ~= "Water" then
+            table.insert(names, name)
+        end
+    end
+    table.sort(names)
+
+    -- Additional custom materials use fixed, palette-declared slots. Never
+    -- allocate them from pairs() order or rewrite a slot already used by a place.
+    for _, name in ipairs(names) do
         local entry = data.byName[name]
-        if entry and entry.slot_index then
+        if entry and entry.custom then
             local slot = tonumber(entry.slot_index)
-            if slot < 2 or slot > 63 or reserved[slot] then
-                error("Invalid or duplicated Expanded Terrain slot for " .. name)
+            if not slot or slot % 1 ~= 0 or slot < 23 or slot > 63 then
+                error("Invalid Expanded Terrain custom slot for " .. name .. " (expected 23-63)")
             end
-            reserved[slot] = true
+            local base = enumMaterial({ enum = entry.base_material or entry.enum }, nil)
+            if not base then
+                error("Invalid base terrain material for custom slot " .. name)
+            end
+            local variant = tostring(entry.material_variant or "")
+            local expectedColor = Color3.fromRGB(entry.rgb[1], entry.rgb[2], entry.rgb[3])
+            local ok, existingBase, existingVariant, existingColor = pcall(function()
+                return Terrain:GetMaterialSlot(slot)
+            end)
+            if not ok then
+                error("Could not inspect Expanded Terrain slot " .. tostring(slot) .. ": " .. tostring(existingBase))
+            end
+            if existingBase == nil then
+                local setOk, setError = pcall(function()
+                    Terrain:SetMaterialSlot(slot, base, variant, expectedColor)
+                end)
+                if not setOk then
+                    error("Could not configure Expanded Terrain slot " .. tostring(slot) ..
+                        " for " .. name .. ": " .. tostring(setError) ..
+                        ". Enable Expanded Terrain for this place, then reopen it.")
+                end
+            elseif existingBase ~= base or existingVariant ~= variant or not colorMatches(existingColor, entry.rgb) then
+                error("Expanded Terrain slot " .. tostring(slot) .. " is already configured differently from palette material " ..
+                    name .. ". Resolve the slot conflict in Studio before importing.")
+            end
             slots[name] = slot
         end
     end
 
-    local nextSlot = 2
-    for name in pairs(usedNames) do
-        if name ~= "Air" and name ~= "Water" and not slots[name] then
-            while reserved[nextSlot] and nextSlot <= 63 do
-                nextSlot += 1
+    -- Stock materials keep their native terrain presets. Resolve their existing
+    -- slots by base Enum.Material and empty variant; never overwrite slots 2-22.
+    for _, name in ipairs(names) do
+        if not slots[name] then
+            local entry = data.byName[name]
+            if not entry and name == "Rock" then
+                entry = { name = "Rock", enum = "Rock", base_material = "Rock" }
             end
-            if nextSlot > 63 then
-                error("This tile uses more than 62 distinct terrain material slots")
+            if not entry then
+                error("Terrain material " .. name .. " is missing from palette.json")
             end
-            slots[name] = nextSlot
-            reserved[nextSlot] = true
-            nextSlot += 1
-        end
-    end
-
-    for name, slot in pairs(slots) do
-        local entry = data.byName[name]
-        local base = enumMaterial({ enum = entry.base_material or entry.enum }, Enum.Material.Grass)
-        local rgb = entry.rgb
-        local variant = tostring(entry.material_variant or "")
-        local ok, err = pcall(function()
-            Terrain:SetMaterialSlot(slot, base, variant, Color3.fromRGB(rgb[1], rgb[2], rgb[3]))
-        end)
-        if not ok then
-            error("Could not set Expanded Terrain material slot " .. tostring(slot) ..
-                " for " .. name .. ": " .. tostring(err) ..
-                ". Enable Expanded Terrain for this place and retry.")
+            local base = enumMaterial({ enum = entry.base_material or entry.enum }, nil)
+            if not base then
+                error("Palette material " .. name .. " does not reference a valid Roblox terrain material")
+            end
+            local foundSlot = nil
+            for slot = 2, 22 do
+                local ok, slotBase, slotVariant, slotColor = pcall(function()
+                    return Terrain:GetMaterialSlot(slot)
+                end)
+                if ok and slotBase == base and
+                    (slotVariant == nil or slotVariant == "") and
+                    colorMatches(slotColor, entry.rgb) then
+                    foundSlot = slot
+                    break
+                end
+            end
+            if not foundSlot then
+                error("Could not find the existing Expanded Terrain stock slot for " .. name ..
+                    ". Verify the place's default terrain material slots before importing custom materials.")
+            end
+            slots[name] = foundSlot
         end
     end
     return true, slots
+end
+
+local function validateVoxelReadback(data, columns, minX, minZ, yMin, yCells,
+                                   fallbackEntry, rockEntry, seaLevel, useMaterialSlots, materialSlots)
+    local width, depth = data.width, data.depth
+    local candidates = {
+        { 1, 1 },
+        { width, 1 },
+        { 1, depth },
+        { width, depth },
+        { math.floor((width + 1) / 2), math.floor((depth + 1) / 2) },
+    }
+    local samples = {}
+    local seen = {}
+    for _, candidate in ipairs(candidates) do
+        local key = tostring(candidate[1]) .. ":" .. tostring(candidate[2])
+        if not seen[key] then
+            seen[key] = true
+            table.insert(samples, candidate)
+        end
+    end
+    local verified = 0
+    local materialChannel = useMaterialSlots and "SolidMaterialIndex" or "SolidMaterial"
+    for _, sample in ipairs(samples) do
+        local pixelX, pixelZ = sample[1], sample[2]
+        local surface = columns[pixelX][pixelZ]
+        local voxelY = math.clamp(
+            math.ceil((surface.height - yMin) / 4 - 1e-9) - 1,
+            0,
+            yCells - 1
+        )
+        local cellBottom = yMin + voxelY * 4
+        local expectedOccupancy = math.clamp((surface.height - cellBottom) / 4, 0, 1)
+        local x0 = minX + (pixelX - 1) * 4
+        local z0 = minZ + (pixelZ - 1) * 4
+        local region = Region3.new(
+            Vector3.new(x0, cellBottom, z0),
+            Vector3.new(x0 + 4, cellBottom + 4, z0 + 4)
+        )
+        local result = Terrain:ReadVoxelChannels(region, 4, { "SolidOccupancy", materialChannel })
+        local actualOccupancy = result.SolidOccupancy[1][1][1]
+        if math.abs(actualOccupancy - expectedOccupancy) > 0.04 then
+            error(string.format(
+                "Studio read-back mismatch at pixel %d,%d: expected occupancy %.3f, got %.3f",
+                pixelX, pixelZ, expectedOccupancy, actualOccupancy
+            ))
+        end
+
+        if expectedOccupancy > 0.05 then
+            local chosen = surface.material
+            if chosen.name == "Water" then
+                chosen = data.byName.Mud or data.byName.Sand or fallbackEntry
+            elseif chosen.name == "Air" then
+                chosen = fallbackEntry
+            end
+            if surface.height - cellBottom > 8 then
+                chosen = rockEntry
+            end
+            if useMaterialSlots then
+                local expectedSlot = materialSlots[chosen.name]
+                local actualSlot = result.SolidMaterialIndex[1][1][1]
+                if expectedSlot == nil or actualSlot ~= expectedSlot then
+                    error(string.format(
+                        "Studio read-back material slot mismatch at pixel %d,%d: expected %s (slot %s), got %s",
+                        pixelX, pixelZ, chosen.name, tostring(expectedSlot), tostring(actualSlot)
+                    ))
+                end
+            else
+                local expectedMaterial = enumMaterial(chosen, fallbackEntry and enumMaterial(fallbackEntry, Enum.Material.Ground) or Enum.Material.Ground)
+                local actualMaterial = result.SolidMaterial[1][1][1]
+                if actualMaterial ~= expectedMaterial then
+                    error(string.format(
+                        "Studio read-back material mismatch at pixel %d,%d: expected %s, got %s",
+                        pixelX, pixelZ, tostring(expectedMaterial), tostring(actualMaterial)
+                    ))
+                end
+            end
+        end
+        if surface.material.name == "Water" and seaLevel > surface.height then
+            local liquidY = math.floor((seaLevel - 1e-6 - yMin) / 4)
+            if liquidY >= 0 and liquidY < yCells then
+                local liquidBottom = yMin + liquidY * 4
+                local liquidTop = liquidBottom + 4
+                local expectedLiquid = math.clamp(
+                    (math.min(liquidTop, seaLevel) - math.max(liquidBottom, surface.height)) / 4,
+                    0,
+                    1
+                )
+                local liquidRegion = Region3.new(
+                    Vector3.new(x0, liquidBottom, z0),
+                    Vector3.new(x0 + 4, liquidTop, z0 + 4)
+                )
+                local liquidData = Terrain:ReadVoxelChannels(liquidRegion, 4, { "LiquidOccupancy" })
+                local actualLiquid = liquidData.LiquidOccupancy[1][1][1]
+                if math.abs(actualLiquid - expectedLiquid) > 0.04 then
+                    error(string.format(
+                        "Studio read-back liquid mismatch at pixel %d,%d: expected %.3f, got %.3f",
+                        pixelX, pixelZ, expectedLiquid, actualLiquid
+                    ))
+                end
+            end
+        end
+        verified += 1
+    end
+    return verified, #samples
 end
 
 local function buildVoxelTile(data, caveStrength, foundationDepth)
@@ -359,14 +549,30 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
         end
         columns[pixelX] = column
     end
-    usedNames.Rock = true
     local fallbackEntry = data.byName.Ground or data.byName.Grass
+    if not fallbackEntry then
+        for _, material in ipairs(data.palette.materials) do
+            if material.name ~= "Air" and material.name ~= "Water" then
+                fallbackEntry = material
+                break
+            end
+        end
+    end
+    if not fallbackEntry then
+        error("palette.json has no usable solid fallback material")
+    end
+    local rockEntry = data.byName.Rock or fallbackEntry
+    local waterBedEntry = data.byName.Mud or data.byName.Sand or fallbackEntry
+    usedNames[rockEntry.name] = true
     usedNames[fallbackEntry.name] = true
+    if usedNames.Water then
+        usedNames[waterBedEntry.name] = true
+    end
     local useMaterialSlots, materialSlots = prepareMaterialSlots(data, usedNames)
     local fallbackMaterial = enumMaterial(fallbackEntry, Enum.Material.Ground)
-    local rockMaterial = enumMaterial(data.byName.Rock, Enum.Material.Rock)
+    local rockMaterial = enumMaterial(rockEntry, fallbackMaterial)
     local airMaterial = Enum.Material.Air
-    local materialEnums = { Rock = rockMaterial }
+    local materialEnums = { [rockEntry.name] = rockMaterial }
     for name in pairs(usedNames) do
         materialEnums[name] = enumMaterial(data.byName[name], fallbackMaterial)
     end
@@ -387,7 +593,12 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
             local sizeZ = math.min(maxChunkXY, data.depth - zStart + 1)
             for yStart = 0, yCells - 1, chunkY do
                 if cancelRequested then
-                    setStatus("Import cancelled. Completed writes remain in Terrain; use Undo to revert.")
+                    importCancelled = true
+                    if completedWrites > 0 then
+                        setStatus("Import cancelled after " .. tostring(completedWrites) .. " write(s). Use one Undo to revert the partial tile.")
+                    else
+                        setStatus("Import cancelled before the first write; no terrain changes were made.")
+                    end
                     return
                 end
                 local sizeY = math.min(chunkY, yCells - yStart)
@@ -416,19 +627,20 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
                             local chosenEntry = surfaceEntry
                             if surfaceEntry.name == "Water" then
                                 -- Water is written to LiquidOccupancy, never as a
-                                -- solid material. Use a plausible seabed material.
-                                chosenEntry = data.byName.Mud or data.byName.Sand or fallbackEntry
+                                -- solid material. Use the seabed material configured
+                                -- above so custom slot setup and voxel writes agree.
+                                chosenEntry = waterBedEntry
                             end
                             local materialName = "Air"
                             local materialValue = airMaterial
                             if solidOccupancy > 0 and (surfaceY - cellBottom) > 8 then
-                                materialName = "Rock"
+                                materialName = rockEntry.name
                                 materialValue = rockMaterial
                             elseif chosenEntry and chosenEntry.name ~= "Water" and chosenEntry.name ~= "Air" then
                                 materialName = chosenEntry.name
                                 materialValue = materialEnums[materialName] or fallbackMaterial
                             elseif solidOccupancy > 0 then
-                                materialName = "Ground"
+                                materialName = fallbackEntry.name
                                 materialValue = fallbackMaterial
                             end
 
@@ -505,16 +717,21 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
                     error("Terrain:WriteVoxelChannels failed: " .. tostring(err))
                 end
                 completedWrites += 1
+                importWriteCount = completedWrites
                 setStatus(string.format("Writing voxel Terrain: %d/%d chunks (%.1f%%)", completedWrites, totalWrites, completedWrites / totalWrites * 100))
                 task.wait()
             end
         end
     end
 
+    local verified, sampleCount = validateVoxelReadback(
+        data, columns, minX, minZ, yMin, yCells,
+        fallbackEntry, rockEntry, seaLevel, useMaterialSlots, materialSlots
+    )
     local elapsed = os.clock() - startClock
     setStatus(string.format(
-        "Finished voxel import: %d × %d columns, %d vertical cells, %d writes in %.1fs.",
-        data.width, data.depth, yCells, completedWrites, elapsed
+        "Finished voxel import: %d × %d columns, %d vertical cells, %d writes in %.1fs. Read-back verified %d/%d unique samples.",
+        data.width, data.depth, yCells, completedWrites, elapsed, verified, sampleCount
     ))
 end
 
@@ -567,12 +784,34 @@ buildButton.Activated:Connect(function()
     cancelRequested = false
     buildButton.Active = false
     importButton.Active = false
-    ChangeHistoryService:SetWaypoint("Before RBLX Terrain Studio voxel import")
+    importWriteCount = 0
+    importCancelled = false
+    local recording = ChangeHistoryService:TryBeginRecording(
+        "RBLXTerrainStudioVoxelImport",
+        "Import Roblox Terrain Tile"
+    )
+    if not recording then
+        importing = false
+        buildButton.Active = true
+        importButton.Active = true
+        setStatus("Could not start a Studio undo recording. No terrain was written.")
+        return
+    end
+
     local ok, err = pcall(buildVoxelTile, imported, caveStrength, foundationDepth)
-    if ok then
-        ChangeHistoryService:SetWaypoint("After RBLX Terrain Studio voxel import")
-    else
-        setStatus("Voxel import failed: " .. tostring(err))
+    local finishOperation = importWriteCount > 0
+        and Enum.FinishRecordingOperation.Commit
+        or Enum.FinishRecordingOperation.Cancel
+    local finishOk, finishError = pcall(function()
+        ChangeHistoryService:FinishRecording(recording, finishOperation)
+    end)
+    if not finishOk then
+        setStatus("Terrain write finished, but Studio could not finalize its undo record: " .. tostring(finishError))
+    elseif not ok then
+        setStatus("Voxel import failed after " .. tostring(importWriteCount) .. " write(s): " .. tostring(err) ..
+            ". Use one Undo to revert any partial changes.")
+    elseif importCancelled then
+        -- buildVoxelTile already set the partial-cancel status.
     end
     importing = false
     buildButton.Active = true

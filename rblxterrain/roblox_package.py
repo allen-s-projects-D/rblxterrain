@@ -9,7 +9,7 @@ from .engine import generate_heightfield, apply_hydraulic_erosion, apply_thermal
 from .hydrology import apply_river_carving
 from .materials import load_palette
 from .export import (
-    write_heightmap_png, write_material_colormap_from_fields,
+    write_heightmap_png, write_heightmap_png_8bit, write_material_colormap_from_fields,
     write_roblox_studio_instructions, write_heightmap_metadata, write_colormap_png,
     write_heightmap_raw16, write_material_raw24_from_fields, write_material_raw24_grid
 )
@@ -54,39 +54,75 @@ def compute_slope_field(height_grid, vertical_range_studs, sample_spacing=4.0):
             result.append(row)
         return result
 
-def _resample_coarse_delta(delta_grid, target_width, target_height):
-    source_height = len(delta_grid)
-    source_width = len(delta_grid[0]) if source_height else 0
+def _sample_grid_world(source_grid, source_min_x, source_min_z, source_width, source_depth,
+                     target_x0, target_z0, target_width, target_height, sample_spacing=STUDS_PER_PIXEL):
+    """Bilinearly sample an edge-anchored world grid at target pixel centers.
+
+    Source fields cover the closed world rectangle. Each target pixel represents
+    a 4-stud cell and is sampled at its center. This makes the sampled result
+    independent of tile size or tile row/column.
+    """
+    source_height = len(source_grid)
+    source_width_samples = len(source_grid[0]) if source_height else 0
+    if source_width_samples < 2 or source_height < 2:
+        raise ValueError("Source world grid must be at least 2x2")
+    if source_width <= 0 or source_depth <= 0 or sample_spacing <= 0:
+        raise ValueError("World grid dimensions and sample spacing must be positive")
     try:
         import numpy as np
-        source = np.asarray(delta_grid, dtype=np.float32)
-        x = np.linspace(0.0, source_width - 1.0, int(target_width), dtype=np.float32)
-        y = np.linspace(0.0, source_height - 1.0, int(target_height), dtype=np.float32)
-        x0 = np.floor(x).astype(np.intp)
-        y0 = np.floor(y).astype(np.intp)
-        x1 = np.minimum(source_width - 1, x0 + 1)
-        y1 = np.minimum(source_height - 1, y0 + 1)
-        fx = (x - x0)[None, :]
-        fy = (y - y0)[:, None]
-        top = source[y0[:, None], x0[None, :]] * (1.0 - fx) + source[y0[:, None], x1[None, :]] * fx
-        bottom = source[y1[:, None], x0[None, :]] * (1.0 - fx) + source[y1[:, None], x1[None, :]] * fx
-        return top * (1.0 - fy) + bottom * fy
+        source = np.asarray(source_grid, dtype=np.float32)
+        world_x = target_x0 + (np.arange(int(target_width), dtype=np.float64) + 0.5) * sample_spacing
+        world_z = target_z0 + (np.arange(int(target_height), dtype=np.float64) + 0.5) * sample_spacing
+        fx = np.clip((world_x - source_min_x) * (source_width_samples - 1) / source_width,
+                     0.0, source_width_samples - 1.0)
+        fz = np.clip((world_z - source_min_z) * (source_height - 1) / source_depth,
+                     0.0, source_height - 1.0)
+        x0 = np.floor(fx).astype(np.intp)
+        z0 = np.floor(fz).astype(np.intp)
+        x1 = np.minimum(source_width_samples - 1, x0 + 1)
+        z1 = np.minimum(source_height - 1, z0 + 1)
+        tx = (fx - x0)[None, :]
+        tz = (fz - z0)[:, None]
+        top = source[z0[:, None], x0[None, :]] * (1.0 - tx) + source[z0[:, None], x1[None, :]] * tx
+        bottom = source[z1[:, None], x0[None, :]] * (1.0 - tx) + source[z1[:, None], x1[None, :]] * tx
+        return top * (1.0 - tz) + bottom * tz
     except ImportError:
-        from .overrides import resample_delta_grid
-        return resample_delta_grid(delta_grid, target_width, target_height)
+        result = []
+        for row in range(int(target_height)):
+            world_z = target_z0 + (row + 0.5) * sample_spacing
+            fz = max(0.0, min(source_height - 1.0,
+                              (world_z - source_min_z) * (source_height - 1.0) / source_depth))
+            z0 = int(math.floor(fz))
+            z1 = min(source_height - 1, z0 + 1)
+            tz = fz - z0
+            out_row = []
+            for column in range(int(target_width)):
+                world_x = target_x0 + (column + 0.5) * sample_spacing
+                fx = max(0.0, min(source_width_samples - 1.0,
+                                  (world_x - source_min_x) * (source_width_samples - 1.0) / source_width))
+                x0 = int(math.floor(fx))
+                x1 = min(source_width_samples - 1, x0 + 1)
+                tx = fx - x0
+                top = float(source_grid[z0][x0]) * (1.0 - tx) + float(source_grid[z0][x1]) * tx
+                bottom = float(source_grid[z1][x0]) * (1.0 - tx) + float(source_grid[z1][x1]) * tx
+                out_row.append(top * (1.0 - tz) + bottom * tz)
+            result.append(out_row)
+        return result
 
-def _apply_export_erosion(grid, cfg):
-    """Run expensive erosion on a coarse field and transfer its broad-form delta."""
-    erosion_enabled = bool(cfg.erosion_iterations or cfg.thermal_iterations or cfg.river_strength)
-    if not erosion_enabled:
-        return grid
-    target_height = len(grid)
-    target_width = len(grid[0]) if target_height else 0
-    coarse_width = min(257, max(17, target_width))
-    coarse_height = min(257, max(17, target_height))
+
+def _build_export_erosion_delta(cfg):
+    """Build a single coarse erosion field over the complete world domain."""
+    if not (cfg.erosion_iterations or cfg.thermal_iterations or cfg.river_strength):
+        return None
+    coarse_width = min(257, max(3, int(math.ceil(cfg.width / 144.0)) + 1))
+    coarse_height = min(257, max(3, int(math.ceil(cfg.depth / 144.0)) + 1))
     coarse_cfg = replace(
-        cfg, resolution=(coarse_width, coarse_height), sample_spacing=0.0,
-        erosion_iterations=0, thermal_iterations=0, river_strength=0.0
+        cfg,
+        resolution=(coarse_width, coarse_height),
+        sample_spacing=0.0,
+        erosion_iterations=0,
+        thermal_iterations=0,
+        river_strength=0.0,
     )
     coarse = generate_heightfield(coarse_cfg)
     try:
@@ -97,31 +133,71 @@ def _apply_export_erosion(grid, cfg):
     if cfg.erosion_iterations:
         apply_hydraulic_erosion(
             coarse, min(int(cfg.erosion_iterations), 50000),
-            cfg.erosion_rain, cfg.erosion_capacity, cfg.erosion_deposition, cfg.seed
+            cfg.erosion_rain, cfg.erosion_capacity, cfg.erosion_deposition, cfg.seed,
         )
     if cfg.river_strength:
         apply_river_carving(coarse, cfg.river_strength, cfg.river_threshold)
     if cfg.thermal_iterations:
-        apply_thermal_erosion(coarse, min(int(cfg.thermal_iterations), 8),
-                              cfg.thermal_talus, cfg.thermal_strength)
+        apply_thermal_erosion(
+            coarse, min(int(cfg.thermal_iterations), 8),
+            cfg.thermal_talus, cfg.thermal_strength,
+        )
     if hasattr(before, "__array__"):
-        delta = before - np.asarray(coarse, dtype=np.float32)
-    else:
-        delta = [[before[y][x] - coarse[y][x] for x in range(coarse_width)]
-                 for y in range(coarse_height)]
-    expanded = _resample_coarse_delta(delta, target_width, target_height)
-    if hasattr(grid, "__array__"):
-        grid -= expanded
-    else:
-        for y in range(target_height):
-            for x in range(target_width):
-                grid[y][x] -= expanded[y][x]
+        return before - np.asarray(coarse, dtype=np.float32)
+    return [
+        [float(before[y][x]) - float(coarse[y][x]) for x in range(coarse_width)]
+        for y in range(coarse_height)
+    ]
+
+
+def _apply_world_delta(grid, delta_grid, cfg, target_x0, target_z0, multiplier):
+    """Apply a shared world-grid delta to a pixel-centered tile or halo."""
+    if delta_grid is None:
+        return grid
+    sampled = _sample_grid_world(
+        delta_grid,
+        cfg.origin_x - cfg.width * 0.5,
+        cfg.origin_y - cfg.depth * 0.5,
+        cfg.width,
+        cfg.depth,
+        target_x0,
+        target_z0,
+        len(grid[0]),
+        len(grid),
+        STUDS_PER_PIXEL,
+    )
+    try:
+        import numpy as np
+        if hasattr(grid, "__array__"):
+            grid += np.asarray(sampled, dtype=np.float32) * float(multiplier)
+            return grid
+    except ImportError:
+        pass
+    for y in range(len(grid)):
+        for x in range(len(grid[0])):
+            grid[y][x] += float(sampled[y][x]) * float(multiplier)
     return grid
 
-def _validate_export_dimensions(width_studs, depth_studs, tile_size_studs):
+
+def _crop_halo(grid):
+    """Return the tile interior after border-aware slope evaluation."""
+    try:
+        import numpy as np
+        if hasattr(grid, "__array__"):
+            return grid[1:-1, 1:-1]
+    except ImportError:
+        pass
+    return [row[1:-1] for row in grid[1:-1]]
+
+
+def _validate_export_dimensions(width_studs, depth_studs, tile_size_studs, origin_x=0.0, origin_z=0.0):
     for label, value in (("width", width_studs), ("depth", depth_studs), ("tile size", tile_size_studs)):
         if int(value) != value or value <= 0 or value % STUDS_PER_PIXEL:
             raise ValueError("%s must be a positive whole number divisible by 4 studs" % label)
+    for axis, origin, extent in (("X", origin_x, width_studs), ("Z", origin_z, depth_studs)):
+        minimum = float(origin) - float(extent) * 0.5
+        if abs(minimum / STUDS_PER_PIXEL - round(minimum / STUDS_PER_PIXEL)) > 1e-6:
+            raise ValueError("World minimum %s bound must align to the 4-stud Terrain voxel grid" % axis)
     tile_size_studs = min(int(tile_size_studs), MAX_TILE_STUDS)
     if tile_size_studs < STUDS_PER_PIXEL * 2:
         raise ValueError("Tile size must be at least 8 studs")
@@ -143,13 +219,18 @@ def write_orientation_test(output_dir, palette):
     if not {"Grass", "Rock"}.issubset(colors):
         raise ValueError("Orientation fixture requires Grass and Rock palette entries")
     height_path = os.path.join(output_dir, "Height_L_Test.png")
+    fallback_height_path = os.path.join(output_dir, "Height_L_Test_8bit.png")
     color_path = os.path.join(output_dir, "Colormap_L_Test.png")
     write_heightmap_png(height_path, heights, minimum=0.0, maximum=1.0)
+    write_heightmap_png_8bit(fallback_height_path, heights, minimum=0.0, maximum=1.0)
     write_colormap_png(color_path, materials, palette)
+    orientation_height_range = 64.0
     write_roblox_studio_instructions(
         os.path.join(output_dir, "Studio_L_Test.txt"),
-        side * STUDS_PER_PIXEL, side * STUDS_PER_PIXEL, 1.0,
-        0.0, 0.0, 0.0, "Orientation L Test"
+        side * STUDS_PER_PIXEL, side * STUDS_PER_PIXEL, orientation_height_range,
+        0.0, 0.0, 0.0, "Orientation L Test",
+        minimum_y=0.0, maximum_y=orientation_height_range,
+        fallback_heightmap="Height_L_Test_8bit.png"
     )
     with open(os.path.join(output_dir, "EXPECTED_ORIENTATION.txt"), "w", encoding="utf-8") as stream:
         stream.write(
@@ -157,23 +238,42 @@ def write_orientation_test(output_dir, palette):
             "the vertical stroke is on negative X (left), and the horizontal foot is on negative Z (south/bottom). "
             "If it appears mirrored or rotated, record the observed transform before exporting the production map.\n"
         )
-    return {"heightmap": height_path, "colormap": color_path}
+    return {"heightmap": height_path, "heightmap_8bit_fallback": fallback_height_path, "colormap": color_path}
 
 def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_level_y=0.0,
                         palette_path=None, progress=None, include_orientation_test=True,
-                        painted_material_grid=None):
+                        painted_material_grid=None, sculpt_delta_grid=None):
     """Generate a tiled, fixed-scale, 4-stud-per-pixel Roblox import package.
 
     cfg.width/depth describe the full map; cfg.origin_x/origin_y are its world-space
     center in Blender X/Y (Roblox X/Z). Tile noise is evaluated at each pixel center.
     """
-    tile_size_studs = _validate_export_dimensions(cfg.width, cfg.depth, tile_size_studs)
+    tile_size_studs = _validate_export_dimensions(
+        cfg.width, cfg.depth, tile_size_studs, cfg.origin_x, cfg.origin_y
+    )
+    if cfg.height <= 0 or not math.isfinite(float(cfg.height)):
+        raise ValueError("Vertical terrain range must be a positive finite value")
     if cfg.width > MAX_TILE_STUDS * 256 or cfg.depth > MAX_TILE_STUDS * 256:
         raise ValueError("Requested world exceeds supported tiling bounds")
     palette = load_palette(palette_path)
     os.makedirs(output_dir, exist_ok=True)
     world_min_x = cfg.origin_x - cfg.width * 0.5
     world_min_z = cfg.origin_y - cfg.depth * 0.5
+    if painted_material_grid is not None:
+        paint_height = len(painted_material_grid)
+        paint_width = len(painted_material_grid[0]) if paint_height else 0
+        if (paint_width < 2 or paint_height < 2 or
+                any(len(row) != paint_width for row in painted_material_grid)):
+            raise ValueError("Painted material field must be a rectangular grid of at least 2x2")
+    if sculpt_delta_grid is not None:
+        sculpt_height = len(sculpt_delta_grid)
+        sculpt_width = len(sculpt_delta_grid[0]) if sculpt_height else 0
+        if (sculpt_width < 2 or sculpt_height < 2 or
+                any(len(row) != sculpt_width for row in sculpt_delta_grid)):
+            raise ValueError("Sculpt delta field must be a rectangular grid of at least 2x2")
+    heightmap_min_y = float(sea_level_y - cfg.ocean_depth * cfg.height)
+    heightmap_max_y = float(sea_level_y + cfg.height)
+    erosion_delta = _build_export_erosion_delta(cfg)
     max_pixels = tile_size_studs // STUDS_PER_PIXEL
     total_pixels_x = int(cfg.width // STUDS_PER_PIXEL)
     total_pixels_z = int(cfg.depth // STUDS_PER_PIXEL)
@@ -211,15 +311,35 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
             tile_name = "Tile_R%03d_C%03d" % (row, col)
             tile_dir = os.path.join(output_dir, tile_name)
             os.makedirs(tile_dir, exist_ok=True)
-            tile_cfg = replace(
-                cfg, width=tile_width, depth=tile_depth,
-                origin_x=center_x, origin_y=center_z,
-                resolution=(pixel_width, pixel_height), sample_spacing=float(STUDS_PER_PIXEL)
+            # Generate a one-cell halo so slope classification at tile edges
+            # sees the same adjacent world samples as a monolithic heightfield.
+            halo_cfg = replace(
+                cfg,
+                width=tile_width + 2 * STUDS_PER_PIXEL,
+                depth=tile_depth + 2 * STUDS_PER_PIXEL,
+                origin_x=center_x,
+                origin_y=center_z,
+                resolution=(pixel_width + 2, pixel_height + 2),
+                sample_spacing=float(STUDS_PER_PIXEL),
+                erosion_iterations=0,
+                thermal_iterations=0,
+                river_strength=0.0,
             )
-            grid = generate_heightfield(tile_cfg)
-            _apply_export_erosion(grid, tile_cfg)
-            slope = compute_slope_field(grid, cfg.height, STUDS_PER_PIXEL)
+            halo_x0 = tile_x0 - STUDS_PER_PIXEL
+            halo_z0 = tile_z0 - STUDS_PER_PIXEL
+            halo_grid = generate_heightfield(halo_cfg)
+            _apply_world_delta(halo_grid, erosion_delta, cfg, halo_x0, halo_z0, -1.0)
+            if sculpt_delta_grid is not None:
+                # Captured Blender sculpt deltas are measured in world studs.
+                _apply_world_delta(
+                    halo_grid, sculpt_delta_grid, cfg, halo_x0, halo_z0,
+                    1.0 / float(cfg.height),
+                )
+            slope_halo = compute_slope_field(halo_grid, cfg.height, STUDS_PER_PIXEL)
+            grid = _crop_halo(halo_grid)
+            slope = _crop_halo(slope_halo)
             height_path = os.path.join(tile_dir, "Height.png")
+            fallback_height_path = os.path.join(tile_dir, "Height8.png")
             color_path = os.path.join(tile_dir, "Colormap.png")
             raw_height_path = os.path.join(tile_dir, "Height.raw16")
             raw_color_path = os.path.join(tile_dir, "Colormap.raw24")
@@ -227,8 +347,15 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
             metadata_path = os.path.join(tile_dir, "metadata.json")
             write_heightmap_png(
                 height_path, grid,
-                minimum=float(sea_level_y - cfg.ocean_depth * cfg.height),
-                maximum=float(sea_level_y + cfg.height),
+                minimum=heightmap_min_y,
+                maximum=heightmap_max_y,
+                value_scale=float(cfg.height),
+                value_offset=float(sea_level_y)
+            )
+            write_heightmap_png_8bit(
+                fallback_height_path, grid,
+                minimum=heightmap_min_y,
+                maximum=heightmap_max_y,
                 value_scale=float(cfg.height),
                 value_offset=float(sea_level_y)
             )
@@ -257,7 +384,7 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 write_material_colormap_from_fields(color_path, grid, slope, palette)
             write_heightmap_raw16(
                 raw_height_path, grid,
-                minimum=float(sea_level_y - cfg.ocean_depth * cfg.height), maximum=float(sea_level_y + cfg.height),
+                minimum=heightmap_min_y, maximum=heightmap_max_y,
                 value_scale=float(cfg.height), value_offset=float(sea_level_y)
             )
             if tile_materials is not None:
@@ -265,14 +392,15 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
             else:
                 write_material_raw24_from_fields(raw_color_path, grid, slope, palette)
             write_roblox_studio_instructions(
-                studio_path, tile_width, tile_depth, cfg.height * (1.0 + cfg.ocean_depth),
+                studio_path, tile_width, tile_depth, heightmap_max_y - heightmap_min_y,
                 center_x, center_z, sea_level_y, tile_name,
-                sea_level_y - cfg.ocean_depth * cfg.height, sea_level_y + cfg.height
+                heightmap_min_y, heightmap_max_y,
+                fallback_heightmap="Height8.png"
             )
             write_heightmap_metadata(
                 height_path, grid, tile_width, tile_depth, cfg.height, cfg.seed,
                 cfg.world_span, center_x, center_z, sea_level_y,
-                sea_level_y - cfg.ocean_depth * cfg.height, sea_level_y + cfg.height,
+                heightmap_min_y, heightmap_max_y,
                 value_scale=cfg.height, value_offset=sea_level_y,
                 studs_per_pixel=STUDS_PER_PIXEL,
                 sample_spacing_x_studs=STUDS_PER_PIXEL,
@@ -288,6 +416,7 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 "row": row,
                 "column": col,
                 "heightmap": os.path.relpath(height_path, output_dir).replace("\\", "/"),
+                "heightmap_8bit_fallback": os.path.relpath(fallback_height_path, output_dir).replace("\\", "/"),
                 "colormap": os.path.relpath(color_path, output_dir).replace("\\", "/"),
                 "height_raw16": os.path.relpath(raw_height_path, output_dir).replace("\\", "/"),
                 "colormap_raw24": os.path.relpath(raw_color_path, output_dir).replace("\\", "/"),
@@ -312,6 +441,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         "format_version": 1,
         "studs_per_pixel": STUDS_PER_PIXEL,
         "maximum_tile_pixels": MAX_IMAGE_PIXELS,
+        "heightmap_primary_encoding": "16-bit grayscale PNG",
+        "heightmap_compatibility_fallback": "8-bit grayscale PNG with identical world elevation bounds",
         "world_width_studs": cfg.width,
         "world_depth_studs": cfg.depth,
         "world_origin_x_studs": cfg.origin_x,
@@ -325,6 +456,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         "tiles": tiles,
         "palette_file": "per-tile palette.json",
         "material_source": "preserved Blender vertex paint" if painted_material_grid is not None else "automatic height-and-slope classification",
+        "sculpted_elevation_applied": sculpt_delta_grid is not None,
+        "erosion_mode": "single shared world-domain erosion field with one-sample tile halos",
         "axis_mapping": {"Blender X": "Roblox X", "Blender Y": "Roblox Z", "Blender Z": "Roblox Y"},
         "import_note": "Set each Studio selection size and position from its Studio.txt file. Never rescale the PNGs."
     }
@@ -333,7 +466,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         stream.write("\n")
     with open(os.path.join(output_dir, "IMPORT_README.txt"), "w", encoding="utf-8") as stream:
         stream.write(
-            "Import each tile through Terrain Editor > Create > Import. Select both Height.png and Colormap.png. "
+            "Import each tile through Terrain Editor > Create > Import. Select Height.png and Colormap.png first; " +
+            "if your Studio build rejects the 16-bit heightmap, use Height8.png with the same Colormap.png. "
             "Enter the X/Y/Z selection size and position from the matching Studio.txt file exactly. "
             "Import adjacent tiles without moving or scaling the selection. The OrientationTest folder contains "
             "a raised L-shaped landmark for confirming image orientation before a production import.\n"

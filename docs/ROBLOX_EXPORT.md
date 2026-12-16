@@ -8,21 +8,25 @@ Production heightmaps use one pixel per 4 × 4-stud Roblox Terrain voxel. Each t
 
 `pixel_height = depth_studs / 4`
 
-No exported image may exceed 4096 × 4096 pixels. Larger maps are split into balanced tiles; tile boundaries and origins are aligned to the 4-stud grid. The default maximum tile setting is 8192 studs, resulting in no more than 2048 pixels along either axis before balanced splitting.
+No exported image may exceed 4096 × 4096 pixels. Larger maps are split into balanced tiles; each world minimum bound (`origin - extent / 2`) and every tile edge must align to the 4-stud grid. The default maximum tile setting is 8192 studs, resulting in no more than 2048 pixels along either axis before balanced splitting.
 
-The height PNG is an unsigned, big-endian, 16-bit grayscale PNG. The material PNG is an 8-bit RGB PNG written from exact palette bytes. Neither file is passed through Blender's image/color-management pipeline. No smoothing, resampling or antialiasing is applied to material keys.
+The exporter builds its erosion delta once over the complete world domain. It does not rerun erosion independently per tile. Each tile is generated with a one-voxel halo; the halo is used for slope calculation and discarded before writing. Adjacent tiles therefore evaluate their shared boundary gradients from the same world samples, and changing the tile size must not change the assembled height or automatic-colormap byte streams.
+
+The primary height PNG is an unsigned, big-endian, 16-bit grayscale PNG. Each tile also includes `Height8.png`, an 8-bit grayscale compatibility fallback using the exact same minimum/maximum elevations and world mapping. Try the 16-bit image first; if the installed Studio build rejects its bit depth, use `Height8.png` with the same colormap and selection settings. The companion plugin reads the separate raw16 stream and is independent of either PNG bit depth. The material PNG is an 8-bit RGB PNG written from exact palette bytes. Neither file is passed through Blender's image/color-management pipeline. No smoothing, resampling or antialiasing is applied to material keys.
 
 ## Shared elevation mapping
 
 Every tile uses the same fixed world-height range. The PNG is not normalized independently to each tile's observed minimum and maximum. The accompanying `Height.json` records sample count, exact stud dimensions, 4-stud spacing, tile origin, world envelope, minimum/maximum import elevation, sea level, actual observed elevations, seed and axis mapping.
 
-Each tile also contains `Studio.txt`, which states the Terrain Editor selection size and position. Use those values exactly. Keep the PNG dimensions unchanged.
+Each tile also contains `Studio.txt`, which states the Terrain Editor selection size and position. Selection Y size is exactly `maximum_y - minimum_y`; selection Y position is their midpoint. Use those values exactly. Keep the PNG dimensions unchanged. The black-to-white range is fixed for every tile, while the actual sea plane remains at the configured `sea_level_y`.
+
+Before export, the Blender operator validates that the generated source object's world size, origin, seed and profiles still match the active settings; it also rejects object transforms and incomplete edit attributes. Sculpt and building-pad offsets are captured as world-stud deltas from `RBLX_BaseElevation`. Chunk meshes are sampled back into the master grid by their stored global vertex ranges. The deltas are applied to the current procedural field before heightmaps and automatic material maps are written.
 
 ## Material keys
 
 `data/roblox_material_palette.json` is editable. It starts with the documented stock Terrain material RGB keys and classification thresholds. The exported colormap contains only colors defined by the active palette. Blender paint colors are converted from linear color to sRGB and quantized to the nearest configured key before export.
 
-Expanded Terrain custom material definitions use slot indices 2–63. Indices 0 and 1 remain reserved for Air and Water. Custom entries declare the RGB key, slot index, base material and optional material variant. Keep the palette JSON with each exported tile; the exporter stores a snapshot in the tile folder.
+Expanded Terrain has 21 built-in terrain slots (2–22) and 41 additional custom slots (23–63); indices 0 and 1 are reserved for Air and Water. This tool treats custom definitions as additions and therefore validates custom indices in the 23–63 range. Custom entries declare the exact RGB key, fixed slot index, base material and optional material variant. Keep the palette JSON with each exported tile; the exporter stores a snapshot in the tile folder.
 
 ## Orientation test
 
@@ -32,11 +36,13 @@ The package includes a 64 × 64 L-shaped raised landmark. Import this fixture fi
 
 ### Roblox Terrain Editor
 
-Use `Height.png` and `Colormap.png` with Terrain Editor → Create → Import. Enter the selection size and position from that tile's `Studio.txt`. This is the recommended path for large tiles and native Terrain workflows.
+Use `Height.png` and `Colormap.png` with Terrain Editor → Create → Import. Enter the selection size and position from that tile's `Studio.txt`. If the current Studio build rejects the 16-bit image, select `Height8.png` instead; its elevation bounds are identical. Confirm the chosen bit depth during Studio validation because Roblox's public importer documentation does not specify PNG bit-depth support. This is the recommended path for large tiles and native Terrain workflows.
 
 ### RBLX Terrain Studio companion plugin
 
-For direct voxel writes, select `Height.raw16`, `Colormap.raw24`, `Height.json` and `palette.json` from the same tile folder. The companion writes 4-stud voxel channels, selects surface material, fills a rock subsurface, and writes liquid occupancy below sea level. Optional noise-based cave carving is experimental. Direct writes are limited to 30 million cells per tile; use Studio's native heightmap importer for larger regions.
+For a native Heightmap/Colormap import that uses custom palette entries, first load the four files from one tile folder in the companion plugin and click **Prepare custom slots for native heightmap import**. The plugin validates the current stock material colors and configures only empty additional slots declared in `palette.json`. It refuses occupied custom slots with a different base material, variant or tint. This ensures that the native importer sees the same material colors exported by Blender.
+
+For direct voxel writes, select `Height.raw16`, `Colormap.raw24`, `Height.json` and `palette.json` from the same tile folder. The companion writes 4-stud voxel channels, selects surface material, fills a rock subsurface, and writes liquid occupancy below sea level. It configures an additional custom slot only when the slot is empty; an occupied slot must exactly match the palette's base material, variant and color or the import stops with a conflict. Built-in material slots are resolved by their existing base material and are never overwritten. After writing, the plugin reads back five cells (four corners and the center) and verifies occupancy and surface material/index before reporting success. Optional noise-based cave carving is experimental. Direct writes are limited to 30 million cells per tile; use Studio's native heightmap importer for larger regions.
 
 ## Mesh route
 

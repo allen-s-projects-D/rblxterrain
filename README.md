@@ -28,11 +28,13 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 
 - Production heightmaps use **one pixel per 4 × 4-stud Terrain voxel**.
 - Tiles never exceed **4096 × 4096 pixels**. Large regions are split into balanced tiles.
-- Every tile includes a 16-bit grayscale PNG, exact RGB colormap PNG, raw binary handoff files, JSON metadata, palette snapshot and exact Studio selection instructions.
+- Every tile includes a primary 16-bit grayscale PNG, an 8-bit grayscale compatibility fallback with identical elevation bounds, an exact RGB colormap PNG, raw binary handoff files, JSON metadata, palette snapshot and exact Studio selection instructions.
 - Height values use one fixed shared world range across tiles. No independent tile normalization.
+- Erosion is built once over the world domain, and each tile uses a one-voxel halo for border slope evaluation; tile partitioning does not change exported height or automatic colormap samples.
+- Sculpt and building-pad offsets are captured from `RBLX_BaseElevation` in world studs and applied to the regenerated export field, including edited chunk meshes. Export rejects incomplete edit layers, mismatched source settings and unapplied object transforms.
 - An orientation fixture contains an L-shaped landmark to detect mirrored or rotated image mapping.
-- The editable stock palette contains Roblox's standard material RGB keys. Expanded Terrain custom slot definitions can be added in the JSON palette (indices 2–63).
-- Optional Roblox Studio companion plugin writes native 4-stud voxels, applies surface/subsurface materials and water, and offers an early procedural cave-carving pass.
+- The editable stock palette contains Roblox's documented standard material RGB keys. Additional Expanded Terrain material definitions use fixed slots 23–63; stock material slots 2–22 are not reassigned. The Studio companion can validate/configure empty custom slots before using the native Heightmap/Colormap importer.
+- Optional Roblox Studio companion plugin writes native 4-stud voxels, applies surface/subsurface materials and water, reads back corner/center samples to verify voxel channels, and offers an early procedural cave-carving pass.
 
 ### Site shaping and curve guides
 
@@ -64,7 +66,7 @@ python scripts/build_extension.py
 
 For Blender 4.5 LTS and newer, choose **Edit → Preferences → Get Extensions → Install from Disk** and select:
 
-`dist/rblx_terrain_studio-0.5.0.zip`
+`dist/rblx_terrain_studio-0.5.1.zip`
 
 The script also produces a manual add-on ZIP for environments that use the legacy add-on installer. It does **not** restore Blender 3.6 compatibility.
 
@@ -82,7 +84,7 @@ The default Roblox export tile ceiling is 8,192 studs. The exporter balances til
 2. Choose the material palette and set its paint brush from the sidebar.
 3. Use **Export Roblox Terrain Package**.
 4. Import large heightmap/colormap tiles through **Terrain Editor → Create → Import**. Follow each tile's `Studio.txt` values exactly.
-5. Import the 64×64 L fixture before the production world to verify axes in your Studio environment.
+5. Import the 64×64 L fixture before the production world to verify axes in your Studio environment. Use `docs/STUDIO_VALIDATION.md` for the acceptance checklist.
 6. Use the Studio companion only for smaller regions that require direct voxel writing, water channels or the initial cave pass. It has a 30-million-cell safety limit; use the native importer for large world tiles.
 
 ## Build the Studio companion
@@ -93,6 +95,8 @@ The companion source is in `roblox-studio-plugin/`. With Rojo 7.5+ installed:
 cd roblox-studio-plugin
 rojo build default.project.json --plugin RBLXTerrainStudio.rbxm
 ```
+
+GitHub Actions also compiles the Luau source and builds the plugin model with pinned Luau and Rojo releases. This validates source syntax and package structure; it does not simulate the Roblox Studio runtime or replace the manual acceptance checklist.
 
 See its README for import steps and the direct voxel import limit.
 
@@ -110,7 +114,7 @@ Run Blender registration, mesh generation, sculpt preservation and paint preserv
 blender --background --factory-startup --python tests/blender_smoke.py
 ```
 
-A GitHub Actions matrix is configured for Blender 4.5 LTS, 5.2 LTS and 5.3.1. A previous runner startup failure prevented test steps from executing, so compatibility must be verified by a successful matrix run before treating it as certified. A successful Python-only suite does not replace the Blender runtime matrix or a manual Roblox Studio import.
+A GitHub Actions matrix is configured for Blender 4.5 LTS, 5.2 LTS and 5.3.1. A previous runner startup failure prevented test steps from executing, so compatibility must be verified by a successful matrix run before treating it as certified. A successful Python-only suite does not replace the Blender runtime matrix or a manual Roblox Studio import. The `Roblox Studio companion` workflow separately compiles the Luau plugin and builds the `.rbxm` package. `docs/STUDIO_VALIDATION.md` records the real-Studio acceptance checks.
 
 ## Known limitations
 

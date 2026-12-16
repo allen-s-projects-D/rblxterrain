@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "rblx_terrain_studio"
-version = "0.5.0"
+version = "0.5.1"
 name = "RBLX Terrain Studio"
 tagline = "Procedural world terrain for Roblox production"
 maintainer = "RBLX Terrain Studio contributors"

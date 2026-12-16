@@ -1,0 +1,65 @@
+name: Roblox Studio companion
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Compile Luau and build Studio plugin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install and verify Luau compiler
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 \
+            https://github.com/luau-lang/luau/releases/download/0.750/luau-ubuntu.zip \
+            -o "$RUNNER_TEMP/luau.zip"
+          echo "4590dfc8af7dfcec163ab8a0947a5f90dbdca7bb5e12e2cb169dbe8f6e878cab  $RUNNER_TEMP/luau.zip" | sha256sum --check -
+          mkdir -p "$RUNNER_TEMP/luau"
+          unzip -q "$RUNNER_TEMP/luau.zip" -d "$RUNNER_TEMP/luau"
+          COMPILER="$(find "$RUNNER_TEMP/luau" -type f -name luau-compile -print -quit)"
+          test -n "$COMPILER"
+          chmod +x "$COMPILER"
+          echo "LUAU_COMPILER=$COMPILER" >> "$GITHUB_ENV"
+
+      - name: Compile companion plugin source
+        run: |
+          "$LUAU_COMPILER" roblox-studio-plugin/RBLXTerrainStudio.plugin.lua > /dev/null
+
+      - name: Install and verify Rojo
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 \
+            https://github.com/rojo-rbx/rojo/releases/download/v7.7.1/rojo-7.7.1-linux-x86_64.zip \
+            -o "$RUNNER_TEMP/rojo.zip"
+          echo "00feb4fa0829a1dd72b49df2639da519a352bfe13cadcd83969e2ba2bb5693c4  $RUNNER_TEMP/rojo.zip" | sha256sum --check -
+          mkdir -p "$RUNNER_TEMP/rojo"
+          unzip -q "$RUNNER_TEMP/rojo.zip" -d "$RUNNER_TEMP/rojo"
+          ROJO="$(find "$RUNNER_TEMP/rojo" -type f -name rojo -print -quit)"
+          test -n "$ROJO"
+          chmod +x "$ROJO"
+          echo "ROJO=$ROJO" >> "$GITHUB_ENV"
+
+      - name: Build Roblox Studio plugin model
+        run: |
+          "$ROJO" build roblox-studio-plugin/default.project.json \
+            --output "$RUNNER_TEMP/RBLXTerrainStudio.rbxm"
+          test -s "$RUNNER_TEMP/RBLXTerrainStudio.rbxm"
+
+      - name: Upload Studio plugin artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RBLXTerrainStudio-plugin
+          path: ${{ runner.temp }}/RBLXTerrainStudio.rbxm
+          if-no-files-found: error
+          retention-days: 14

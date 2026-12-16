@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Blender operators and scene settings."""
+import math
+
 import bpy
 from bpy.props import IntProperty, FloatProperty, EnumProperty, StringProperty, BoolProperty
 from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion, apply_river_carving
@@ -11,6 +13,18 @@ from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid
 from .rblxterrain.materials import load_palette, classify_material_name, palette_color_linear, paint_color_grid_to_material_names
 
 _PAINT_ITEM_CACHE = []
+
+
+def _terrain_config_signature(cfg, sea_level_y):
+    """Stable signature for every setting that changes the generated elevation field."""
+    import hashlib
+    import json
+    from dataclasses import asdict
+    payload = asdict(cfg)
+    payload["sea_level_y_studs"] = float(sea_level_y)
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
 
 def _paint_material_enum_items(settings, context):
     global _PAINT_ITEM_CACHE
@@ -140,15 +154,15 @@ def _palette_for_settings(settings):
     return load_palette(palette_path)
 
 def _capture_vertex_paint_grid(source, samples_x, samples_z):
-    """Read a master terrain or its chunk meshes into a continuous RGBA paint grid."""
+    """Read a master terrain or its chunk meshes into a complete RGBA paint grid."""
     if source is None or source.type != "MESH" or samples_x < 2 or samples_z < 2:
         return None
     collection = bpy.data.collections.get(source.name + "_RobloxChunks")
     candidates = list(collection.objects) if collection else [source]
     try:
         import numpy as np
-        values = np.zeros((samples_z, samples_x, 4), dtype=np.float32)
-        counts = np.zeros((samples_z, samples_x), dtype=np.uint8)
+        values = np.zeros((samples_z, samples_x, 4), dtype=np.float64)
+        counts = np.zeros((samples_z, samples_x), dtype=np.uint16)
         for obj in candidates:
             if obj.type != "MESH":
                 continue
@@ -156,8 +170,7 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
             if attr is None or attr.domain != "POINT" or attr.data_type != "FLOAT_COLOR":
                 continue
             if obj is source:
-                nx, nz = samples_x, samples_z
-                x_start = z_start = 0
+                nx, nz, x_start, z_start = samples_x, samples_z, 0, 0
             else:
                 nx = int(obj.get("rblxterrain_chunk_samples_x", 0))
                 nz = int(obj.get("rblxterrain_chunk_samples_z", 0))
@@ -167,18 +180,21 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
                     x_start + nx > samples_x or z_start + nz > samples_z or
                     len(obj.data.vertices) != nx * nz or len(attr.data) != nx * nz):
                 continue
-            flat = np.empty(nx * nz * 4, dtype=np.float32)
+            flat = np.empty(nx * nz * 4, dtype=np.float64)
             attr.data.foreach_get("color", flat)
             block = flat.reshape((nz, nx, 4))
+            if not np.isfinite(block[:, :, :3]).all():
+                raise ValueError("Material paint contains non-finite color components")
             values[z_start:z_start+nz, x_start:x_start+nx, :] += block
             counts[z_start:z_start+nz, x_start:x_start+nx] += 1
         if not counts.any():
             return None
-        divisor = counts[:, :, None]
-        np.divide(values, divisor, out=values, where=divisor > 0)
-        missing = counts == 0
-        values[missing] = (0.0, 0.0, 0.0, 1.0)
-        return values
+        if np.any(counts == 0):
+            raise ValueError("Material paint coverage is incomplete across the master terrain/chunks")
+        result = values / counts[:, :, None]
+        if not np.isfinite(result[:, :, :3]).all():
+            raise ValueError("Material paint contains non-finite color components")
+        return result
     except ImportError:
         values = [[[0.0, 0.0, 0.0, 0.0] for _ in range(samples_x)] for _ in range(samples_z)]
         counts = [[0 for _ in range(samples_x)] for _ in range(samples_z)]
@@ -195,28 +211,123 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
                 nz = int(obj.get("rblxterrain_chunk_samples_z", 0))
                 x_start = int(obj.get("rblxterrain_chunk_x_vertex_start", -1))
                 z_start = int(obj.get("rblxterrain_chunk_z_vertex_start", -1))
-            if nx < 2 or nz < 2 or x_start < 0 or z_start < 0 or len(obj.data.vertices) != nx * nz:
+            if (nx < 2 or nz < 2 or x_start < 0 or z_start < 0 or
+                    x_start + nx > samples_x or z_start + nz > samples_z or
+                    len(obj.data.vertices) != nx * nz or len(attr.data) != nx * nz):
                 continue
             for z in range(nz):
-                global_z = z_start + z
-                if global_z >= samples_z:
-                    continue
                 for x in range(nx):
-                    global_x = x_start + x
-                    if global_x >= samples_x:
-                        continue
                     color = attr.data[z * nx + x].color
-                    slot = values[global_z][global_x]
+                    if any(not math.isfinite(float(channel)) for channel in color[:3]):
+                        raise ValueError("Material paint contains non-finite color components")
+                    slot = values[z_start + z][x_start + x]
                     for channel in range(4):
                         slot[channel] += float(color[channel])
+                    counts[z_start + z][x_start + x] += 1
+        if not any(count for row in counts for count in row):
+            return None
+        if any(count == 0 for row in counts for count in row):
+            raise ValueError("Material paint coverage is incomplete across the master terrain/chunks")
+        result = [
+            [
+                tuple(channel / counts[z][x] for channel in range(4))
+                for x in range(samples_x)
+            ]
+            for z in range(samples_z)
+        ]
+        return result
+
+
+def _capture_sculpt_delta_grid(source, samples_x, samples_z):
+    """Capture edited local-Z offsets from the master mesh or its Roblox chunks.
+
+    The result is a row-major field in world studs relative to
+    RBLX_BaseElevation. Shared chunk-border samples are averaged.
+    """
+    if source is None or source.type != "MESH" or samples_x < 2 or samples_z < 2:
+        return None
+    collection = bpy.data.collections.get(source.name + "_RobloxChunks")
+    candidates = list(collection.objects) if collection else [source]
+    try:
+        import numpy as np
+        values = np.zeros((samples_z, samples_x), dtype=np.float64)
+        counts = np.zeros((samples_z, samples_x), dtype=np.uint16)
+        for obj in candidates:
+            if obj.type != "MESH":
+                continue
+            base_attr = obj.data.attributes.get("RBLX_BaseElevation")
+            if (base_attr is None or base_attr.domain != "POINT" or
+                    base_attr.data_type != "FLOAT"):
+                continue
+            if obj is source:
+                nx, nz, x_start, z_start = samples_x, samples_z, 0, 0
+            else:
+                nx = int(obj.get("rblxterrain_chunk_samples_x", 0))
+                nz = int(obj.get("rblxterrain_chunk_samples_z", 0))
+                x_start = int(obj.get("rblxterrain_chunk_x_vertex_start", -1))
+                z_start = int(obj.get("rblxterrain_chunk_z_vertex_start", -1))
+            if (nx < 2 or nz < 2 or x_start < 0 or z_start < 0 or
+                    x_start + nx > samples_x or z_start + nz > samples_z or
+                    len(obj.data.vertices) != nx * nz or len(base_attr.data) != nx * nz):
+                continue
+            coordinates = np.empty(nx * nz * 3, dtype=np.float64)
+            baseline = np.empty(nx * nz, dtype=np.float64)
+            obj.data.vertices.foreach_get("co", coordinates)
+            base_attr.data.foreach_get("value", baseline)
+            delta = coordinates.reshape((nz, nx, 3))[:, :, 2] - baseline.reshape((nz, nx))
+            if not np.isfinite(delta).all():
+                raise ValueError("Sculpt edits contain non-finite vertex elevations")
+            values[z_start:z_start+nz, x_start:x_start+nx] += delta
+            counts[z_start:z_start+nz, x_start:x_start+nx] += 1
+        if not counts.any():
+            return None
+        if np.any(counts == 0):
+            raise ValueError("Sculpt data is incomplete: some terrain vertices have no RBLX_BaseElevation")
+        result = values / counts
+        if not np.isfinite(result).all():
+            raise ValueError("Sculpt edits contain non-finite vertex elevations")
+        return result
+    except ImportError:
+        values = [[0.0 for _ in range(samples_x)] for _ in range(samples_z)]
+        counts = [[0 for _ in range(samples_x)] for _ in range(samples_z)]
+        for obj in candidates:
+            if obj.type != "MESH":
+                continue
+            base_attr = obj.data.attributes.get("RBLX_BaseElevation")
+            if (base_attr is None or base_attr.domain != "POINT" or
+                    base_attr.data_type != "FLOAT"):
+                continue
+            if obj is source:
+                nx, nz, x_start, z_start = samples_x, samples_z, 0, 0
+            else:
+                nx = int(obj.get("rblxterrain_chunk_samples_x", 0))
+                nz = int(obj.get("rblxterrain_chunk_samples_z", 0))
+                x_start = int(obj.get("rblxterrain_chunk_x_vertex_start", -1))
+                z_start = int(obj.get("rblxterrain_chunk_z_vertex_start", -1))
+            if (nx < 2 or nz < 2 or x_start < 0 or z_start < 0 or
+                    x_start + nx > samples_x or z_start + nz > samples_z or
+                    len(obj.data.vertices) != nx * nz or len(base_attr.data) != nx * nz):
+                continue
+            for z in range(nz):
+                for x in range(nx):
+                    global_x, global_z = x_start + x, z_start + z
+                    index = z * nx + x
+                    delta = float(obj.data.vertices[index].co.z) - float(base_attr.data[index].value)
+                    if not math.isfinite(delta):
+                        raise ValueError("Sculpt edits contain non-finite vertex elevations")
+                    values[global_z][global_x] += delta
                     counts[global_z][global_x] += 1
         if not any(count for row in counts for count in row):
             return None
-        return [
-            [tuple(channel / counts[z][x] for channel in range(4)) if counts[z][x] else (0.0,0.0,0.0,1.0)
-             for x in range(samples_x)]
+        if any(count == 0 for row in counts for count in row):
+            raise ValueError("Sculpt data is incomplete: some terrain vertices have no RBLX_BaseElevation")
+        result = [
+            [values[z][x] / counts[z][x] for x in range(samples_x)]
             for z in range(samples_z)
         ]
+        if any(not math.isfinite(value) for row in result for value in row):
+            raise ValueError("Sculpt edits contain non-finite vertex elevations")
+        return result
 
 
 def _automatic_paint_colors(height_grid, slope_grid, palette):
@@ -392,7 +503,8 @@ class RBLX_OT_generate(bpy.types.Operator):
         if s.smooth_shading:
             for poly in mesh.polygons:
                 poly.use_smooth = True
-        obj["rblxterrain_version"] = "0.5.0"
+        obj["rblxterrain_version"] = "0.5.1"
+        obj["rblxterrain_config_signature"] = _terrain_config_signature(cfg, s.sea_level_y)
         obj["rblxterrain_seed"] = s.seed
         obj["rblxterrain_region_profile"] = s.region_profile
         obj["rblxterrain_climate_profile"] = s.biome
@@ -484,36 +596,90 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
         return {"RUNNING_MODAL"}
     def execute(self, context):
         s = context.scene.rblx_terrain
-        cfg = _config(s)
-        palette = _palette_for_settings(s)
-        source = bpy.data.objects.get(s.output_name)
-        painted_material_grid = None
-        if source and source.type == "MESH":
-            samples_x = int(source.get("rblxterrain_resolution", 0))
-            samples_z = int(source.get("rblxterrain_resolution_z", samples_x))
-            paint_grid = _capture_vertex_paint_grid(source, samples_x, samples_z)
-            if paint_grid is not None:
-                painted_material_grid = paint_color_grid_to_material_names(paint_grid, palette)
         wm = context.window_manager
-        wm.progress_begin(0.0, 1.0)
         try:
-            def update_progress(value, message):
-                wm.progress_update(float(value))
-            manifest = export_roblox_tiles(
-                cfg, bpy.path.abspath(self.directory), s.tile_size_studs,
-                s.sea_level_y, (bpy.path.abspath(s.palette_file) if s.palette_file else None),
-                update_progress, True, painted_material_grid
-            )
-            s.package_directory = self.directory
-            self.report({"INFO"}, "Exported %s Roblox terrain tiles to %s" % (
-                manifest["tile_count"], bpy.path.abspath(self.directory)
-            ))
-            return {"FINISHED"}
-        except (OSError, ValueError, MemoryError) as exc:
+            cfg = _config(s)
+            palette = _palette_for_settings(s)
+            source = bpy.data.objects.get(s.output_name)
+            painted_material_grid = None
+            sculpt_delta_grid = None
+            if source is not None:
+                if source.type != "MESH":
+                    raise ValueError("The configured RBLX terrain object is not a mesh")
+                samples_x = int(source.get("rblxterrain_resolution", 0))
+                samples_z = int(source.get("rblxterrain_resolution_z", samples_x))
+                if samples_x < 2 or samples_z < 2 or len(source.data.vertices) != samples_x * samples_z:
+                    raise ValueError("The configured source is not a regular generated RBLX terrain mesh")
+                expected = (
+                    ("width", "rblxterrain_width_studs", cfg.width),
+                    ("depth", "rblxterrain_depth_studs", cfg.depth),
+                    ("world span", "rblxterrain_world_span_studs", cfg.world_span),
+                    ("origin X", "rblxterrain_origin_x_studs", cfg.origin_x),
+                    ("origin Y", "rblxterrain_origin_y_studs", cfg.origin_y),
+                    ("vertical range", "rblxterrain_height_studs", cfg.height),
+                )
+                for label, key, value in expected:
+                    if abs(float(source.get(key, float("inf"))) - float(value)) > 1e-4:
+                        raise ValueError(
+                            "Generated terrain %s no longer matches the current settings; regenerate before exporting" % label
+                        )
+                if int(source.get("rblxterrain_seed", -1)) != int(cfg.seed):
+                    raise ValueError("Generated terrain seed differs from current settings; regenerate before exporting")
+                if abs(float(source.get("rblxterrain_sea_level_y_studs", float("inf"))) - s.sea_level_y) > 1e-4:
+                    raise ValueError("Generated terrain sea level differs from current settings; regenerate before exporting")
+                if source.get("rblxterrain_config_signature", "") != _terrain_config_signature(cfg, s.sea_level_y):
+                    raise ValueError("Terrain generation settings have changed since the source mesh was generated; regenerate before exporting")
+                if (source.get("rblxterrain_region_profile", "") != s.region_profile or
+                        source.get("rblxterrain_climate_profile", "") != s.biome):
+                    raise ValueError("Generated terrain profile differs from current settings; regenerate before exporting")
+                if (abs(float(source.location.x) - cfg.origin_x) > 1e-4 or
+                        abs(float(source.location.y) - cfg.origin_y) > 1e-4 or
+                        abs(float(source.location.z)) > 1e-4 or
+                        any(abs(float(value)) > 1e-5 for value in source.rotation_euler) or
+                        any(abs(float(source.scale[i]) - 1.0) > 1e-5 for i in range(3))):
+                    raise ValueError("Apply no object transforms to the generated terrain before Roblox export")
+                chunk_collection = bpy.data.collections.get(source.name + "_RobloxChunks")
+                if chunk_collection:
+                    for chunk in chunk_collection.objects:
+                        if (chunk.type == "MESH" and
+                                (abs(float(chunk.location.x) - cfg.origin_x) > 1e-4 or
+                                 abs(float(chunk.location.y) - cfg.origin_y) > 1e-4 or
+                                 abs(float(chunk.location.z)) > 1e-4 or
+                                 any(abs(float(value)) > 1e-5 for value in chunk.rotation_euler) or
+                                 any(abs(float(chunk.scale[i]) - 1.0) > 1e-5 for i in range(3)))):
+                            raise ValueError("A Roblox terrain chunk has unapplied object transforms; restore its generated transform before exporting")
+                sculpt_delta_grid = _capture_sculpt_delta_grid(source, samples_x, samples_z)
+                if sculpt_delta_grid is None:
+                    raise ValueError("Generated terrain is missing valid RBLX_BaseElevation data; regenerate before exporting")
+                paint_attribute = source.data.attributes.get("RBLX_MaterialPaint")
+                if (paint_attribute is None or paint_attribute.domain != "POINT" or
+                        paint_attribute.data_type != "FLOAT_COLOR"):
+                    raise ValueError("Generated terrain is missing the RBLX_MaterialPaint layer; regenerate before exporting")
+                paint_grid = _capture_vertex_paint_grid(source, samples_x, samples_z)
+                if paint_grid is None:
+                    raise ValueError("No valid material-paint samples were found; regenerate or repair the terrain/chunks")
+                painted_material_grid = paint_color_grid_to_material_names(paint_grid, palette)
+
+            wm.progress_begin(0.0, 1.0)
+            try:
+                def update_progress(value, message):
+                    wm.progress_update(float(value))
+                manifest = export_roblox_tiles(
+                    cfg, bpy.path.abspath(self.directory), s.tile_size_studs,
+                    s.sea_level_y, (bpy.path.abspath(s.palette_file) if s.palette_file else None),
+                    update_progress, True, painted_material_grid,
+                    sculpt_delta_grid=sculpt_delta_grid,
+                )
+                s.package_directory = self.directory
+                self.report({"INFO"}, "Exported %s Roblox terrain tiles to %s" % (
+                    manifest["tile_count"], bpy.path.abspath(self.directory)
+                ))
+                return {"FINISHED"}
+            finally:
+                wm.progress_end()
+        except (OSError, ValueError, MemoryError, RuntimeError) as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
-        finally:
-            wm.progress_end()
 
 
 

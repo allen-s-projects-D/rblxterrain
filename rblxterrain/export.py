@@ -39,6 +39,24 @@ def _row_gray16(row, minimum, maximum, value_scale=1.0, value_offset=0.0):
     values = [max(0, min(65535, int(round((((float(value)*value_scale+value_offset) - minimum) / span) * 65535.0)))) for value in row]
     return struct.pack(">" + ("H" * len(values)), *values)
 
+def _row_gray8(row, minimum, maximum, value_scale=1.0, value_offset=0.0):
+    span = maximum - minimum
+    if span <= 0:
+        span = 1.0
+    if hasattr(row, "astype") and hasattr(row, "__array__"):
+        import numpy as np
+        values = np.asarray(row, dtype=np.float64) * value_scale + value_offset
+        values = np.clip((values - minimum) / span, 0.0, 1.0)
+        return np.rint(values * 255.0).astype(np.uint8).tobytes()
+    values = [
+        max(0, min(255, int(round(
+            (((float(value) * value_scale + value_offset) - minimum) / span) * 255.0
+        ))))
+        for value in row
+    ]
+    return bytes(values)
+
+
 def write_heightmap_png(path, grid, minimum=0.0, maximum=None, value_scale=1.0, value_offset=0.0):
     """Write a 16-bit grayscale PNG without passing through Blender color management.
 
@@ -56,6 +74,27 @@ def write_heightmap_png(path, grid, minimum=0.0, maximum=None, value_scale=1.0, 
     rows = (_row_gray16(row, float(minimum), float(maximum), float(value_scale), float(value_offset)) for row in reversed(grid))
     _write_png(path, width, height, 16, 0, rows)
     return {"width": width, "height": height, "bit_depth": 16, "minimum": float(minimum), "maximum": float(maximum)}
+
+
+def write_heightmap_png_8bit(path, grid, minimum=0.0, maximum=None,
+                             value_scale=1.0, value_offset=0.0):
+    """Write an 8-bit grayscale compatibility image with the identical height range."""
+    height = len(grid)
+    width = len(grid[0]) if height else 0
+    if width < 2 or height < 2:
+        raise ValueError("Heightmap must be at least 2x2")
+    if maximum is None:
+        maximum = max(max(float(v) for v in row) for row in grid)
+    if maximum <= minimum:
+        raise ValueError("Heightmap maximum must exceed minimum")
+    rows = (
+        _row_gray8(row, float(minimum), float(maximum), float(value_scale), float(value_offset))
+        for row in reversed(grid)
+    )
+    _write_png(path, width, height, 8, 0, rows)
+    return {"width": width, "height": height, "bit_depth": 8,
+            "minimum": float(minimum), "maximum": float(maximum)}
+
 
 def write_colormap_png(path, material_grid, palette):
     """Write an RGB colormap using exact palette bytes and hard material boundaries."""
@@ -146,7 +185,13 @@ def write_material_colormap_from_fields(path, height_grid, slope_grid, palette):
     from .materials import classify_material_name
     colors = {entry["name"]: entry["rgb"] for entry in palette["materials"]}
     names = ("Water", "Snow", "Rock", "Basalt", "Sand", "Grass")
-    fallback = "Ground" if "Ground" in colors else palette["materials"][0]["name"]
+    fallback = (
+        "Ground" if "Ground" in colors else
+        "Grass" if "Grass" in colors else
+        next((entry["name"] for entry in palette["materials"] if entry["name"] not in ("Air", "Water")), None)
+    )
+    if fallback is None:
+        raise ValueError("Palette needs at least one solid material for automatic colormap fallback")
     for name in names:
         if name not in colors:
             colors[name] = colors[fallback]
@@ -162,7 +207,7 @@ def write_material_colormap_from_fields(path, height_grid, slope_grid, palette):
                 h = np.asarray(hrow, dtype=np.float64)
                 slope = np.asarray(srow, dtype=np.float64)
                 rgb = np.empty((width, 3), dtype=np.uint8)
-                rgb[:] = colors["Grass"]
+                rgb[:] = colors.get("Grass", colors[fallback])
                 if "Sand" in colors:
                     rgb[h <= float(palette["rules"].get("sand_below", 0.10))] = colors["Sand"]
                 if "Basalt" in colors:
@@ -185,7 +230,7 @@ def write_material_colormap_from_fields(path, height_grid, slope_grid, palette):
 
 def write_roblox_studio_instructions(path, width_studs, depth_studs, vertical_range_studs,
                                      origin_x, origin_z, sea_level_y, tile_name,
-                                     minimum_y=None, maximum_y=None):
+                                     minimum_y=None, maximum_y=None, fallback_heightmap=None):
     """Write explicit Terrain Editor Import selection and sea-level settings."""
     minimum_y = float(sea_level_y if minimum_y is None else minimum_y)
     maximum_y = float(sea_level_y + vertical_range_studs if maximum_y is None else maximum_y)
@@ -217,6 +262,8 @@ def write_roblox_studio_instructions(path, width_studs, depth_studs, vertical_ra
         "Blender axes: X -> Roblox X, Y -> Roblox Z, Z -> Roblox Y.",
         "Do not resize or resample either PNG before import."
     ]
+    if fallback_heightmap:
+        content.insert(6, "Compatibility fallback heightmap (same elevation range): " + str(fallback_heightmap))
     with open(path, "w", encoding="utf-8") as stream:
         stream.write("\n".join(content) + "\n")
 
@@ -235,7 +282,13 @@ def write_material_raw24_from_fields(path, height_grid, slope_grid, palette):
     """Write exact RGB triplets for the companion Studio plugin, without PNG decoding."""
     from .materials import classify_material_name
     colors = {entry["name"]: bytes(entry["rgb"]) for entry in palette["materials"]}
-    fallback = "Ground" if "Ground" in colors else palette["materials"][0]["name"]
+    fallback = (
+        "Ground" if "Ground" in colors else
+        "Grass" if "Grass" in colors else
+        next((entry["name"] for entry in palette["materials"] if entry["name"] not in ("Air", "Water")), None)
+    )
+    if fallback is None:
+        raise ValueError("Palette needs at least one solid material for automatic colormap fallback")
     height = len(height_grid)
     width = len(height_grid[0]) if height else 0
     if width < 2 or height < 2 or len(slope_grid) != height:
@@ -248,7 +301,7 @@ def write_material_raw24_from_fields(path, height_grid, slope_grid, palette):
                 h = np.asarray(hrow, dtype=np.float64)
                 slope = np.asarray(srow, dtype=np.float64)
                 rgb = np.empty((width, 3), dtype=np.uint8)
-                rgb[:] = colors["Grass"]
+                rgb[:] = colors.get("Grass", colors[fallback])
                 rules = palette["rules"]
                 rgb[h <= float(rules.get("sand_below", 0.10))] = colors.get("Sand", colors[fallback])
                 rgb[h >= float(rules.get("rock_height_above", 0.70))] = colors.get("Basalt", colors[fallback])
