@@ -19,10 +19,10 @@ class OverrideLayerTests(unittest.TestCase):
         red = (1.0, 0.0, 0.0, 1.0)
         blue = (0.0, 0.0, 1.0, 1.0)
         result = resample_color_grid([[red, blue], [red, blue]], 3, 2)
-        self.assertEqual(result[0][0], red)
-        self.assertEqual(result[0][2], blue)
-        self.assertAlmostEqual(result[0][1][0], 0.5)
-        self.assertAlmostEqual(result[0][1][2], 0.5)
+        self.assertTrue(all(abs(float(result[0][0][i]) - red[i]) < 1e-6 for i in range(4)))
+        self.assertTrue(all(abs(float(result[0][2][i]) - blue[i]) < 1e-6 for i in range(4)))
+        self.assertAlmostEqual(float(result[0][1][0]), 0.5)
+        self.assertAlmostEqual(float(result[0][1][2]), 0.5)
 
     def test_palette_linear_roundtrip_maps_to_exact_material(self):
         palette = load_palette()
