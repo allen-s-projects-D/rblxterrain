@@ -175,7 +175,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     environment_ecology_enabled: BoolProperty(name="Simulate Ecological Growth", default=True)
     environment_ecology_years: IntProperty(name="Ecological Age (years)", default=30, min=0, max=300)
     environment_lod_enabled: BoolProperty(name="Use Roblox Model LOD", default=True)
-    mesh_lod_enabled: BoolProperty(name="Export three mesh LOD tiers", default=True)
+    mesh_lod_enabled: BoolProperty(name="Export custom three-tier LOD meshes (higher memory)", default=False)
     mesh_texture_asset_id: StringProperty(name="Texture Image Asset ID (blank = none)", default="")
     mesh_texture_tile_size_studs: FloatProperty(name="Texture Repeat Size (studs)", default=64.0, min=1.0, max=4096.0)
     mesh_collision_enabled: BoolProperty(name="Export watertight volumetric collision", default=True)
@@ -194,7 +194,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     mesh_render_fidelity: EnumProperty(name="Render Fidelity", items=[
         ("PERFORMANCE", "Performance", "Prefer lower render cost for large terrain chunks"),
         ("AUTOMATIC", "Automatic", "Use Roblox distance-based mesh render fidelity")
-    ], default="PERFORMANCE")
+    ], default="AUTOMATIC")
     mesh_cast_shadows: BoolProperty(name="Terrain Meshes Cast Shadows", default=True)
     thermal_iterations: IntProperty(name="Thermal Passes", default=0, min=0, max=100)
     thermal_talus: FloatProperty(name="Talus Threshold", default=0.035, min=0, max=0.5)
