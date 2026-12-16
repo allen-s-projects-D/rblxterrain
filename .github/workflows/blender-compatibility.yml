@@ -1,0 +1,65 @@
+name: Blender compatibility
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Blender ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "4.5.18"
+            archive: "blender-4.5.18-stable%2Bv45.4b433dc91dcc-linux.x86_64-release.tar.xz"
+          - version: "5.2.6"
+            archive: "blender-5.2.6-stable%2Bv52.7ff2de0bb2c1-linux.x86_64-release.tar.xz"
+          - version: "5.3.1"
+            archive: "blender-5.3.1-stable%2Bv53.6dba84d904e6-linux.x86_64-release.tar.xz"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install headless Blender runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxi6 libxrender1 libxkbcommon0 libsm6 libxxf86vm1
+
+      - name: Run pure Python unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Download and verify Blender ${{ matrix.version }}
+        env:
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          set -euo pipefail
+          URL="https://cdn.builder.blender.org/download/daily/${ARCHIVE}"
+          mkdir -p "$RUNNER_TEMP/blender"
+          curl --fail --location --retry 3 "$URL" -o "$RUNNER_TEMP/blender.tar.xz"
+          curl --fail --location --retry 3 "$URL.sha256" -o "$RUNNER_TEMP/blender.sha256"
+          EXPECTED="$(awk '{print $1}' "$RUNNER_TEMP/blender.sha256")"
+          echo "$EXPECTED  $RUNNER_TEMP/blender.tar.xz" | sha256sum --check -
+          tar -xJf "$RUNNER_TEMP/blender.tar.xz" --strip-components=1 -C "$RUNNER_TEMP/blender"
+          echo "$RUNNER_TEMP/blender" >> "$GITHUB_PATH"
+
+      - name: Verify Blender version
+        env:
+          EXPECTED_VERSION: ${{ matrix.version }}
+        run: |
+          blender --version
+          blender --background --python-expr "import bpy, os; expected=os.environ['EXPECTED_VERSION']; actual='.'.join(map(str,bpy.app.version[:3])); assert actual == expected, (actual, expected)"
+
+      - name: Test Blender add-on registration, mesh generation and edit preservation
+        run: blender --background --factory-startup --python tests/blender_smoke.py
+
+      - name: Build Blender Extension packages
+        run: python3 scripts/build_extension.py
