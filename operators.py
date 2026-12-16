@@ -4,6 +4,7 @@ import bpy
 from bpy.props import IntProperty, FloatProperty, EnumProperty, StringProperty, BoolProperty
 from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion, apply_river_carving
 from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
+from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
 
 class RBLXTerrainSettings(bpy.types.PropertyGroup):
     width: FloatProperty(name="World Width (studs)", default=36864, min=64, max=65536)
@@ -12,6 +13,10 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     origin_x: FloatProperty(name="Tile Origin X", default=0, min=-131072, max=131072)
     origin_y: FloatProperty(name="Tile Origin Y", default=0, min=-131072, max=131072)
     height: FloatProperty(name="Vertical Range (studs)", default=900, min=1, max=16384)
+    sea_level_y: FloatProperty(name="Sea Level Y (studs)", default=0, min=-16384, max=16384)
+    tile_size_studs: IntProperty(name="Maximum Export Tile (studs)", default=12288, min=8, max=16384)
+    palette_file: StringProperty(name="Material Palette JSON", subtype="FILE_PATH", default="")
+    package_directory: StringProperty(name="Roblox Package Directory", subtype="DIR_PATH", default="//RBLX_Terrain_Package")
     resolution: IntProperty(name="Grid Resolution", default=257, min=17, max=1025)
     seed: IntProperty(name="Random Seed", default=42, min=0, max=2147483647)
     landmass: FloatProperty(name="Land Coverage", default=0.48, min=0.05, max=1.0)
@@ -86,7 +91,8 @@ def _config(s):
         coastal_shelf=s.coastal_shelf, erosion_iterations=s.erosion_iterations,
         erosion_rain=s.erosion_rain, erosion_capacity=s.erosion_capacity,
         erosion_deposition=s.erosion_deposition, thermal_iterations=s.thermal_iterations,
-        thermal_talus=s.thermal_talus, thermal_strength=s.thermal_strength, edge_falloff=s.edge_falloff)
+        thermal_talus=s.thermal_talus, thermal_strength=s.thermal_strength, edge_falloff=s.edge_falloff,
+        river_strength=s.river_strength*_region_river_scale(s), river_threshold=s.river_threshold)
 
 class RBLX_OT_generate(bpy.types.Operator):
     bl_idname = "rblx_terrain.generate"
@@ -115,7 +121,7 @@ class RBLX_OT_generate(bpy.types.Operator):
             py = (y/(n-1)-0.5)*s.depth
             for x,value in enumerate(row):
                 px = (x/(n-1)-0.5)*s.width
-                verts.append((px, py, value*s.height))
+                verts.append((px, py, s.sea_level_y + value*s.height))
         for y in range(n-1):
             base = y*n
             for x in range(n-1):
@@ -140,9 +146,10 @@ class RBLX_OT_generate(bpy.types.Operator):
         obj["rblxterrain_origin_x_studs"] = s.origin_x
         obj["rblxterrain_origin_y_studs"] = s.origin_y
         obj["rblxterrain_height_studs"] = s.height
+        obj["rblxterrain_sea_level_y_studs"] = s.sea_level_y
         obj["rblxterrain_resolution"] = n
         # Per-vertex attributes provide useful elevation/slope data for material authoring.
-        elevations = [value * s.height for row in grid for value in row]
+        elevations = [s.sea_level_y + value * s.height for row in grid for value in row]
         slopes = []
         import math
         dx = max(1e-9, s.width / (n - 1))
@@ -187,12 +194,46 @@ class RBLX_OT_export_heightmap(bpy.types.Operator):
         if s.thermal_iterations:
             apply_thermal_erosion(grid,s.thermal_iterations,s.thermal_talus,s.thermal_strength)
         try:
-            write_heightmap_png(self.filepath,grid)
-            write_heightmap_metadata(self.filepath,grid,s.width,s.depth,s.height,s.seed,s.world_span,s.origin_x,s.origin_y)
+            write_heightmap_png(self.filepath,grid,minimum=s.sea_level_y,maximum=s.sea_level_y+s.height,value_scale=s.height,value_offset=s.sea_level_y)
+            write_heightmap_metadata(self.filepath,grid,s.width,s.depth,s.height,s.seed,s.world_span,s.origin_x,s.origin_y,s.sea_level_y,s.sea_level_y,s.sea_level_y+s.height,value_scale=s.height,value_offset=s.sea_level_y)
         except (OSError,ValueError) as exc:
             self.report({"ERROR"},str(exc))
             return {"CANCELLED"}
         self.report({"INFO"},"16-bit heightmap exported")
         return {"FINISHED"}
 
-CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap)
+class RBLX_OT_export_roblox_package(bpy.types.Operator):
+    bl_idname = "rblx_terrain.export_roblox_package"
+    bl_label = "Export Roblox Terrain Package"
+    bl_description = "Generate 4-stud-per-pixel heightmap and exact-key colormap tiles for Roblox Studio"
+    bl_options = {"REGISTER"}
+    directory: StringProperty(name="Output Directory", subtype="DIR_PATH")
+    def invoke(self, context, event):
+        s = context.scene.rblx_terrain
+        self.directory = bpy.path.abspath(s.package_directory or "//RBLX_Terrain_Package")
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+    def execute(self, context):
+        s = context.scene.rblx_terrain
+        cfg = _config(s)
+        wm = context.window_manager
+        wm.progress_begin(0.0, 1.0)
+        try:
+            def update_progress(value, message):
+                wm.progress_update(float(value))
+            manifest = export_roblox_tiles(
+                cfg, bpy.path.abspath(self.directory), s.tile_size_studs,
+                s.sea_level_y, s.palette_file or None, update_progress, True
+            )
+            s.package_directory = self.directory
+            self.report({"INFO"}, "Exported %s Roblox terrain tiles to %s" % (
+                manifest["tile_count"], bpy.path.abspath(self.directory)
+            ))
+            return {"FINISHED"}
+        except (OSError, ValueError, MemoryError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        finally:
+            wm.progress_end()
+
+CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package)
