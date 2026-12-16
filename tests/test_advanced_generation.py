@@ -87,7 +87,7 @@ class BiomeGenerationTests(unittest.TestCase):
 
     def test_biome_paint_rejects_non_finite_colors(self):
         with self.assertRaisesRegex(ValueError, "non-finite"):
-            biome_paint_grid_to_ids([[(float("nan"), 0, 0, 1)] for _ in range(2)])
+            biome_paint_grid_to_ids([[(float("nan"), 0, 0, 1)] * 2 for _ in range(2)])
 
     def test_climate_offsets_are_bounded_and_affect_temperature(self):
         heights = [[0.25 for _ in range(5)] for _ in range(5)]
