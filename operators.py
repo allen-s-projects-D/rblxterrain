@@ -1429,8 +1429,8 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                         network = segment.get("network")
                         if network not in first_nodes:
                             first_nodes[network] = segment["start"]
-                    minimum_x = origin[0] - width * 0.5
-                    minimum_z = origin[2] - depth * 0.5
+                    minimum_x = collision_origin[0] - width * 0.5
+                    minimum_z = collision_origin[2] - depth * 0.5
                     for network, start in first_nodes.items():
                         gx = max(0.0, min(nx - 1.0, (float(start[0]) - minimum_x) / sample_x))
                         gz = max(0.0, min(nz - 1.0, (float(start[2]) - minimum_z) / sample_z))
