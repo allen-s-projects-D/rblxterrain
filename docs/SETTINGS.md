@@ -45,6 +45,12 @@ The Material Palette JSON points to the editable Roblox stock/custom palette. Th
 
 During Roblox export, painted colors are quantized back to exact palette RGB keys. Keep the palette file with the tile package.
 
+## Site shaping and curve guides
+
+- Place the 3D cursor at the center of a proposed building site, set **Building Pad Width**, **Building Pad Depth** and **Pad Transition**, then choose **Flatten Building Pad**. The operation blends surrounding vertices toward the sampled center elevation and preserves the difference from RBLX_BaseElevation as a sculpt delta.
+- Draw an editable Blender Bézier or Poly curve, select it, choose Road or River, set its width and use **Style Road / River Curve**.
+- Choose **Conform Curve to Terrain** to move the curve's control points and Bézier handles onto the generated surface. Curves use the configured surface offset and remain editable Blender objects. This creates guides/surface ribbons; it does not yet carve a physical trench or perform road cut-and-fill.
+
 ## Preview and scale analysis
 
 - **Create 4-Stud Terrain Preview** builds a stepped local surface at one cell per 4 × 4 studs. It is limited to 16,384 cells; shrink the working region and change its world origin for larger projects.
