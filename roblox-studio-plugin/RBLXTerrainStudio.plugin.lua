@@ -1775,15 +1775,23 @@ local function placeEnvironmentInstances(data)
         local target = environmentPlacementCFrame(placement)
         if clone:IsA("Model") then
             clone:ScaleTo(scale)
-            local lod = manifest.generation.lod
-            if lod then
-                local requestedLod = (lod.enabled and not templateCustomLod[placement.asset_key])
-                    and Enum.ModelLevelOfDetail.SLIM
-                    or Enum.ModelLevelOfDetail.Disabled
-                pcall(function()
-                    clone.LevelOfDetail = requestedLod
-                end)
+            local hasCustomLod = templateCustomLod[placement.asset_key]
+            local customLodEnabled = environmentLod.enabled and hasCustomLod
+            if hasCustomLod and not customLodEnabled then
+                -- Keep only the highest-quality group when custom LOD is disabled.
+                -- The source template in ServerStorage remains unchanged.
+                for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
+                    local inactive = clone:FindFirstChild(name)
+                    if inactive then inactive:Destroy() end
+                end
             end
+            local requestedLod = customLodEnabled
+                and Enum.ModelLevelOfDetail.Disabled
+                or Enum.ModelLevelOfDetail.SLIM
+            pcall(function()
+                clone.LevelOfDetail = requestedLod
+                clone.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+            end)
         else
             clone.Size = clone.Size * scale
         end
@@ -1805,34 +1813,22 @@ local function placeEnvironmentInstances(data)
         clone:SetAttribute("RBLXTerrainCategory", placement.category)
         clone:SetAttribute("RBLXTerrainBiome", tostring(placement.biome or "UNKNOWN"))
         clone:SetAttribute("RBLXTerrainPlacementId", placement.id)
-        if clone:IsA("Model") and templateCustomLod[placement.asset_key] then
-            if environmentLod.enabled then
-                clone:SetAttribute("RBLXTerrainEnvironmentLODMedium",
-                    tonumber(environmentLod.custom_medium_distance_studs) or 320)
-                clone:SetAttribute("RBLXTerrainEnvironmentLODLow",
-                    tonumber(environmentLod.custom_low_distance_studs) or 900)
-                clone:SetAttribute("RBLXTerrainEnvironmentLODHysteresis",
-                    tonumber(environmentLod.custom_hysteresis_studs) or 40)
-                for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
-                    local group = clone:FindFirstChild(name)
-                    for _, part in ipairs(collectEnvironmentLodParts(group)) do
-                        part.CanCollide = false
-                        part.CanTouch = false
-                        part.CanQuery = false
-                    end
-                end
-                CollectionService:AddTag(clone, "RBLXTerrainEnvironmentLODGroup")
-            else
-                for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
-                    local group = clone:FindFirstChild(name)
-                    for _, part in ipairs(collectEnvironmentLodParts(group)) do
-                        part.Transparency = 1
-                        part.CanCollide = false
-                        part.CanTouch = false
-                        part.CanQuery = false
-                    end
+        if clone:IsA("Model") and templateCustomLod[placement.asset_key] and environmentLod.enabled then
+            clone:SetAttribute("RBLXTerrainEnvironmentLODMedium",
+                tonumber(environmentLod.custom_medium_distance_studs) or 320)
+            clone:SetAttribute("RBLXTerrainEnvironmentLODLow",
+                tonumber(environmentLod.custom_low_distance_studs) or 900)
+            clone:SetAttribute("RBLXTerrainEnvironmentLODHysteresis",
+                tonumber(environmentLod.custom_hysteresis_studs) or 40)
+            for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
+                local group = clone:FindFirstChild(name)
+                for _, part in ipairs(collectEnvironmentLodParts(group)) do
+                    part.CanCollide = false
+                    part.CanTouch = false
+                    part.CanQuery = false
                 end
             end
+            CollectionService:AddTag(clone, "RBLXTerrainEnvironmentLODGroup")
         end
         if placement.ecology then
             clone:SetAttribute("RBLXTerrainAgeYears", placement.ecology.age_years)
@@ -2541,6 +2537,10 @@ local function placeMeshPackage(data)
         chunkModel.Name = string.format("Chunk_%04d", chunk.id)
         chunkModel:SetAttribute("RBLXTerrainGenerated", true)
         chunkModel:SetAttribute("RBLXTerrainChunkId", chunk.id)
+        pcall(function()
+            -- Stream render tiers and collision proxies as one unit.
+            chunkModel.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+        end)
         chunkModel.Parent = packageFolder
         meshWriteCount += 1
 
@@ -2667,15 +2667,13 @@ local function placeMeshPackage(data)
             end
         end
 
-        if manifest.format_version == 1 and manifest.lod.enabled and workspace.StreamingEnabled then
-            pcall(function()
-                chunkModel.LevelOfDetail = Enum.ModelLevelOfDetail.SLIM
-            end)
-        else
-            pcall(function()
-                chunkModel.LevelOfDetail = Enum.ModelLevelOfDetail.Disabled
-            end)
-        end
+        pcall(function()
+            -- Single-tier and legacy chunks use Roblox's distant composite.
+            -- Dynamic v2/v3 chunks use the explicit camera-distance controller.
+            chunkModel.LevelOfDetail = isDynamicPackage
+                and Enum.ModelLevelOfDetail.Disabled
+                or Enum.ModelLevelOfDetail.SLIM
+        end)
         chunkModel:SetAttribute("RBLXTerrainLODTier", isDynamicPackage and -1 or tiers[1])
         placedChunks += 1
         if placedChunks % batchSize == 0 then

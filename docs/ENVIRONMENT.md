@@ -16,7 +16,7 @@ In RBLX Terrain → Environmental Generation, enable Generate Environmental Inst
 | Collision Clearance | Extra separation between estimated circular footprints. |
 | Simulate Ecological Growth | Enables deterministic age, maturity, soil/moisture suitability, drought/fire disturbance, competition, shade, seed dispersal and survival calculations. |
 | Ecological Age | Maximum age-cohort range in simulated years (0–300). |
-| Use Environment LOD | Enables custom client-side LOD for templates that provide all three LOD groups; other templates use native Model SLIM and MeshPart automatic fidelity. |
+| Use Environment LOD | Off by default. When enabled, uses custom client-side LOD for templates that provide all three LOD groups; other templates use native Model SLIM and MeshPart automatic fidelity. When disabled, imported clones keep only LOD0 and use native SLIM/Automatic where supported. |
 | Environment LOD Medium / Low Distance | Camera-distance thresholds for switching from LOD0 to LOD1 and LOD1 to LOD2. |
 | Environment LOD Hysteresis | Distance buffer to prevent rapid tier flicker at thresholds. |
 
@@ -38,7 +38,7 @@ The climate and disturbance factors use seeded biome/species heuristics, not mea
 
 Templates without authored custom LOD groups use Roblox Model.LevelOfDetail = SLIM and MeshPart RenderFidelity = Automatic. SLIM requires Workspace.StreamingEnabled in the experience; it generates distance-scaled composite representations for static Models. Roblox's generated SLIM representation does not provide physics, collision detection or raycasting. Do not use it as gameplay collision or a hitbox. Animated or runtime-mutated models should not use static SLIM. MeshPart automatic fidelity uses Roblox's native distance-based render detail.
 
-Templates may provide three direct child Models named `RBLXTerrainLOD0`, `RBLXTerrainLOD1` and `RBLXTerrainLOD2`. The Studio companion validates the chain, installs a client-side camera-distance controller in the existing `StarterPlayerScripts` container and toggles the three groups with hysteresis. Incomplete chains are rejected before placement. Templates without a custom chain use Roblox Model SLIM and MeshPart Automatic fidelity as the fallback. Custom LOD groups remain present in the DataModel; the controller reduces visible render geometry but does not unload the inactive models. Review streaming and visual quality in a published/play-tested experience.
+Templates may provide three direct child Models named `RBLXTerrainLOD0`, `RBLXTerrainLOD1` and `RBLXTerrainLOD2`. The Studio companion validates the chain. When **Use Environment LOD** is enabled, it installs a client-side camera-distance controller in the existing `StarterPlayerScripts` container and toggles the three groups with hysteresis. The three groups remain resident while the parent model is streamed in. When custom LOD is disabled, only the highest-detail LOD0 group is retained in the placed clone; LOD1 and LOD2 are destroyed from that clone, while the original template in ServerStorage remains intact. In either mode, imported environment Models use `ModelStreamingMode.Atomic`, allowing the entire model to stream together when instance streaming is enabled. Incomplete custom chains are rejected before placement. Templates without a custom chain use Roblox Model SLIM and MeshPart Automatic fidelity. Review streaming and visual quality in a published/play-tested experience.
 
 ## Automatic starter asset generation
 
@@ -62,7 +62,7 @@ The package root contains EnvironmentAssets.json, including each key's category,
 2. In Studio, use Generate procedural environment assets for parametric reference templates, or provide your own direct-child Models/BaseParts named by EnvironmentAssets.json.
 3. Select the six terrain files from one tile folder: Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json. Also select that same folder's Instances.json.
 4. Click Place environment instances. The companion validates the manifest and all referenced templates before modifying Workspace.
-5. Review Workspace/RBLX_Environment/<tile name>. Each tile is a separate undoable operation. For templates with all three custom LOD groups, move the camera past the configured thresholds and verify local tier switching and hysteresis. The controller requires the pre-existing StarterPlayer/StarterPlayerScripts container. Re-import replaces only a folder previously marked as plugin-generated.
+5. Review Workspace/RBLX_Environment/<tile name>. Each tile is a separate undoable operation. With custom LOD enabled, move the camera past the configured thresholds and verify local tier switching and hysteresis. With it disabled, verify each placed custom template keeps only LOD0 while its source template remains unchanged in ServerStorage. Imported Models use atomic streaming; verify the entire model streams in and out together when Workspace.StreamingEnabled is enabled. The controller requires the pre-existing StarterPlayer/StarterPlayerScripts container. Re-import replaces only a folder previously marked as plugin-generated.
 
 The placement stage can run separately from voxel Terrain writing. The native Heightmap/Colormap importer does not read the instance manifest.
 
