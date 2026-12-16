@@ -176,6 +176,8 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     environment_ecology_years: IntProperty(name="Ecological Age (years)", default=30, min=0, max=300)
     environment_lod_enabled: BoolProperty(name="Use Roblox Model LOD", default=True)
     mesh_lod_enabled: BoolProperty(name="Export three mesh LOD tiers", default=True)
+    mesh_texture_asset_id: IntProperty(name="Texture Image Asset ID (0 = none)", default=0, min=0, max=2147483647)
+    mesh_texture_tile_size_studs: FloatProperty(name="Texture Repeat Size (studs)", default=64.0, min=1.0, max=4096.0)
     mesh_collision_enabled: BoolProperty(name="Export watertight volumetric collision", default=True)
     mesh_collision_stride: IntProperty(name="Collision Grid Stride", default=4, min=2, max=8, step=2)
     mesh_collision_voxel_size: IntProperty(name="Collision Volume Voxel Size", default=16, min=8, max=32, step=4)
@@ -1343,6 +1345,12 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     lod = grid_lod_indices(nx, nz, stride)
                     selected_positions = [local_positions[source_index] for source_index in lod["source_indices"]]
                     selected_colors = [colors[source_index] for source_index in lod["source_indices"]]
+                    texture_repeat = float(s.mesh_texture_tile_size_studs)
+                    selected_uvs = [
+                        (world_positions[source_index][0] / texture_repeat,
+                         world_positions[source_index][2] / texture_repeat)
+                        for source_index in lod["source_indices"]
+                    ]
                     if len(lod["triangles"]) > MAX_MESH_TRIANGLES:
                         raise ValueError("%s LOD%d exceeds the %d-triangle limit" % (
                             chunk.name, tier, MAX_MESH_TRIANGLES
@@ -1350,7 +1358,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     filename = "%s_Chunk_%04d_LOD%d.meshbin" % (safe_prefix, index, tier)
                     stats = write_mesh_binary(
                         os.path.join(self.directory, filename),
-                        selected_positions, lod["triangles"], selected_colors
+                        selected_positions, lod["triangles"], selected_colors, selected_uvs
                     )
                     chunk_record["lods"][str(tier)] = {
                         "file": filename,
@@ -1480,12 +1488,13 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 "coordinate_system": "Roblox XYZ studs; Blender X/Z/Y mapped to Roblox X/Y/Z",
                 "binary_format": {
                     "magic": "RBLXMESH",
-                    "version": 1,
+                    "version": 2,
                     "header_bytes": 20,
-                    "vertex_record_bytes": 15,
+                    "vertex_record_bytes": 23,
                     "triangle_record_bytes": 12,
                     "position_encoding": "little-endian float32 local XYZ",
                     "color_encoding": "sRGB uint8 RGB per vertex",
+                    "uv_encoding": "two little-endian float32 world-aligned X/Z coordinates per vertex",
                     "triangle_encoding": "little-endian uint32 zero-based indices; front faces point toward positive Roblox Y",
                 },
                 "limits": {
@@ -1522,7 +1531,10 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 "render": {
                     "fidelity": s.mesh_render_fidelity,
                     "cast_shadows": bool(s.mesh_cast_shadows),
-                    "streaming_model_lod": "Legacy version-1 imports only; version-2 uses custom client camera-distance LOD",
+                    "texture_asset_id": int(s.mesh_texture_asset_id) if int(s.mesh_texture_asset_id) > 0 else None,
+                    "texture_tile_size_studs": float(s.mesh_texture_tile_size_studs),
+                    "uv_projection": "world-aligned X/Z planar projection",
+                    "streaming_model_lod": "Atomic model streaming with engine SLIM when place streaming is enabled",
                 },
                 "chunk_count": len(package_chunks),
                 "chunks": package_chunks,
