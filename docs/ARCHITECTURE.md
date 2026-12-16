@@ -12,7 +12,7 @@ RBLX Terrain Studio separates the procedural field, Blender authoring, Roblox pa
 - `rblxterrain/roblox_package.py`: 4-stud sample generation, balanced tiling, material maps, raw streams, JSON metadata and Studio instructions.
 - `rblxterrain/mesh_chunks.py`: crack-free regular-grid chunk planning and Roblox mesh preflight metrics.
 - `rblxterrain/export.py`: streaming, stdlib PNG and raw binary writers.
-- `operators.py`, `preview_ops.py` and `ui.py`: Blender properties, generation, painting, mesh splitting, preflight, Roblox export, stepped 4-stud preview, slope visualization and character scale reference.
+- `operators.py`, `preview_ops.py`, `shaping_ops.py` and `ui.py`: Blender properties, generation, painting, mesh splitting, preflight, Roblox export, stepped 4-stud preview, slope visualization and character scale reference.
 - `blender_compat.py`: the only location for Blender version checks and small API adapters.
 
 The procedural engine does not require `bpy`. NumPy is used by the fast Blender path when available; the pure-Python generator remains available for standalone tests and portability.
@@ -36,6 +36,10 @@ Blender coordinates map to Roblox as follows:
 | Z | Y |
 
 Heightmap rows are emitted north-to-south (positive Z to negative Z); columns run negative X to positive X.
+
+## Site shaping
+
+`shaping_ops.py` applies building-pad flattening directly to regular-grid mesh vertices, preserving the delta against `RBLX_BaseElevation` for later regeneration. It also styles existing Blender Bezier/Poly curves as road or river guides and conforms their control points to bilinearly sampled terrain height. These are editable curve guides and do not yet perform physical road cut/fill or channel carving.
 
 ## Preview and analysis
 
