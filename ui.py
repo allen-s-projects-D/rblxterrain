@@ -15,7 +15,7 @@ class RBLX_PT_terrain(bpy.types.Panel):
         box=layout.box(); box.label(text="World Dimensions",icon="WORLD")
         row=box.row(align=True); row.prop(s,"width"); row.prop(s,"depth")
         box.prop(s,"world_span"); row=box.row(align=True); row.prop(s,"origin_x"); row.prop(s,"origin_y")
-        box.prop(s,"height"); box.prop(s,"resolution"); box.prop(s,"seed")
+        box.prop(s,"height"); box.prop(s,"sea_level_y"); box.prop(s,"resolution"); box.prop(s,"seed")
         box=layout.box(); box.label(text="Landmass & Climate",icon="IMAGE_DATA")
         box.prop(s,"region_profile"); box.prop(s,"biome"); box.prop(s,"landmass"); box.prop(s,"continent_scale")
         box.prop(s,"continent_power"); box.prop(s,"coastal_shelf"); box.prop(s,"edge_falloff")
@@ -31,11 +31,14 @@ class RBLX_PT_terrain(bpy.types.Panel):
         col.prop(s,"erosion_capacity"); col.prop(s,"erosion_deposition")
         col.separator(); col.prop(s,"river_strength"); col.prop(s,"river_threshold")
         col.separator(); col.prop(s,"thermal_iterations"); col.prop(s,"thermal_talus"); col.prop(s,"thermal_strength")
-        box=layout.box(); box.label(text="Output",icon="EXPORT")
+        box=layout.box(); box.label(text="Output & Roblox Export",icon="EXPORT")
         box.prop(s,"output_name"); box.prop(s,"smooth_shading")
+        box.prop(s,"tile_size_studs"); box.prop(s,"palette_file")
+        box.prop(s,"package_directory")
         box.operator("rblx_terrain.generate",icon="MESH_GRID")
-        box.operator("rblx_terrain.export_heightmap",icon="IMAGE")
-        layout.label(text="Heightmap values are normalized to 16-bit.",icon="INFO")
+        box.operator("rblx_terrain.export_roblox_package",icon="EXPORT")
+        box.operator("rblx_terrain.export_heightmap",text="Export Preview Heightmap",icon="IMAGE")
+        layout.label(text="Production export: 4 studs/pixel, 4096px max per tile.",icon="INFO")
 
 def register():
     for cls in CLASSES + (RBLX_PT_terrain,):
