@@ -134,6 +134,14 @@ class MultiTileShapingTests(unittest.TestCase):
         )
         self.assertLess(ridge[4][4], 30.0)
 
+    def test_deformation_brush_rejects_non_finite_center(self):
+        grid = flat_grid(5, 5)
+        with self.assertRaisesRegex(ValueError, "Brush center X must be finite"):
+            apply_terrain_brush(
+                grid, 0, 0, 1, 1, float("nan"), 2, 2, 1,
+                mode="RAISE",
+            )
+
     def test_slope_grid_uses_world_sample_spacing(self):
         grid = [[float(z * 2) for _ in range(3)] for z in range(3)]
         slopes = compute_slope_grid(grid, spacing_x=1.0, spacing_y=2.0)
