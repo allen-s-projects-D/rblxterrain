@@ -36,6 +36,50 @@ def _feature_rng(seed, origin_x, origin_z, width, depth):
     return random.Random(mixed)
 
 
+def clip_cave_segments_to_rect(segments, minimum_x, minimum_z, maximum_x, maximum_z):
+    """Clip 3D cave centerline segments to an X/Z rectangle, preserving interpolated Y."""
+    x0, z0, x1, z1 = map(float, (minimum_x, minimum_z, maximum_x, maximum_z))
+    if not all(math.isfinite(value) for value in (x0, z0, x1, z1)) or x1 <= x0 or z1 <= z0:
+        raise ValueError("Cave clipping bounds must be finite positive extents")
+    clipped = []
+    for segment in segments or []:
+        start = tuple(float(value) for value in segment.get("start", ()))
+        end = tuple(float(value) for value in segment.get("end", ()))
+        radius = float(segment.get("radius", 0.0))
+        if len(start) != 3 or len(end) != 3 or radius <= 0.0:
+            raise ValueError("Manual cave segments need finite XYZ endpoints and a positive radius")
+        if not all(math.isfinite(value) for value in (*start, *end, radius)):
+            raise ValueError("Manual cave segment contains a non-finite value")
+        # Liang-Barsky clipping in the horizontal X/Z plane.
+        dx, dz = end[0] - start[0], end[2] - start[2]
+        low, high = 0.0, 1.0
+        for p, q in ((-dx, start[0] - x0), (dx, x1 - start[0]),
+                     (-dz, start[2] - z0), (dz, z1 - start[2])):
+            if abs(p) <= 1e-12:
+                if q < 0.0:
+                    low, high = 1.0, 0.0
+                    break
+                continue
+            amount = q / p
+            if p < 0.0:
+                low = max(low, amount)
+            else:
+                high = min(high, amount)
+            if low > high:
+                break
+        if low > high:
+            continue
+        clipped_start = [start[i] + (end[i] - start[i]) * low for i in range(3)]
+        clipped_end = [start[i] + (end[i] - start[i]) * high for i in range(3)]
+        if sum((clipped_end[i] - clipped_start[i]) ** 2 for i in range(3)) <= 1e-8:
+            continue
+        value = dict(segment)
+        value["start"] = clipped_start
+        value["end"] = clipped_end
+        clipped.append(value)
+    return clipped
+
+
 def build_geology_features(
     height_grid,
     slope_grid,
