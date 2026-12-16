@@ -7,7 +7,7 @@ from dataclasses import replace
 
 from .engine import generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion
 from .hydrology import apply_river_carving
-from .materials import load_palette, classify_material_grid
+from .materials import load_palette
 from .export import (
     write_heightmap_png, write_material_colormap_from_fields,
     write_roblox_studio_instructions, write_heightmap_metadata, write_colormap_png
@@ -63,7 +63,9 @@ def _apply_export_erosion(grid, cfg):
         apply_thermal_erosion(grid, cfg.thermal_iterations, cfg.thermal_talus, cfg.thermal_strength)
     # D8 accumulation can be expensive but remains independently configurable.
     if getattr(cfg, "river_strength", 0.0):
-        apply_river_carving(grid, cfg.river_strength, getattr(cfg, "river_threshold", 0.002))
+        cell_count = len(grid) * (len(grid[0]) if len(grid) else 0)
+        if cell_count <= 1000000:
+            apply_river_carving(grid, cfg.river_strength, getattr(cfg, "river_threshold", 0.002))
 
 def _validate_export_dimensions(width_studs, depth_studs, tile_size_studs):
     for label, value in (("width", width_studs), ("depth", depth_studs), ("tile size", tile_size_studs)):
@@ -120,17 +122,34 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
     os.makedirs(output_dir, exist_ok=True)
     world_min_x = cfg.origin_x - cfg.width * 0.5
     world_min_z = cfg.origin_y - cfg.depth * 0.5
-    rows = int(math.ceil(cfg.depth / float(tile_size_studs)))
-    cols = int(math.ceil(cfg.width / float(tile_size_studs)))
+    max_pixels = tile_size_studs // STUDS_PER_PIXEL
+    total_pixels_x = int(cfg.width // STUDS_PER_PIXEL)
+    total_pixels_z = int(cfg.depth // STUDS_PER_PIXEL)
+    cols = int(math.ceil(total_pixels_x / float(max_pixels)))
+    rows = int(math.ceil(total_pixels_z / float(max_pixels)))
+    base_w, extra_w = divmod(total_pixels_x, cols)
+    base_d, extra_d = divmod(total_pixels_z, rows)
+    tile_widths = [(base_w + (1 if col < extra_w else 0)) * STUDS_PER_PIXEL for col in range(cols)]
+    tile_depths = [(base_d + (1 if row < extra_d else 0)) * STUDS_PER_PIXEL for row in range(rows)]
+    x_offsets = []
+    cursor = world_min_x
+    for tile_width_value in tile_widths:
+        x_offsets.append(cursor)
+        cursor += tile_width_value
+    z_offsets = []
+    cursor = world_min_z
+    for tile_depth_value in tile_depths:
+        z_offsets.append(cursor)
+        cursor += tile_depth_value
     tiles = []
     total = rows * cols
     completed = 0
     for row in range(rows):
-        tile_z0 = world_min_z + row * tile_size_studs
-        tile_depth = min(tile_size_studs, cfg.depth - row * tile_size_studs)
+        tile_z0 = z_offsets[row]
+        tile_depth = tile_depths[row]
         for col in range(cols):
-            tile_x0 = world_min_x + col * tile_size_studs
-            tile_width = min(tile_size_studs, cfg.width - col * tile_size_studs)
+            tile_x0 = x_offsets[col]
+            tile_width = tile_widths[col]
             if tile_width % STUDS_PER_PIXEL or tile_depth % STUDS_PER_PIXEL:
                 raise ValueError("Every tile dimension must align to the 4-stud terrain voxel grid")
             pixel_width = int(tile_width // STUDS_PER_PIXEL)
@@ -167,7 +186,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
             write_heightmap_metadata(
                 height_path, grid, tile_width, tile_depth, cfg.height, cfg.seed,
                 cfg.world_span, center_x, center_z, sea_level_y,
-                sea_level_y, sea_level_y + cfg.height
+                sea_level_y, sea_level_y + cfg.height,
+                value_scale=cfg.height, value_offset=sea_level_y
             )
             # Store the exact palette snapshot with each tile so later edits do not
             # silently change the meaning of previously exported colors.
