@@ -254,3 +254,20 @@ def write_material_raw24_from_fields(path, height_grid, slope_grid, palette):
                     name = classify_material_name(float(hrow[x]), float(srow[x]), palette["rules"])
                     raw.extend(colors.get(name, colors[fallback]))
                 stream.write(raw)
+
+
+def write_material_raw24_grid(path, material_grid, palette):
+    """Write raw RGB triplets from explicit palette material names."""
+    colors = {entry["name"]: bytes(entry["rgb"]) for entry in palette["materials"]}
+    height = len(material_grid)
+    width = len(material_grid[0]) if height else 0
+    if width < 2 or height < 2:
+        raise ValueError("Raw material grid must be at least 2x2")
+    with open(path, "wb") as stream:
+        for row in reversed(material_grid):
+            raw = bytearray()
+            for name in row:
+                if name not in colors:
+                    raise ValueError("Material has no RGB key in palette: " + str(name))
+                raw.extend(colors[name])
+            stream.write(raw)
