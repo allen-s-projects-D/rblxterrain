@@ -38,7 +38,7 @@ class TerrainEngineTests(unittest.TestCase):
             write_heightmap_png(path,grid)
             with open(path,"rb") as f: data=f.read()
             self.assertEqual(data[:8],b"\x89PNG\r\n\x1a\n")
-            self.assertEqual(int.from_bytes(data[24:26],"big"),16)
+            self.assertEqual(data[24],16)
             sidecar=write_heightmap_metadata(path,grid,1024,2048,500,42)
             self.assertTrue(os.path.exists(sidecar))
             with open(sidecar,encoding="utf-8") as f: metadata=f.read()
