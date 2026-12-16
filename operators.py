@@ -202,6 +202,7 @@ class RBLX_OT_generate(bpy.types.Operator):
         # between current vertex Z and that attribute is the user's persistent edit.
         existing = bpy.data.objects.get(s.output_name)
         sculpt_delta = None
+        previous_paint_grid = None
         if existing and existing.type == "MESH":
             old_nx = int(existing.get("rblxterrain_resolution", 0))
             old_nz = int(existing.get("rblxterrain_resolution_z", old_nx))
@@ -212,6 +213,7 @@ class RBLX_OT_generate(bpy.types.Operator):
                 abs(float(existing.get("rblxterrain_origin_y_studs", 1e30)) - s.origin_y) < 1e-4
             )
             if compatible_region and old_nx > 1 and old_nz > 1:
+                previous_paint_grid = _capture_vertex_paint_grid(existing, old_nx, old_nz)
                 # Prefer edited chunk meshes when the user sculpted after splitting.
                 chunk_collection = bpy.data.collections.get(existing.name + "_RobloxChunks")
                 if chunk_collection:
@@ -348,9 +350,18 @@ class RBLX_OT_generate(bpy.types.Operator):
                 gx = (right-left) / (dx * (2 if 0 < x < n-1 else 1))
                 gy = (up-down) / (dy * (2 if 0 < y < n-1 else 1))
                 slopes.append(min(1.0, math.atan(math.sqrt(gx*gx+gy*gy)) / (math.pi*0.5)))
+        slope_grid = [slopes[row * n:(row + 1) * n] for row in range(n)]
+        palette = _palette_for_settings(s)
+        automatic_paint = _automatic_paint_colors(grid, slope_grid, palette)
+        if previous_paint_grid is not None:
+            paint_colors = resample_color_grid(previous_paint_grid, n, n)
+        else:
+            paint_colors = automatic_paint
         create_point_float_attribute(mesh, "RBLX_Elevation", elevations)
         create_point_float_attribute(mesh, "RBLX_BaseElevation", base_elevations)
         create_point_float_attribute(mesh, "RBLX_Slope", slopes)
+        create_point_color_attribute(mesh, "RBLX_MaterialPaint", _flat_rgba(paint_colors))
+        mesh.color_attributes.active_color = mesh.color_attributes.get("RBLX_MaterialPaint")
         bpy.ops.object.select_all(action="DESELECT")
         obj.select_set(True)
         context.view_layer.objects.active = obj
