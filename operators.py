@@ -146,6 +146,16 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     cave_radius_studs: FloatProperty(name="Cave Radius (studs)", default=12.0, min=4.0, max=64.0)
     overhang_density: FloatProperty(name="Overhang Density", default=0.22, min=0.0, max=1.0)
     overhang_length_studs: FloatProperty(name="Overhang Length (studs)", default=48.0, min=8.0, max=128.0)
+    environment_enabled: BoolProperty(name="Generate Environmental Instances", default=True)
+    tree_density: FloatProperty(name="Tree Density", default=0.12, min=0.0, max=0.45)
+    rock_density: FloatProperty(name="Rock Density", default=0.055, min=0.0, max=0.45)
+    vegetation_density: FloatProperty(name="Ground Vegetation Density", default=0.012, min=0.0, max=0.25)
+    tree_spacing_studs: FloatProperty(name="Tree Scatter Spacing", default=88.0, min=16.0, max=512.0)
+    rock_spacing_studs: FloatProperty(name="Rock Scatter Spacing", default=64.0, min=16.0, max=512.0)
+    vegetation_spacing_studs: FloatProperty(name="Vegetation Scatter Spacing", default=28.0, min=8.0, max=256.0)
+    environment_min_scale: FloatProperty(name="Minimum Instance Scale", default=0.78, min=0.25, max=2.5)
+    environment_max_scale: FloatProperty(name="Maximum Instance Scale", default=1.28, min=0.25, max=2.5)
+    environment_max_instances_per_tile: IntProperty(name="Maximum Instances per Tile (0 = unlimited)", default=12000, min=0, max=50000)
     thermal_iterations: IntProperty(name="Thermal Passes", default=0, min=0, max=100)
     thermal_talus: FloatProperty(name="Talus Threshold", default=0.035, min=0, max=0.5)
     thermal_strength: FloatProperty(name="Thermal Strength", default=0.18, min=0, max=1)
@@ -764,6 +774,16 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     overhang_length_studs=s.overhang_length_studs,
                     topsoil_depth_studs=s.topsoil_depth_studs,
                     subsoil_depth_studs=s.subsoil_depth_studs,
+                    environment_enabled=s.environment_enabled,
+                    tree_density=s.tree_density,
+                    rock_density=s.rock_density,
+                    vegetation_density=s.vegetation_density,
+                    tree_spacing_studs=s.tree_spacing_studs,
+                    rock_spacing_studs=s.rock_spacing_studs,
+                    vegetation_spacing_studs=s.vegetation_spacing_studs,
+                    environment_min_scale=s.environment_min_scale,
+                    environment_max_scale=s.environment_max_scale,
+                    environment_max_instances_per_tile=s.environment_max_instances_per_tile,
                 )
                 s.package_directory = self.directory
                 self.report({"INFO"}, "Exported %s Roblox terrain tiles to %s" % (
