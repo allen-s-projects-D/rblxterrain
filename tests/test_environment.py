@@ -36,7 +36,8 @@ def scatter(height, slope, biome, width, depth, origin_x, origin_z,
         vertical_range_studs=900.0, sea_level_y=12.0, seed=42,
         sample_width_studs=sample_width, sample_depth_studs=sample_depth,
         interaction_buffer_studs=64.0, collision_enabled=True,
-        ecology_enabled=True, ecology_years=30, lod_enabled=True,
+        ecology_enabled=options.pop("ecology_enabled", True),
+        ecology_years=options.pop("ecology_years", 30), lod_enabled=True,
         tree_density=1.0, rock_density=0.55, vegetation_density=0.3,
         tree_spacing_studs=16.0, rock_spacing_studs=12.0,
         vegetation_spacing_studs=8.0,
@@ -155,6 +156,61 @@ class EnvironmentalGenerationTests(unittest.TestCase):
                 sample_width_studs=256, sample_depth_studs=256,
                 max_instances_per_tile=50001,
             )
+
+    def test_climate_fire_and_seed_dispersal_are_deterministic(self):
+        height, slope, biome = sample_fields(0, 0, 224, 224, 56, 56)
+        options = {
+            "ecology_years": 100,
+            "soil_fertility": 0.9,
+            "seasonal_climate_variability": 0.8,
+            "fire_return_interval_years": 0,
+            "seed_dispersal_probability": 1.0,
+            "seed_dispersal_distance_studs": 48.0,
+            "max_seedlings_per_tile": 100,
+        }
+        first = scatter(height, slope, biome, 64, 64, 0, 0, 224, 224, **options)
+        second = scatter(height, slope, biome, 64, 64, 0, 0, 224, 224, **options)
+        self.assertEqual(first, second)
+        seedlings = [
+            item for item in first["instances"]
+            if item["category"] == "tree" and item["ecology"].get("seedling")
+        ]
+        self.assertGreater(len(seedlings), 0)
+        self.assertTrue(all(item["ecology"]["age_years"] <= 4 for item in seedlings))
+        self.assertTrue(all(not item["ecology"]["fire_event"] for item in first["instances"]))
+        for item in first["instances"]:
+            self.assertIn("soil_nutrient", item["ecology"])
+            self.assertIn("water_availability", item["ecology"])
+            self.assertIn("drought_stress", item["ecology"])
+
+    def test_soil_fertility_changes_growth_without_changing_candidate_identity(self):
+        height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
+        poor = scatter(
+            height, slope, biome, 32, 32, 0, 0, 192, 192,
+            ecology_years=80, soil_fertility=0.2, seed_dispersal_enabled=False,
+        )
+        fertile = scatter(
+            height, slope, biome, 32, 32, 0, 0, 192, 192,
+            ecology_years=80, soil_fertility=0.95, seed_dispersal_enabled=False,
+        )
+        poor_by_id = {item["id"]: item for item in poor["instances"]}
+        fertile_by_id = {item["id"]: item for item in fertile["instances"]}
+        shared = set(poor_by_id) & set(fertile_by_id)
+        self.assertTrue(shared)
+        self.assertTrue(any(
+            poor_by_id[key]["ecology"]["biomass"] != fertile_by_id[key]["ecology"]["biomass"]
+            for key in shared
+        ))
+
+    def test_fire_return_interval_zero_disables_fire_events(self):
+        height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
+        manifest = scatter(
+            height, slope, biome, 32, 32, 0, 0, 192, 192,
+            ecology_years=100, fire_return_interval_years=0,
+            seed_dispersal_enabled=False,
+        )
+        self.assertTrue(manifest["instances"])
+        self.assertTrue(all(not item["ecology"]["fire_event"] for item in manifest["instances"]))
 
     def test_asset_catalog_lists_all_template_keys(self):
         catalog = asset_catalog_manifest()
