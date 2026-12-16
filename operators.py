@@ -134,69 +134,119 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
     """Read a master terrain or its chunk meshes into a continuous RGBA paint grid."""
     if source is None or source.type != "MESH" or samples_x < 2 or samples_z < 2:
         return None
-    values = [[[0.0, 0.0, 0.0, 0.0] for _ in range(samples_x)] for _ in range(samples_z)]
-    counts = [[0 for _ in range(samples_x)] for _ in range(samples_z)]
     collection = bpy.data.collections.get(source.name + "_RobloxChunks")
     candidates = list(collection.objects) if collection else [source]
-    for obj in candidates:
-        if obj.type != "MESH":
-            continue
-        attr = obj.data.attributes.get("RBLX_MaterialPaint")
-        if attr is None or attr.domain != "POINT" or attr.data_type != "FLOAT_COLOR":
-            continue
-        if obj is source:
-            nx = samples_x
-            nz = samples_z
-            x_start = z_start = 0
-        else:
-            nx = int(obj.get("rblxterrain_chunk_samples_x", 0))
-            nz = int(obj.get("rblxterrain_chunk_samples_z", 0))
-            x_start = int(obj.get("rblxterrain_chunk_x_vertex_start", -1))
-            z_start = int(obj.get("rblxterrain_chunk_z_vertex_start", -1))
-        if nx < 2 or nz < 2 or x_start < 0 or z_start < 0 or len(obj.data.vertices) != nx * nz:
-            continue
-        for z in range(nz):
-            global_z = z_start + z
-            if global_z >= samples_z:
+    try:
+        import numpy as np
+        values = np.zeros((samples_z, samples_x, 4), dtype=np.float32)
+        counts = np.zeros((samples_z, samples_x), dtype=np.uint8)
+        for obj in candidates:
+            if obj.type != "MESH":
                 continue
-            for x in range(nx):
-                global_x = x_start + x
-                if global_x >= samples_x:
-                    continue
-                color = attr.data[z * nx + x].color
-                slot = values[global_z][global_x]
-                for channel in range(4):
-                    slot[channel] += float(color[channel])
-                counts[global_z][global_x] += 1
-    if not any(count for row in counts for count in row):
-        return None
-    result = []
-    for z in range(samples_z):
-        row = []
-        for x in range(samples_x):
-            count = counts[z][x]
-            if count:
-                row.append(tuple(channel / count for channel in values[z][x]))
+            attr = obj.data.attributes.get("RBLX_MaterialPaint")
+            if attr is None or attr.domain != "POINT" or attr.data_type != "FLOAT_COLOR":
+                continue
+            if obj is source:
+                nx, nz = samples_x, samples_z
+                x_start = z_start = 0
             else:
-                row.append((0.0, 0.0, 0.0, 1.0))
-        result.append(row)
-    return result
+                nx = int(obj.get("rblxterrain_chunk_samples_x", 0))
+                nz = int(obj.get("rblxterrain_chunk_samples_z", 0))
+                x_start = int(obj.get("rblxterrain_chunk_x_vertex_start", -1))
+                z_start = int(obj.get("rblxterrain_chunk_z_vertex_start", -1))
+            if (nx < 2 or nz < 2 or x_start < 0 or z_start < 0 or
+                    x_start + nx > samples_x or z_start + nz > samples_z or
+                    len(obj.data.vertices) != nx * nz or len(attr.data) != nx * nz):
+                continue
+            flat = np.empty(nx * nz * 4, dtype=np.float32)
+            attr.data.foreach_get("color", flat)
+            block = flat.reshape((nz, nx, 4))
+            values[z_start:z_start+nz, x_start:x_start+nx, :] += block
+            counts[z_start:z_start+nz, x_start:x_start+nx] += 1
+        if not counts.any():
+            return None
+        divisor = counts[:, :, None]
+        np.divide(values, divisor, out=values, where=divisor > 0)
+        missing = counts == 0
+        values[missing] = (0.0, 0.0, 0.0, 1.0)
+        return values
+    except ImportError:
+        values = [[[0.0, 0.0, 0.0, 0.0] for _ in range(samples_x)] for _ in range(samples_z)]
+        counts = [[0 for _ in range(samples_x)] for _ in range(samples_z)]
+        for obj in candidates:
+            if obj.type != "MESH":
+                continue
+            attr = obj.data.attributes.get("RBLX_MaterialPaint")
+            if attr is None or attr.domain != "POINT" or attr.data_type != "FLOAT_COLOR":
+                continue
+            if obj is source:
+                nx, nz, x_start, z_start = samples_x, samples_z, 0, 0
+            else:
+                nx = int(obj.get("rblxterrain_chunk_samples_x", 0))
+                nz = int(obj.get("rblxterrain_chunk_samples_z", 0))
+                x_start = int(obj.get("rblxterrain_chunk_x_vertex_start", -1))
+                z_start = int(obj.get("rblxterrain_chunk_z_vertex_start", -1))
+            if nx < 2 or nz < 2 or x_start < 0 or z_start < 0 or len(obj.data.vertices) != nx * nz:
+                continue
+            for z in range(nz):
+                global_z = z_start + z
+                if global_z >= samples_z:
+                    continue
+                for x in range(nx):
+                    global_x = x_start + x
+                    if global_x >= samples_x:
+                        continue
+                    color = attr.data[z * nx + x].color
+                    slot = values[global_z][global_x]
+                    for channel in range(4):
+                        slot[channel] += float(color[channel])
+                    counts[global_z][global_x] += 1
+        if not any(count for row in counts for count in row):
+            return None
+        return [
+            [tuple(channel / counts[z][x] for channel in range(4)) if counts[z][x] else (0.0,0.0,0.0,1.0)
+             for x in range(samples_x)]
+            for z in range(samples_z)
+        ]
+
 
 def _automatic_paint_colors(height_grid, slope_grid, palette):
     materials = {entry["name"]: palette_color_linear(entry) for entry in palette["materials"]}
     fallback = materials.get("Grass") or materials.get("Ground") or next(iter(materials.values()))
-    result = []
-    for y, row in enumerate(height_grid):
-        out_row = []
-        for x, height in enumerate(row):
-            name = classify_material_name(float(height), float(slope_grid[y][x]), palette["rules"])
-            rgb = materials.get(name, fallback)
-            out_row.append((rgb[0], rgb[1], rgb[2], 1.0))
-        result.append(out_row)
-    return result
+    try:
+        import numpy as np
+        heights = np.asarray(height_grid, dtype=np.float32)
+        slopes = np.asarray(slope_grid, dtype=np.float32)
+        rgba = np.empty((heights.shape[0], heights.shape[1], 4), dtype=np.float32)
+        rgba[:] = (fallback[0], fallback[1], fallback[2], 1.0)
+        rules = palette["rules"]
+        def assign(mask, name):
+            color = materials.get(name, fallback)
+            rgba[mask] = (color[0], color[1], color[2], 1.0)
+        assign(heights <= float(rules.get("sand_below", 0.10)), "Sand")
+        assign(heights >= float(rules.get("rock_height_above", 0.70)), "Basalt")
+        assign(slopes >= float(rules.get("rock_slope_above", 0.56)), "Rock")
+        assign(heights >= float(rules.get("snow_above", 0.84)), "Snow")
+        assign(heights <= float(rules.get("water_below", -1.0)), "Water")
+        return rgba
+    except ImportError:
+        result = []
+        for y, row in enumerate(height_grid):
+            out_row = []
+            for x, height in enumerate(row):
+                name = classify_material_name(float(height), float(slope_grid[y][x]), palette["rules"])
+                rgb = materials.get(name, fallback)
+                out_row.append((rgb[0], rgb[1], rgb[2], 1.0))
+            result.append(out_row)
+        return result
+
 
 def _flat_rgba(color_grid):
-    return [channel for row in color_grid for color in row for channel in color]
+    try:
+        import numpy as np
+        return np.ascontiguousarray(np.asarray(color_grid, dtype=np.float32).reshape((-1, 4)))
+    except ImportError:
+        return [channel for row in color_grid for color in row for channel in color]
 
 class RBLX_OT_generate(bpy.types.Operator):
     bl_idname = "rblx_terrain.generate"
