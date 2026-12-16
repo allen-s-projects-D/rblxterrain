@@ -515,6 +515,8 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
             self.report({"ERROR"}, "Select a generated RBLX terrain mesh")
             return {"CANCELLED"}
         try:
+            if len(source.data.materials) > 1:
+                raise ValueError("Reduce the source mesh to one material slot before chunking; retain biome detail in RBLX_MaterialPaint")
             nx = int(source.get("rblxterrain_resolution", 0))
             nz = int(source.get("rblxterrain_resolution_z", nx))
             width = float(source.get("rblxterrain_width_studs", 0))
@@ -607,7 +609,7 @@ class RBLX_OT_preflight(bpy.types.Operator):
         for obj in objects:
             metrics = preflight_mesh_metrics(
                 obj.name, obj.dimensions, triangle_count(obj.data),
-                len(obj.data.materials), obj.scale, obj.rotation_euler
+                len(obj.data.materials), obj.scale, obj.matrix_basis.to_quaternion().to_euler()
             )
             errors.extend("%s: %s" % (obj.name, item) for item in metrics["errors"])
             warnings.extend("%s: %s" % (obj.name, item) for item in metrics["warnings"])
@@ -621,6 +623,29 @@ class RBLX_OT_preflight(bpy.types.Operator):
             paint_attr = obj.data.attributes.get("RBLX_MaterialPaint")
             if paint_attr is not None and (paint_attr.domain != "POINT" or paint_attr.data_type != "FLOAT_COLOR"):
                 errors.append("%s: RBLX_MaterialPaint has an unsupported attribute type" % obj.name)
+            elif paint_attr is not None:
+                palette_colors = [
+                    palette_color_linear(entry)
+                    for entry in palette["materials"]
+                    if entry["name"] != "Air"
+                ]
+                step = max(1, len(paint_attr.data) // 50000)
+                distant_colors = 0
+                sampled = 0
+                for index in range(0, len(paint_attr.data), step):
+                    color = paint_attr.data[index].color
+                    nearest = min(
+                        sum((float(color[channel]) - candidate[channel]) ** 2 for channel in range(3))
+                        for candidate in palette_colors
+                    )
+                    sampled += 1
+                    if nearest > 0.12 * 0.12:
+                        distant_colors += 1
+                if distant_colors:
+                    warnings.append(
+                        "%s: %d/%d sampled paint vertices are not close to a palette color; export will quantize them to the nearest key"
+                        % (obj.name, distant_colors, sampled)
+                    )
         if errors:
             self.report({"ERROR"}, "Roblox preflight failed: %d error(s), %d warning(s)" % (len(errors), len(warnings)))
             print("RBLX Terrain Studio preflight errors:", *errors, sep="\\n- ")
