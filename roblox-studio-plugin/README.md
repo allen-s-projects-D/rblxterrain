@@ -33,7 +33,7 @@ For direct voxel import, click **Write voxel Terrain**. The plugin caches each s
 
 ## Environmental instance placement
 
-In the companion, click Generate procedural environment assets to create missing parametric reference Models for the 17 catalog keys under ServerStorage/RBLXTerrainAssets. Existing custom templates are preserved. Generated reference assets include the three custom LOD groups `RBLXTerrainLOD0/1/2`; replace the reference geometry with authored meshes when production art is ready. For custom templates, enable Archivable and set each pivot at its base contact point. See docs/ENVIRONMENT.md. Select the six terrain files plus the matching Instances.json, then click Place environment instances.
+In the companion, click Generate procedural environment assets to create missing parametric reference Models for the 17 catalog keys under ServerStorage/RBLXTerrainAssets. All existing templates are preserved, including reference models from earlier versions. Newly generated reference assets include the three custom LOD groups `RBLXTerrainLOD0/1/2`; older templates without those groups continue to use the native SLIM/Automatic fallback. To regenerate a reference key with the new LOD groups, explicitly rename or delete its existing template first. Replace reference geometry with authored meshes when production art is ready. For custom templates, enable Archivable and set each pivot at its base contact point. See docs/ENVIRONMENT.md. Select the six terrain files plus the matching Instances.json, then click Place environment instances.
 
 ## Capabilities
 

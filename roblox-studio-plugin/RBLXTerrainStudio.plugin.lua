@@ -2935,12 +2935,6 @@ local function generateMissingStarterAssets()
         end
         for assetKey, preset in pairs(STARTER_ASSET_PRESETS) do
             local existing = assetFolder:FindFirstChild(assetKey)
-            if existing and existing:GetAttribute("RBLXTerrainGeneratedAsset") == true and
-                (tonumber(existing:GetAttribute("RBLXTerrainAssetVersion")) or 0) < 2 then
-                existing:Destroy()
-                existing = nil
-                writes += 1
-            end
             if existing then
                 skipped += 1
             else

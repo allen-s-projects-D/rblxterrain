@@ -44,7 +44,7 @@ Templates may provide three direct child Models named `RBLXTerrainLOD0`, `RBLXTe
 
 In the Studio companion, click Generate procedural environment assets. It creates parametric reference Model templates for all 17 catalog keys under ServerStorage/RBLXTerrainAssets: five trees, four rocks and eight vegetation clumps. Each model has a ground-contact pivot, material/color variation, anchored parts, a collision-radius attribute and three custom LOD groups. The operation is undoable.
 
-The generator preserves custom Models/BaseParts. It upgrades only reference assets that it previously generated when their generator-version marker is older. These reference assets are not artist-authored production art: replace their geometry with custom meshes, authored textures or a more detailed LOD chain when needed. Keep local +Y as up and the pivot at the ground contact point. Custom LOD templates must contain the three named child Models; each group must contain at least one BasePart.
+The generator never overwrites any existing Model/BasePart, including reference models created by earlier versions. Older templates without the custom LOD groups continue to use the native SLIM/Automatic fallback. To regenerate a reference key with the current three-tier layout, explicitly rename or remove that key's prior generated template first. Generated reference assets are not artist-authored production art: replace their geometry with custom meshes, authored textures or a more detailed LOD chain when needed. Keep local +Y as up and the pivot at the ground contact point. Custom LOD templates must contain the three named child Models; each group must contain at least one BasePart.
 
 ## Package and asset contract
 
