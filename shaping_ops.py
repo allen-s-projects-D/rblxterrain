@@ -224,8 +224,9 @@ class RBLX_OT_conform_curve_to_terrain(bpy.types.Operator):
         return {"FINISHED"}
 
 
+from .advanced_shaping_ops import CLASSES as ADVANCED_SHAPING_CLASSES
+
 CLASSES = (
-    RBLX_OT_flatten_building_pad,
     RBLX_OT_style_terrain_curve,
-    RBLX_OT_conform_curve_to_terrain
-)
+    RBLX_OT_conform_curve_to_terrain,
+) + ADVANCED_SHAPING_CLASSES
