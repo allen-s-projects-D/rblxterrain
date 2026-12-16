@@ -256,6 +256,7 @@ def write_orientation_test(output_dir, palette):
 def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_level_y=0.0,
                         palette_path=None, progress=None, include_orientation_test=True,
                         painted_material_grid=None, sculpt_delta_grid=None,
+                        biome_override_grid=None, biome_override_strength_grid=None,
                         biome_temperature_offset=0.0, biome_moisture_offset=0.0,
                         cave_count=2, cave_radius_studs=12.0, overhang_density=0.22,
                         overhang_length_studs=48.0, topsoil_depth_studs=8.0,
@@ -380,6 +381,38 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
             slope = _crop_halo(slope_halo, halo_padding_pixels)
             # Compute climate on the same expanded halo used for collision and
             # ecology so neighboring partitions see the same biome fields.
+            tile_biome_override, tile_biome_strength = None, None
+            if biome_override_grid is not None:
+                source_rows = len(biome_override_grid)
+                source_columns = len(biome_override_grid[0]) if source_rows else 0
+                if (source_rows < 2 or source_columns < 2 or
+                        any(len(row) != source_columns for row in biome_override_grid) or
+                        (biome_override_strength_grid is not None and (
+                            len(biome_override_strength_grid) != source_rows or
+                            any(len(row) != source_columns for row in biome_override_strength_grid)
+                        ))):
+                    raise ValueError("Biome override fields must be matching rectangular grids")
+                tile_biome_override, tile_biome_strength = [], []
+                halo_width = tile_width + 2 * halo_margin_studs
+                halo_depth = tile_depth + 2 * halo_margin_studs
+                for sample_z in range(len(halo_grid)):
+                    world_z = center_z - halo_depth * 0.5 + (sample_z + 0.5) * halo_depth / len(halo_grid)
+                    source_z = max(0, min(source_rows - 1, int(round(
+                        (world_z - world_min_z) / float(cfg.depth) * (source_rows - 1)
+                    ))))
+                    id_row, strength_row = [], []
+                    for sample_x in range(len(halo_grid[0])):
+                        world_x = center_x - halo_width * 0.5 + (sample_x + 0.5) * halo_width / len(halo_grid[0])
+                        source_x = max(0, min(source_columns - 1, int(round(
+                            (world_x - world_min_x) / float(cfg.width) * (source_columns - 1)
+                        ))))
+                        id_row.append(int(biome_override_grid[source_z][source_x]))
+                        strength_row.append(
+                            1.0 if biome_override_strength_grid is None
+                            else float(biome_override_strength_grid[source_z][source_x])
+                        )
+                    tile_biome_override.append(id_row)
+                    tile_biome_strength.append(strength_row)
             biome_halo_fields = build_biome_fields(
                 halo_grid, slope_halo, seed=cfg.seed, world_span=cfg.world_span,
                 origin_x=center_x, origin_z=center_z,
@@ -388,6 +421,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 climate_profile=cfg.biome,
                 temperature_offset=biome_temperature_offset,
                 moisture_offset=biome_moisture_offset,
+                biome_override_grid=tile_biome_override,
+                biome_override_strength_grid=tile_biome_strength,
                 pixel_centers=True, palette=palette,
             )
             biome_fields = {
