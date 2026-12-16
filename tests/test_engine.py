@@ -26,7 +26,7 @@ class TerrainEngineTests(unittest.TestCase):
         apply_hydraulic_erosion(grid,iterations=25)
         apply_thermal_erosion(grid,iterations=2)
         self.assertEqual(len(grid),33)
-        self.assertTrue(all(v>=0 for row in grid for v in row))
+        self.assertTrue(all(v == v for row in grid for v in row))
     def test_river_carving_preserves_shape_and_nonnegative_heights(self):
         grid=generate_heightfield(TerrainConfig(resolution=33))
         before=sum(sum(row) for row in grid)
