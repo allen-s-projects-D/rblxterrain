@@ -34,6 +34,12 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - The editable stock palette contains Roblox's standard material RGB keys. Expanded Terrain custom slot definitions can be added in the JSON palette (indices 2–63).
 - Optional Roblox Studio companion plugin writes native 4-stud voxels, applies surface/subsurface materials and water, and offers an early procedural cave-carving pass.
 
+### Site shaping and curve guides
+
+- Building pads flatten the region around the 3D cursor with a configurable rectangular footprint and soft falloff. They update the elevation/slope analysis attributes while keeping the unsculpted baseline intact, so the pad survives regeneration.
+- Existing Blender Bézier or Poly curves can be styled as road or river guides and conformed to the generated terrain.
+- Curve objects remain editable and can be adjusted with Blender's normal curve tools.
+
 ### Preview and scale analysis
 
 - A stepped surface proxy samples at exact 4-stud spacing for small regions, with separate sea-level water faces.
@@ -58,7 +64,7 @@ python scripts/build_extension.py
 
 For Blender 4.5 LTS and newer, choose **Edit → Preferences → Get Extensions → Install from Disk** and select:
 
-`dist/rblx_terrain_studio-0.4.0.zip`
+`dist/rblx_terrain_studio-0.5.0.zip`
 
 The script also produces a manual add-on ZIP for environments that use the legacy add-on installer. It does **not** restore Blender 3.6 compatibility.
 
@@ -104,11 +110,11 @@ Run Blender registration, mesh generation, sculpt preservation and paint preserv
 blender --background --factory-startup --python tests/blender_smoke.py
 ```
 
-A GitHub Actions matrix is configured for Blender 4.5 LTS, 5.2 LTS and 5.3.1; actual runs must execute successfully on a functioning runner before compatibility is considered verified. A successful Python-only suite does not replace the Blender runtime matrix or a manual Roblox Studio import.
+A GitHub Actions matrix is configured for Blender 4.5 LTS, 5.2 LTS and 5.3.1. A previous runner startup failure prevented test steps from executing, so compatibility must be verified by a successful matrix run before treating it as certified. A successful Python-only suite does not replace the Blender runtime matrix or a manual Roblox Studio import.
 
 ## Known limitations
 
-This is an active development project, not complete Gaea parity. Curve-driven roads/rivers and building pads, biome object scattering, robust hand-authored cave graphs, and automatic Studio asset placement are still planned. The companion cave feature is procedural noise-based carving rather than a full cave authoring system. Curve-driven roads/rivers, building pads, material strata, robust cave graphs/overhang authoring, vegetation/rock instance scattering and automatic Studio mesh-proxy placement remain future work.
+This is an active development project, not complete Gaea parity. Curve-driven roads/rivers and building pads, biome object scattering, robust hand-authored cave graphs, and automatic Studio asset placement are still planned. The companion cave feature is procedural noise-based carving rather than a full cave authoring system. Full curve-carved river channels and road cut/fill, building-pad grading across multiple tiles, layered material strata, robust cave graphs and controllable overhang authoring, vegetation/rock instance scattering with Roblox asset manifests, and automatic Studio mesh-proxy placement remain future work.
 
 ## License
 
