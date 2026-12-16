@@ -42,6 +42,6 @@ class TerrainEngineTests(unittest.TestCase):
             sidecar=write_heightmap_metadata(path,grid,1024,2048,500,42)
             self.assertTrue(os.path.exists(sidecar))
             with open(sidecar,encoding="utf-8") as f: metadata=f.read()
-            self.assertIn("\\"maximum_elevation_studs\\": 500.0",metadata)
+            self.assertIn('"maximum_elevation_studs": 500.0',metadata)
 
 if __name__ == "__main__": unittest.main()
