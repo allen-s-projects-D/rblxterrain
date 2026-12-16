@@ -301,7 +301,11 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
     heightmap_min_y = float(sea_level_y - cfg.ocean_depth * cfg.height)
     heightmap_max_y = float(sea_level_y + cfg.height)
     erosion_delta = _build_export_erosion_delta(cfg)
-    max_pixels = tile_size_studs // STUDS_PER_PIXEL
+    halo_padding_pixels = ENVIRONMENT_HALO_PIXELS if environment_enabled else 1
+    maximum_core_pixels = MAX_IMAGE_PIXELS - 2 * halo_padding_pixels
+    if maximum_core_pixels < 2:
+        raise ValueError("Environment halo leaves no room for a terrain tile")
+    max_pixels = min(tile_size_studs // STUDS_PER_PIXEL, maximum_core_pixels)
     total_pixels_x = int(cfg.width // STUDS_PER_PIXEL)
     total_pixels_z = int(cfg.depth // STUDS_PER_PIXEL)
     cols = int(math.ceil(total_pixels_x / float(max_pixels)))
@@ -338,9 +342,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
             tile_name = "Tile_R%03d_C%03d" % (row, col)
             tile_dir = os.path.join(output_dir, tile_name)
             os.makedirs(tile_dir, exist_ok=True)
-            # Generate a one-cell halo so slope classification at tile edges
-            # sees the same adjacent world samples as a monolithic heightfield.
-            halo_padding_pixels = ENVIRONMENT_HALO_PIXELS if environment_enabled else 1
+            # Reserve this many engine samples around every tile. The core
+            # tile limit above ensures the generator never clamps the halo.
             halo_margin_studs = halo_padding_pixels * STUDS_PER_PIXEL
             halo_cfg = replace(
                 cfg,
@@ -560,7 +563,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         "format": "RBLX Terrain Studio Roblox Import Package",
         "format_version": 2,
         "studs_per_pixel": STUDS_PER_PIXEL,
-        "maximum_tile_pixels": MAX_IMAGE_PIXELS,
+        "maximum_tile_pixels": maximum_core_pixels,
+        "tile_halo_pixels": halo_padding_pixels,
         "heightmap_primary_encoding": "16-bit grayscale PNG",
         "heightmap_compatibility_fallback": "8-bit grayscale PNG with identical world elevation bounds",
         "world_width_studs": cfg.width,

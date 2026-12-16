@@ -8,7 +8,7 @@ Production heightmaps use one pixel per 4 × 4-stud Roblox Terrain voxel. Each t
 
 `pixel_height = depth_studs / 4`
 
-No exported image may exceed 4096 × 4096 pixels. Larger maps are split into balanced tiles; each world minimum bound (`origin - extent / 2`) and every tile edge must align to the 4-stud grid. The default maximum tile setting is 8192 studs, resulting in no more than 2048 pixels along either axis before balanced splitting.
+No exported image may exceed 4056 pixels when environment generation is enabled (the halo is reserved inside the 4,096-sample engine limit). Larger maps are split into balanced tiles; each world minimum bound (`origin - extent / 2`) and every tile edge must align to the 4-stud grid. The default maximum tile setting is 8192 studs, resulting in no more than 2048 pixels along either axis before balanced splitting.
 
 The exporter builds its erosion delta once over the complete world domain. It does not rerun erosion independently per tile. Each tile is generated with a one-voxel halo; the halo is used for slope calculation and discarded before writing. Adjacent tiles therefore evaluate their shared boundary gradients from the same world samples, and changing the tile size must not change the assembled height or automatic-colormap byte streams.
 

@@ -32,7 +32,7 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 ### Roblox Terrain pipeline
 
 - Production heightmaps use **one pixel per 4 × 4-stud Terrain voxel**.
-- Tiles never exceed **4096 × 4096 pixels**. Large regions are split into balanced tiles.
+- Tiles never exceed **4,096 × 4,096 pixels** at the engine boundary; environmental exports reserve a 20-pixel halo and cap each tile core at 4,056 pixels. Large regions are split into balanced tiles.
 - Every tile includes a primary 16-bit grayscale PNG, an 8-bit grayscale compatibility fallback with identical elevation bounds, an exact RGB colormap PNG, raw height/material streams, an unsigned-byte `Biome.raw8` field, a `Geology.json` cave/overhang/strata sidecar, optional `Instances.json` environmental placements, JSON metadata, a palette snapshot and exact Studio selection instructions. The package root also contains `EnvironmentAssets.json` with the expected Roblox template keys.
 - Height values use one fixed shared world range across tiles. No independent tile normalization.
 - Erosion is built once over the world domain, and each tile uses a one-voxel halo for border slope evaluation; tile partitioning does not change exported height or automatic colormap samples.
