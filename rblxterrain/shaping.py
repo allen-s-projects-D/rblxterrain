@@ -9,6 +9,8 @@ output, preventing edit seams.
 """
 import math
 
+MAX_MOSAIC_SAMPLES = 1500000
+
 
 def _finite(value, label):
     value = float(value)
@@ -85,9 +87,16 @@ def build_heightfield_mosaic(tiles, tolerance=1.0e-5):
     nz = int(round((max_y - min_y) / dz)) + 1
     if nx < 2 or nz < 2:
         raise ValueError("Selected terrain tiles do not form a valid grid")
+    if nx * nz > MAX_MOSAIC_SAMPLES:
+        raise ValueError(
+            "Selected terrain region contains %d samples; the shaping limit is %d. "
+            "Reduce mesh resolution or edit a smaller connected tile group."
+            % (nx * nz, MAX_MOSAIC_SAMPLES)
+        )
 
     values = [[0.0] * nx for _ in range(nz)]
     counts = [[0] * nx for _ in range(nz)]
+    interior_counts = [[0] * nx for _ in range(nz)]
     mappings = []
     for tile in prepared:
         x_start_float = (tile["min_x"] - min_x) / dx
@@ -99,11 +108,23 @@ def build_heightfield_mosaic(tiles, tolerance=1.0e-5):
         if x_start + tile["nx"] > nx or z_start + tile["nz"] > nz:
             raise ValueError("%s extends outside the shared terrain bounds" % tile["name"])
         for z, row in enumerate(tile["grid"]):
-            target_row = values[z_start + z]
-            count_row = counts[z_start + z]
+            target_z = z_start + z
+            target_row = values[target_z]
+            count_row = counts[target_z]
+            interior_row = interior_counts[target_z]
             for x, value in enumerate(row):
-                target_row[x_start + x] += value
-                count_row[x_start + x] += 1
+                target_x = x_start + x
+                tile_interior = (0 < x < tile["nx"] - 1 and
+                                 0 < z < tile["nz"] - 1)
+                if (tile_interior and count_row[target_x] > 0) or interior_row[target_x] > 0:
+                    raise ValueError(
+                        "Selected terrain tiles overlap away from a shared border near world sample (%d, %d)"
+                        % (target_x, target_z)
+                    )
+                target_row[target_x] += value
+                count_row[target_x] += 1
+                if tile_interior:
+                    interior_row[target_x] += 1
         mappings.append({
             "name": tile["name"], "source": tile["source"],
             "x_start": x_start, "z_start": z_start,
