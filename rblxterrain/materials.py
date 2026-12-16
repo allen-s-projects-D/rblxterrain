@@ -10,7 +10,8 @@ def validate_palette(data):
         raise ValueError("Palette must contain a materials array")
     seen_names, seen_colors = set(), set()
     normalized = []
-    for item in data["materials"]:
+
+    def add_material(item, custom=False):
         if not isinstance(item, dict):
             raise ValueError("Each material entry must be an object")
         name = str(item.get("name", "")).strip()
@@ -28,17 +29,42 @@ def validate_palette(data):
         seen_colors.add(color)
         normalized.append({
             "name": name,
-            "enum": str(item.get("enum", name)),
+            "enum": str(item.get("enum", item.get("base_material", name))),
             "rgb": color,
             "slot_index": item.get("slot_index"),
             "base_material": item.get("base_material", item.get("enum", name)),
             "material_variant": item.get("material_variant", ""),
-            "custom": bool(item.get("custom", False))
+            "custom": bool(custom or item.get("custom", False))
         })
+
+    for item in data["materials"]:
+        add_material(item, False)
+
+    custom_materials = data.get("custom_materials", [])
+    if not isinstance(custom_materials, list) or len(custom_materials) > 62:
+        raise ValueError("Expanded Terrain supports at most 62 custom slot definitions")
+    slots = set()
+    stock_materials = {entry["name"] for entry in normalized}
+    for item in custom_materials:
+        if not isinstance(item, dict):
+            raise ValueError("Each custom material slot must be an object")
+        slot = item.get("slot_index")
+        if not isinstance(slot, int) or slot < 2 or slot > 63:
+            raise ValueError("Custom terrain material slot_index must be between 2 and 63")
+        if slot in slots:
+            raise ValueError("Duplicate custom terrain material slot: %s" % slot)
+        slots.add(slot)
+        base = str(item.get("base_material", "Grass"))
+        if base not in stock_materials:
+            raise ValueError("Unknown custom material base material: " + base)
+        add_material(item, True)
+        normalized[-1]["slot_index"] = slot
+        normalized[-1]["base_material"] = base
+
     if not normalized:
         raise ValueError("Palette cannot be empty")
     rules = data.get("rules", {})
-    return {"materials": normalized, "rules": rules, "custom_materials": data.get("custom_materials", [])}
+    return {"materials": normalized, "rules": rules, "custom_materials": custom_materials}
 
 def load_palette(path=None):
     selected = path or DEFAULT_PALETTE_PATH
