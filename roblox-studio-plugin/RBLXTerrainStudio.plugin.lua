@@ -129,7 +129,7 @@ local environmentButton = makeButton("3. Place environment instances", 8)
 environmentButton.Active = false
 local generateAssetsButton = makeButton("4. Generate missing starter assets", 9)
 local meshHelpLabel = makeLabel(
-    "Mesh route: create Blender chunks, export MeshPackage.json and every referenced .meshbin file, then select them here. Mesh generation uses Studio EditableMesh APIs; enable Allow Mesh & Image APIs in the place security settings if Studio denies generation.",
+    "Mesh route: create Blender chunks, export MeshPackage.json and every referenced .meshbin file, then select them here. Studio plugins can normally generate these meshes in edit mode; Team Create or in-experience use may require Allow Mesh & Image APIs.",
     92,
     10
 )

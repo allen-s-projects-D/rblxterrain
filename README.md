@@ -103,7 +103,7 @@ The default Roblox export tile ceiling is 8,192 studs. The exporter balances til
 4. In the Studio companion, select the manifest and all referenced binary files, choose an LOD tier and collision settings, then click Place mesh chunks.
 5. The companion creates anchored MeshParts under Workspace/RBLX_TerrainMeshes. One Studio Undo reverts the package import.
 
-The mesh route uses EditableMesh generation and requires Studio Mesh & Image API permission. It is separate from native Terrain/voxel import and does not publish reusable mesh assets to the Roblox asset inventory. The three exported tiers are selected package-wide rather than camera-switched; Roblox Model SLIM provides an additional streaming-based far-field representation.
+The mesh route uses Studio EditableMesh generation (normally available to plugins in edit mode; Team Create or in-experience use may require the Mesh & Image API permission). It is separate from native Terrain/voxel import and does not publish reusable mesh assets to the Roblox asset inventory. The three exported tiers are selected package-wide rather than camera-switched; Roblox Model SLIM provides an additional streaming-based far-field representation.
 
 ## Build the Studio companion
 

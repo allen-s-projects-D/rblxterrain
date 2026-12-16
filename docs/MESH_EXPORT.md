@@ -27,11 +27,11 @@ Render fidelity supports Roblox Automatic or Performance. Performance is the def
 
 ## Studio requirements and limits
 
-The companion uses AssetService:CreateEditableMesh() and AssetService:CreateMeshPartAsync(Content.fromObject(...)); it does not assign a MeshPart MeshId. These APIs require Studio's Mesh & Image API permission / dynamic mesh generation capability. If the EditableMesh memory budget is exhausted, the importer stops with an actionable error. The importer validates every binary payload before modifying Workspace and enforces the per-chunk mesh limits.
+The companion uses AssetService:CreateEditableMesh(), EditableMesh batch APIs, AssetService:CreateDataModelContentAsync() when available, and AssetService:CreateMeshPartAsync(); it does not assign a MeshPart MeshId. Batched vertex, face and corner-color creation reduces the number of API calls for each chunk. Standard Studio plugin edit mode can use EditableMesh without enabling the published-experience API toggle; Team Create and in-experience use may require Allow Mesh & Image APIs. When the static-content conversion API is available, the importer bakes each mesh into DataModel-scoped opaque Content and destroys the editable copy. Older Studio builds fall back to EditableMesh-backed content retained for the Studio session. The importer validates every binary payload before modifying Workspace and enforces the per-chunk mesh limits.
 
 In Studio, select MeshPackage.json and every .meshbin file using Select mesh chunk package files, set the LOD tier, collision toggle/fidelity and batch size, then click Place mesh chunks. Output is grouped under Workspace/RBLX_TerrainMeshes/<source name>/Chunk_####. Re-import replaces only a prior plugin-generated package folder; a same-named unmarked folder is protected.
 
-The geometry is stored as MeshParts in the place. This workflow does not upload/publish mesh assets to Roblox's asset inventory, generate UV textures or author artist-quality materials. Vertex color is transferred from RBLX_MaterialPaint using the active palette's exact sRGB keys.
+The geometry is created as MeshParts in the current Studio DataModel. Static opaque content is DataModel-scoped, not a permanent asset-library upload; verify save/reopen behavior in the target Studio build before treating it as a final place-delivery artifact. This workflow does not upload/publish mesh assets to Roblox's asset inventory, generate UV textures or author artist-quality materials. Vertex color is transferred from RBLX_MaterialPaint using the active palette's exact sRGB keys.
 
 ## Performance guidance
 
