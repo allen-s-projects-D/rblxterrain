@@ -9,7 +9,7 @@ from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_er
 from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
-from .rblxterrain.mesh_export import grid_lod_indices, write_mesh_binary
+from .rblxterrain.mesh_export import grid_lod_indices, write_mesh_binary, write_texture_rgba
 from .rblxterrain.mesh_volume import build_collision_volume, rasterize_displaced_heightfield
 from .rblxterrain.caves import build_geology_features
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MAX_MESH_CHUNKS
@@ -1094,12 +1094,32 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     "samples_z": nz,
                     "lods": {},
                 }
+                # UVs share one normalized chunk atlas across all render LODs.
+                # The RGBA sidecar is baked from the material-paint field.
+                texture_filename = "%s_Chunk_%04d_Texture.rgba" % (safe_prefix, index)
+                texture_stats = write_texture_rgba(
+                    os.path.join(self.directory, texture_filename), colors, nx, nz
+                )
+                chunk_record["texture"] = {
+                    "file": texture_filename,
+                    "width": texture_stats["width"],
+                    "height": texture_stats["height"],
+                    "bytes": texture_stats["bytes"],
+                    "format": "RGBA8",
+                    "origin": "top-left",
+                }
+                uv_grid = [
+                    (x / float(nx - 1), 1.0 - z / float(nz - 1))
+                    for z in range(nz) for x in range(nx)
+                ]
+                render_vertex_colors = [(255, 255, 255)] * len(colors)
                 lod_specs = ((0, 1, "High"), (1, 2, "Medium"), (2, 4, "Low"))
                 selected_tiers = lod_specs if s.mesh_lod_enabled else lod_specs[:1]
                 for tier, stride, label in selected_tiers:
                     lod = grid_lod_indices(nx, nz, stride)
                     selected_positions = [local_positions[source_index] for source_index in lod["source_indices"]]
-                    selected_colors = [colors[source_index] for source_index in lod["source_indices"]]
+                    selected_colors = [render_vertex_colors[source_index] for source_index in lod["source_indices"]]
+                    selected_uvs = [uv_grid[source_index] for source_index in lod["source_indices"]]
                     if len(lod["triangles"]) > MAX_MESH_TRIANGLES:
                         raise ValueError("%s LOD%d exceeds the %d-triangle limit" % (
                             chunk.name, tier, MAX_MESH_TRIANGLES
@@ -1107,7 +1127,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     filename = "%s_Chunk_%04d_LOD%d.meshbin" % (safe_prefix, index, tier)
                     stats = write_mesh_binary(
                         os.path.join(self.directory, filename),
-                        selected_positions, lod["triangles"], selected_colors
+                        selected_positions, lod["triangles"], selected_colors, uvs=selected_uvs
                     )
                     chunk_record["lods"][str(tier)] = {
                         "file": filename,
@@ -1216,15 +1236,18 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
 
             package = {
                 "format": "RBLX Terrain Studio Mesh Chunk Package",
-                "format_version": 2,
+                "format_version": 3,
                 "source_name": source.name,
                 "coordinate_system": "Roblox XYZ studs; Blender X/Z/Y mapped to Roblox X/Y/Z",
                 "binary_format": {
                     "magic": "RBLXMESH",
-                    "version": 1,
+                    "version": 2,
                     "header_bytes": 20,
-                    "vertex_record_bytes": 15,
+                    "render_vertex_record_bytes": 23,
+                    "collision_vertex_record_bytes": 15,
                     "triangle_record_bytes": 12,
+                    "render_uv_encoding": "two little-endian float32 values per vertex, normalized 0..1",
+                    "texture_encoding": "RGBA8 top-down; one shared 256-pixel maximum atlas per chunk",
                     "position_encoding": "little-endian float32 local XYZ",
                     "color_encoding": "sRGB uint8 RGB per vertex",
                     "triangle_encoding": "little-endian uint32 zero-based indices; front faces point toward positive Roblox Y",

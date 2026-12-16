@@ -5,9 +5,11 @@ import os
 import struct
 
 MESH_MAGIC = b"RBLXMESH"
-MESH_FORMAT_VERSION = 1
+MESH_FORMAT_VERSION = 2
 MESH_HEADER = struct.Struct("<8sIII")
-MESH_VERTEX = struct.Struct("<fffBBB")
+MESH_VERTEX_V1 = struct.Struct("<fffBBB")
+MESH_VERTEX_V2 = struct.Struct("<fffBBBff")
+TEXTURE_MAX_DIMENSION = 256
 MESH_TRIANGLE = struct.Struct("<III")
 MAX_MESH_BINARY_TRIANGLES = 19998
 
@@ -21,7 +23,7 @@ def _finite_triplet(value, label):
     return result
 
 
-def encode_mesh_binary(vertices, triangles, colors):
+def encode_mesh_binary(vertices, triangles, colors, uvs=None):
     """Encode local XYZ positions, exact RGB vertex colors and zero-based triangles.
 
     The format is little-endian:
@@ -44,6 +46,20 @@ def encode_mesh_binary(vertices, triangles, colors):
         raise ValueError("A mesh chunk must contain at least one vertex")
     if len(color_values) != len(vertex_values):
         raise ValueError("Vertex color count must match vertex count")
+    uv_values = None
+    if uvs is not None:
+        if len(uvs) != len(vertex_values):
+            raise ValueError("UV count must match vertex count")
+        uv_values = []
+        for uv in uvs:
+            if len(uv) != 2:
+                raise ValueError("Each vertex UV must contain exactly two values")
+            value = tuple(float(component) for component in uv)
+            if not all(math.isfinite(component) for component in value):
+                raise ValueError("Vertex UV contains a non-finite component")
+            if any(component < 0.0 or component > 1.0 for component in value):
+                raise ValueError("Vertex UV coordinates must be within the normalized 0..1 range")
+            uv_values.append(value)
     triangle_values = []
     if len(triangles) > MAX_MESH_BINARY_TRIANGLES:
         raise ValueError("Mesh chunk exceeds the %d-triangle export cap" % MAX_MESH_BINARY_TRIANGLES)
@@ -61,11 +77,15 @@ def encode_mesh_binary(vertices, triangles, colors):
     if not triangle_values:
         raise ValueError("A mesh chunk must contain at least one triangle")
 
+    version = MESH_FORMAT_VERSION if uv_values is not None else 1
     output = bytearray(MESH_HEADER.pack(
-        MESH_MAGIC, MESH_FORMAT_VERSION, len(vertex_values), len(triangle_values)
+        MESH_MAGIC, version, len(vertex_values), len(triangle_values)
     ))
-    for position, color in zip(vertex_values, color_values):
-        output.extend(MESH_VERTEX.pack(*(position + color)))
+    for index, (position, color) in enumerate(zip(vertex_values, color_values)):
+        if uv_values is not None:
+            output.extend(MESH_VERTEX_V2.pack(*(position + color + uv_values[index])))
+        else:
+            output.extend(MESH_VERTEX_V1.pack(*(position + color)))
     for triangle in triangle_values:
         output.extend(MESH_TRIANGLE.pack(*triangle))
     return bytes(output)
@@ -79,22 +99,29 @@ def decode_mesh_binary(data):
     magic, version, vertex_count, triangle_count = MESH_HEADER.unpack_from(raw, 0)
     if magic != MESH_MAGIC:
         raise ValueError("Mesh binary has an invalid magic signature")
-    if version != MESH_FORMAT_VERSION:
+    if version not in (1, 2):
         raise ValueError("Mesh binary version is unsupported")
+    vertex_record = MESH_VERTEX_V2 if version == 2 else MESH_VERTEX_V1
     if vertex_count < 3 or triangle_count < 1 or triangle_count > MAX_MESH_BINARY_TRIANGLES:
         raise ValueError("Mesh binary has invalid vertex or triangle counts")
-    expected_size = MESH_HEADER.size + vertex_count * MESH_VERTEX.size + triangle_count * MESH_TRIANGLE.size
+    expected_size = MESH_HEADER.size + vertex_count * vertex_record.size + triangle_count * MESH_TRIANGLE.size
     if len(raw) != expected_size:
         raise ValueError("Mesh binary byte length does not match its declared counts")
-    vertices, colors = [], []
+    vertices, colors, uvs = [], [], []
     offset = MESH_HEADER.size
     for _ in range(vertex_count):
-        x, y, z, red, green, blue = MESH_VERTEX.unpack_from(raw, offset)
+        if version == 2:
+            x, y, z, red, green, blue, u, v = vertex_record.unpack_from(raw, offset)
+            if not all(math.isfinite(value) for value in (u, v)) or not 0.0 <= u <= 1.0 or not 0.0 <= v <= 1.0:
+                raise ValueError("Mesh binary contains invalid UV coordinates")
+            uvs.append((u, v))
+        else:
+            x, y, z, red, green, blue = vertex_record.unpack_from(raw, offset)
         if not all(math.isfinite(value) for value in (x, y, z)):
             raise ValueError("Mesh binary contains a non-finite vertex")
         vertices.append((x, y, z))
         colors.append((red, green, blue))
-        offset += MESH_VERTEX.size
+        offset += vertex_record.size
     triangles = []
     for _ in range(triangle_count):
         triangle = MESH_TRIANGLE.unpack_from(raw, offset)
@@ -106,6 +133,7 @@ def decode_mesh_binary(data):
         "version": version,
         "vertices": vertices,
         "colors": colors,
+        "uvs": uvs if version == 2 else None,
         "triangles": triangles,
     }
 
@@ -149,9 +177,9 @@ def grid_lod_indices(samples_x, samples_z, stride=1):
     }
 
 
-def write_mesh_binary(path, vertices, triangles, colors):
+def write_mesh_binary(path, vertices, triangles, colors, uvs=None):
     """Write one validated binary chunk and return compact package statistics."""
-    payload = encode_mesh_binary(vertices, triangles, colors)
+    payload = encode_mesh_binary(vertices, triangles, colors, uvs=uvs)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "wb") as stream:
         stream.write(payload)
@@ -160,3 +188,46 @@ def write_mesh_binary(path, vertices, triangles, colors):
         "vertex_count": len(vertices),
         "triangle_count": len(triangles),
     }
+
+
+
+def encode_texture_rgba(colors, samples_x, samples_z, max_dimension=TEXTURE_MAX_DIMENSION):
+    """Create a bounded top-down RGBA texture from the chunk's vertex-color field."""
+    nx, nz = int(samples_x), int(samples_z)
+    if nx < 2 or nz < 2 or len(colors) != nx * nz:
+        raise ValueError("Texture baking requires one color per regular-grid vertex")
+    limit = int(max_dimension)
+    if limit < 2 or limit > 1024:
+        raise ValueError("Texture maximum dimension must be from 2 to 1024")
+    width = min(nx, limit)
+    height = min(nz, limit)
+    output = bytearray(width * height * 4)
+    offset = 0
+    for y in range(height):
+        source_z = int(round(y * (nz - 1) / max(1, height - 1)))
+        for x in range(width):
+            source_x = int(round(x * (nx - 1) / max(1, width - 1)))
+            color = colors[source_z * nx + source_x]
+            if len(color) != 3:
+                raise ValueError("Texture source colors must contain RGB triplets")
+            for channel in color:
+                if isinstance(channel, bool) or int(channel) != channel or not 0 <= int(channel) <= 255:
+                    raise ValueError("Texture source channels must be integer bytes from 0 to 255")
+                output[offset] = int(channel)
+                offset += 1
+            output[offset] = 255
+            offset += 1
+    return bytes(output), width, height
+
+
+def write_texture_rgba(path, colors, samples_x, samples_z,
+                       max_dimension=TEXTURE_MAX_DIMENSION):
+    """Write a raw RGBA8 texture sidecar suitable for EditableImage.WritePixelsBuffer."""
+    import os
+    payload, width, height = encode_texture_rgba(
+        colors, samples_x, samples_z, max_dimension=max_dimension
+    )
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "wb") as stream:
+        stream.write(payload)
+    return {"bytes": len(payload), "width": width, "height": height}

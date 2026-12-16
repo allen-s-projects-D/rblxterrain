@@ -27,6 +27,18 @@ class MeshExportTests(unittest.TestCase):
         self.assertEqual(result["triangles"], self.triangles)
         self.assertEqual(len(payload), MESH_HEADER.size + 4 * 15 + 2 * 12)
 
+    def test_uv_binary_round_trip_preserves_normalized_coordinates(self):
+        uvs = [(0, 1), (1, 1), (0, 0), (1, 0)]
+        payload = encode_mesh_binary(self.vertices, self.triangles, self.colors, uvs=uvs)
+        result = decode_mesh_binary(payload)
+        self.assertEqual(result["version"], 2)
+        self.assertEqual(result["uvs"], [tuple(map(float, uv)) for uv in uvs])
+        self.assertEqual(len(payload), MESH_HEADER.size + 4 * 23 + 2 * 12)
+
+    def test_uv_binary_rejects_out_of_range_coordinates(self):
+        with self.assertRaisesRegex(ValueError, "normalized 0..1"):
+            encode_mesh_binary(self.vertices, self.triangles, self.colors, uvs=[(0, 0), (1, 0), (1.1, 0), (0, 1)])
+
     def test_binary_rejects_non_finite_vertices(self):
         with self.assertRaisesRegex(ValueError, "non-finite"):
             encode_mesh_binary([(0, 0, 0), (1, 0, 0), (math.nan, 0, 1)],
@@ -46,6 +58,15 @@ class MeshExportTests(unittest.TestCase):
             decode_mesh_binary(b"BADMAGIC" + payload[8:])
         with self.assertRaisesRegex(ValueError, "byte length"):
             decode_mesh_binary(payload[:-1])
+
+    def test_texture_rgba_is_bounded_and_top_down(self):
+        from rblxterrain.mesh_export import encode_texture_rgba
+        colors = [(x * 10, z * 20, 30) for z in range(3) for x in range(4)]
+        payload, width, height = encode_texture_rgba(colors, 4, 3, max_dimension=3)
+        self.assertEqual((width, height), (3, 3))
+        self.assertEqual(len(payload), width * height * 4)
+        self.assertEqual(tuple(payload[:4]), (0, 0, 30, 255))
+        self.assertEqual(tuple(payload[-4:]), (30, 40, 30, 255))
 
     def test_lod_preserves_both_grid_edges_for_non_divisible_strides(self):
         lod = grid_lod_indices(8, 7, 4)
