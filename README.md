@@ -114,7 +114,7 @@ A GitHub Actions matrix is configured for Blender 4.5 LTS, 5.2 LTS and 5.3.1. A 
 
 ## Known limitations
 
-This is an active development project, not complete Gaea parity. Curve-driven roads/rivers and building pads, biome object scattering, robust hand-authored cave graphs, and automatic Studio asset placement are still planned. The companion cave feature is procedural noise-based carving rather than a full cave authoring system. Full curve-carved river channels and road cut/fill, building-pad grading across multiple tiles, layered material strata, robust cave graphs and controllable overhang authoring, vegetation/rock instance scattering with Roblox asset manifests, and automatic Studio mesh-proxy placement remain future work.
+This is an active development project, not complete Gaea parity. The current curve tools create editable road/river guides and conform them to the terrain; they do not yet cut road beds or carve river channels into the terrain. Building pads flatten one regular-grid mesh region and are preserved on regeneration, but multi-tile site grading is not yet implemented. Other future work includes layered material strata, robust hand-authored cave graphs and controllable overhangs, vegetation/rock instance scattering with Roblox asset manifests, and automatic Studio mesh-proxy placement. The companion cave feature is an experimental noise-based carving pass, not a full cave authoring system.
 
 ## License
 
