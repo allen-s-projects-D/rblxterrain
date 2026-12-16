@@ -13,6 +13,11 @@ local StudioService = game:GetService("StudioService")
 local ServerStorage = game:GetService("ServerStorage")
 local Terrain = workspace.Terrain
 
+-- These limits are shared with the Blender package exporter.
+local MAX_ENVIRONMENT_INSTANCES_PER_TILE = 50000
+local MAX_MESH_CHUNKS = 1000
+local MAX_COLLISION_PIECES_PER_CHUNK = 128
+
 local toolbar = plugin:CreateToolbar("RBLX Terrain")
 local toggleButton = toolbar:CreateButton(
     "RBLXTerrainStudio",
@@ -257,7 +262,7 @@ local function prepareMeshPackage(files)
         manifest.format ~= "RBLX Terrain Studio Mesh Chunk Package" or
         (manifest.format_version ~= 1 and manifest.format_version ~= 2) or
         type(manifest.source_name) ~= "string" or manifest.source_name == "" or
-        type(manifest.chunks) ~= "table" or #manifest.chunks < 1 or #manifest.chunks > 1000 or
+        type(manifest.chunks) ~= "table" or #manifest.chunks < 1 or #manifest.chunks > MAX_MESH_CHUNKS or
         manifest.chunk_count ~= #manifest.chunks or
         type(manifest.lod) ~= "table" or type(manifest.lod.enabled) ~= "boolean" or
         type(manifest.collision) ~= "table" or type(manifest.collision.enabled) ~= "boolean" or
@@ -373,7 +378,7 @@ local function prepareMeshPackage(files)
                 local chunkVoxelSize = tonumber(chunk.collision.voxel_size_studs)
                 if not meshIsFinite(chunkVoxelSize) or chunkVoxelSize < 4 or chunkVoxelSize > 128 or
                     type(chunk.collision.pieces) ~= "table" or #chunk.collision.pieces < 1 or
-                    #chunk.collision.pieces > 128 or chunk.collision.piece_count ~= #chunk.collision.pieces then
+                    #chunk.collision.pieces > MAX_COLLISION_PIECES_PER_CHUNK or chunk.collision.piece_count ~= #chunk.collision.pieces then
                     error("Mesh chunk " .. tostring(chunk.id) .. " has invalid volumetric collision settings or pieces")
                 end
                 for pieceIndex, piece in ipairs(chunk.collision.pieces) do
@@ -520,7 +525,7 @@ local function prepareFiles(files)
             type(environment.asset_library.asset_keys) ~= "table" then
             error("Instances.json has an unsupported or incomplete environment schema")
         end
-        if #environment.instances > 50000 then
+        if #environment.instances > MAX_ENVIRONMENT_INSTANCES_PER_TILE then
             error("Instances.json exceeds the Studio companion limit of 50,000 placements per tile")
         end
         if environmentVersion == 2 then
@@ -1862,10 +1867,11 @@ end
 
 local CLIENT_LOD_CONTROLLER_SOURCE = [==[
 local CollectionService = game:GetService("CollectionService")
+local AssetService = game:GetService("AssetService")
 local TAG = "RBLXTerrainMeshLODGroup"
 local states = {}
 
-local function setTier(state, tier)
+local function setVisibleTier(state, tier)
     for index, part in ipairs(state.parts) do
         if part and part.Parent then
             part.LocalTransparencyModifier = ((index - 1) == tier) and 0 or 1
@@ -1874,18 +1880,76 @@ local function setTier(state, tier)
     state.tier = tier
 end
 
+local function setLazyTier(state, tier)
+    if state.tier == tier then return end
+    local assetId = state.assetIds[tier]
+    if not assetId then return end
+    local ok, newPart = pcall(function()
+        return AssetService:CreateMeshPartAsync(Content.fromAssetId(assetId), {
+            CollisionFidelity = Enum.CollisionFidelity.Box,
+            RenderFidelity = state.renderFidelity,
+        })
+    end)
+    if not ok or not newPart then
+        warn("RBLX Terrain LOD asset could not be loaded; retaining the current detail level. " .. tostring(newPart))
+        return
+    end
+    newPart.Name = "RenderLOD" .. tostring(tier)
+    newPart.Anchored = true
+    newPart.CanCollide = false
+    newPart.CanTouch = false
+    newPart.CanQuery = state.canQuery
+    newPart.CastShadow = state.castShadow
+    newPart.CFrame = state.cframe
+    newPart:SetAttribute("RBLXTerrainGenerated", true)
+    newPart:SetAttribute("RBLXTerrainLODTier", tier)
+    newPart.Parent = state.model
+    local previous = state.currentPart
+    state.currentPart = newPart
+    state.tier = tier
+    if previous and previous ~= newPart and previous.Parent then
+        previous:Destroy()
+    end
+end
+
+local function setTier(state, tier)
+    if state.lazy then
+        setLazyTier(state, tier)
+    else
+        setVisibleTier(state, tier)
+    end
+end
+
 local function attach(model)
     if states[model] then return end
-    local parts = {
-        model:WaitForChild("RenderLOD0", 30),
-        model:WaitForChild("RenderLOD1", 30),
-        model:WaitForChild("RenderLOD2", 30),
-    }
-    if not model.Parent or not parts[1] or not parts[2] or not parts[3] then return end
+    local lazy = model:GetAttribute("RBLXTerrainMeshLazyLOD") == true
+    local firstPart = model:WaitForChild("RenderLOD0", 30)
+    if not model.Parent or not firstPart then return end
+    local parts = nil
+    if not lazy then
+        parts = {
+            firstPart,
+            model:WaitForChild("RenderLOD1", 30),
+            model:WaitForChild("RenderLOD2", 30),
+        }
+        if not parts[2] or not parts[3] then return end
+    end
     local center = model:GetAttribute("RBLXTerrainLODCenter")
     if typeof(center) ~= "Vector3" then return end
-    states[model] = {
+    local state = {
+        model = model,
+        lazy = lazy,
         parts = parts,
+        currentPart = firstPart,
+        cframe = firstPart.CFrame,
+        castShadow = firstPart.CastShadow,
+        canQuery = model:GetAttribute("RBLXTerrainLODCanQuery") == true,
+        renderFidelity = firstPart.RenderFidelity,
+        assetIds = {
+            [0] = tonumber(model:GetAttribute("RBLXTerrainLODAsset0")),
+            [1] = tonumber(model:GetAttribute("RBLXTerrainLODAsset1")),
+            [2] = tonumber(model:GetAttribute("RBLXTerrainLODAsset2")),
+        },
         center = center,
         radius = math.max(0, tonumber(model:GetAttribute("RBLXTerrainLODBoundsRadius")) or 0),
         medium = tonumber(model:GetAttribute("RBLXTerrainLODMidDistance")) or 600,
@@ -1893,19 +1957,25 @@ local function attach(model)
         hysteresis = math.max(0, tonumber(model:GetAttribute("RBLXTerrainLODHysteresis")) or 100),
         tier = -1,
     }
-    setTier(states[model], 0)
+    if lazy and (not state.assetIds[0] or not state.assetIds[1] or not state.assetIds[2]) then
+        state.lazy = false
+        state.parts = {
+            firstPart,
+            model:WaitForChild("RenderLOD1", 30),
+            model:WaitForChild("RenderLOD2", 30),
+        }
+        if not state.parts[2] or not state.parts[3] then return end
+    end
+    states[model] = state
+    if state.lazy then
+        state.tier = 0
+    else
+        setVisibleTier(state, 0)
+    end
 end
 
 local function detach(model)
-    local state = states[model]
-    if state then
-        for _, part in ipairs(state.parts) do
-            if part and part.Parent then
-                part.LocalTransparencyModifier = 0
-            end
-        end
-        states[model] = nil
-    end
+    states[model] = nil
 end
 
 for _, model in ipairs(CollectionService:GetTagged(TAG)) do
@@ -2087,8 +2157,21 @@ local function placeMeshPackage(data)
         meshWriteCount += 1
 
         local tiers = {}
+        local lazyAssetLod = isDynamicPackage
+        local renderAssetIds = {}
+        if lazyAssetLod then
+            for tier = 0, 2 do
+                local assetId = meshAssetRegistryId(data, meshAssetKey(chunk.id, "LOD", tier))
+                local numericId = tonumber(assetId)
+                if not numericId or numericId <= 0 or numericId % 1 ~= 0 then
+                    lazyAssetLod = false
+                    break
+                end
+                renderAssetIds[tier] = numericId
+            end
+        end
         if isDynamicPackage then
-            tiers = {0, 1, 2}
+            tiers = lazyAssetLod and {0} or {0, 1, 2}
             local switching = manifest.lod.distance_switching
             local bounds = chunk.bounds
             local center = Vector3.new(
@@ -2106,6 +2189,13 @@ local function placeMeshPackage(data)
             chunkModel:SetAttribute("RBLXTerrainLODMidDistance", tonumber(switching.medium_distance_studs))
             chunkModel:SetAttribute("RBLXTerrainLODLowDistance", tonumber(switching.low_distance_studs))
             chunkModel:SetAttribute("RBLXTerrainLODHysteresis", tonumber(switching.hysteresis_studs))
+            chunkModel:SetAttribute("RBLXTerrainMeshLazyLOD", lazyAssetLod)
+            chunkModel:SetAttribute("RBLXTerrainLODCanQuery", not useCollision)
+            if lazyAssetLod then
+                chunkModel:SetAttribute("RBLXTerrainLODAsset0", renderAssetIds[0])
+                chunkModel:SetAttribute("RBLXTerrainLODAsset1", renderAssetIds[1])
+                chunkModel:SetAttribute("RBLXTerrainLODAsset2", renderAssetIds[2])
+            end
             CollectionService:AddTag(chunkModel, "RBLXTerrainMeshLODGroup")
         elseif manifest.lod.enabled then
             tiers = {requestedTier}
