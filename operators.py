@@ -81,9 +81,9 @@ def _paint_material_enum_items(settings, context):
     return _PAINT_ITEM_CACHE
 
 class RBLXTerrainSettings(bpy.types.PropertyGroup):
-    width: FloatProperty(name="World Width (studs)", default=36864, min=64, max=65536)
-    depth: FloatProperty(name="World Depth (studs)", default=36864, min=64, max=65536)
-    world_span: FloatProperty(name="World Envelope (studs)", default=36864, min=64, max=262144)
+    width: FloatProperty(name="World Width (studs)", default=8192, min=64, max=65536)
+    depth: FloatProperty(name="World Depth (studs)", default=8192, min=64, max=65536)
+    world_span: FloatProperty(name="World Envelope (studs)", default=8192, min=64, max=262144)
     origin_x: FloatProperty(name="Tile Origin X", default=0, min=-131072, max=131072)
     origin_y: FloatProperty(name="Tile Origin Y", default=0, min=-131072, max=131072)
     height: FloatProperty(name="Vertical Range (studs)", default=900, min=1, max=16384)
