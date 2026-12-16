@@ -121,6 +121,10 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         self.assertLessEqual(len(limited["instances"]), 25)
         self.assertEqual(len({item["id"] for item in limited["instances"]}),
                          len(limited["instances"]))
+        self.assertTrue(all(
+            not any(key.startswith("_") for key in item)
+            for item in limited["instances"]
+        ))
 
     def test_ecology_emits_climate_and_disturbance_metadata(self):
         height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
