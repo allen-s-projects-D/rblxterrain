@@ -2,14 +2,14 @@
 """The only module that contains Blender-version checks and compatibility helpers."""
 import bpy
 
-MIN_SUPPORTED_VERSION = (4, 2, 0)
+MIN_SUPPORTED_VERSION = (4, 5, 0)
 MAX_SUPPORTED_VERSION = None  # Deliberately open-ended.
 BLENDER_VERSION = tuple(bpy.app.version)
 
 def require_supported_version():
     if BLENDER_VERSION < MIN_SUPPORTED_VERSION:
         raise RuntimeError(
-            "RBLX Terrain Studio requires Blender 4.2.0 or newer; detected %s.%s.%s"
+            "RBLX Terrain Studio requires Blender 4.5.0 or newer; detected %s.%s.%s"
             % BLENDER_VERSION[:3]
         )
 
