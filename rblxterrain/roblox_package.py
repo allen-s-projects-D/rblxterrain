@@ -10,7 +10,8 @@ from .hydrology import apply_river_carving
 from .materials import load_palette
 from .export import (
     write_heightmap_png, write_material_colormap_from_fields,
-    write_roblox_studio_instructions, write_heightmap_metadata, write_colormap_png
+    write_roblox_studio_instructions, write_heightmap_metadata, write_colormap_png,
+    write_heightmap_raw16, write_material_raw24_from_fields
 )
 
 STUDS_PER_PIXEL = 4
@@ -169,6 +170,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
             slope = compute_slope_field(grid, cfg.height, STUDS_PER_PIXEL)
             height_path = os.path.join(tile_dir, "Height.png")
             color_path = os.path.join(tile_dir, "Colormap.png")
+            raw_height_path = os.path.join(tile_dir, "Height.raw16")
+            raw_color_path = os.path.join(tile_dir, "Colormap.raw24")
             studio_path = os.path.join(tile_dir, "Studio.txt")
             metadata_path = os.path.join(tile_dir, "metadata.json")
             write_heightmap_png(
@@ -179,6 +182,12 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 value_offset=float(sea_level_y)
             )
             write_material_colormap_from_fields(color_path, grid, slope, palette)
+            write_heightmap_raw16(
+                raw_height_path, grid,
+                minimum=float(sea_level_y), maximum=float(sea_level_y + cfg.height),
+                value_scale=float(cfg.height), value_offset=float(sea_level_y)
+            )
+            write_material_raw24_from_fields(raw_color_path, grid, slope, palette)
             write_roblox_studio_instructions(
                 studio_path, tile_width, tile_depth, cfg.height,
                 center_x, center_z, sea_level_y, tile_name
