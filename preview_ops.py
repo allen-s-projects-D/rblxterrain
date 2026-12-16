@@ -88,10 +88,7 @@ class RBLX_OT_create_voxel_preview(bpy.types.Operator):
             sample_spacing=4.0
         )
         try:
-            grid = _apply_export_erosion(
-                __import__("rblxterrain.engine", fromlist=["generate_heightfield"]).generate_heightfield(cfg),
-                cfg
-            )
+            grid = _apply_export_erosion(generate_heightfield(cfg), cfg)
             slopes = compute_slope_field(grid, settings.height, 4.0)
             palette = _palette_for_settings(settings)
         except (ValueError, OSError, MemoryError) as exc:
