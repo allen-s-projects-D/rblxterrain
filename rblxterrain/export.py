@@ -210,7 +210,7 @@ def write_roblox_studio_instructions(path, width_studs, depth_studs, vertical_ra
         "Do not resize or resample either PNG before import."
     ]
     with open(path, "w", encoding="utf-8") as stream:
-        stream.write("\\n".join(content) + "\\n")
+        stream.write("\n".join(content) + "\n")
 
 
 def write_heightmap_raw16(path, grid, minimum=0.0, maximum=1.0, value_scale=1.0, value_offset=0.0):
