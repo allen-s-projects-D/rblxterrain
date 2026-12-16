@@ -13,12 +13,15 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - Directional mountain chains, ridges, broad shoulders, valley separation, hills, plateaus and terraces.
 - Region profiles for Snowy Mountains, Highlands, River Valley, Western Plains, Swamplands, Southern Coast and Volcanic Ranges.
 - Climate profiles for Temperate, Alpine, Arid, Tropical and Volcanic terrain.
-- Hydraulic droplet erosion, D8 flow accumulation / river carving and thermal slope relaxation.
+- Advected hydraulic droplets with inertia, water evaporation and sediment-capacity deposition; priority-flood depression routing with multiple-flow-direction drainage and conservative thermal relaxation.
+- World-coordinate climate fields classify Grassland, Temperate Forest, Wetland, Desert, Tropical Forest, Alpine, Tundra, Volcanic and Coastal biomes from temperature, moisture, elevation and slope.
+- Biome-driven surface materials and per-biome topsoil, subsoil, fractured-rock and bedrock strata.
+- Deterministic connected cave networks with chambers and cliff-shelf overhang descriptors; the Studio companion writes them as 3D voxel occupancy.
 - NumPy-accelerated rectangular heightfield generation when NumPy is available; a pure-Python fallback is retained for portability.
 
 ### Non-destructive editing
 
-- Generated meshes include elevation, base elevation, slope and material-paint attributes.
+- Generated meshes include elevation, base elevation, slope, biome ID, temperature, moisture and material-paint attributes.
 - Sculpt offsets are stored relative to the unsculpted procedural base and reapplied on regeneration.
 - Material paint is stored separately, survives regeneration and is carried into mesh chunks.
 - The material paint layer can be painted using Blender Vertex Paint Mode with a palette-driven brush.
@@ -28,13 +31,13 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 
 - Production heightmaps use **one pixel per 4 × 4-stud Terrain voxel**.
 - Tiles never exceed **4096 × 4096 pixels**. Large regions are split into balanced tiles.
-- Every tile includes a primary 16-bit grayscale PNG, an 8-bit grayscale compatibility fallback with identical elevation bounds, an exact RGB colormap PNG, raw binary handoff files, JSON metadata, palette snapshot and exact Studio selection instructions.
+- Every tile includes a primary 16-bit grayscale PNG, an 8-bit grayscale compatibility fallback with identical elevation bounds, an exact RGB colormap PNG, raw height/material streams, an unsigned-byte `Biome.raw8` field, a `Geology.json` cave/overhang/strata sidecar, JSON metadata, a palette snapshot and exact Studio selection instructions.
 - Height values use one fixed shared world range across tiles. No independent tile normalization.
 - Erosion is built once over the world domain, and each tile uses a one-voxel halo for border slope evaluation; tile partitioning does not change exported height or automatic colormap samples.
 - Sculpt, building-pad, road, river, deformation-brush and connected-erosion offsets are captured from `RBLX_BaseElevation` in world studs and applied to the regenerated export field, including edited chunk meshes. Export rejects incomplete edit layers, mismatched source settings and unapplied object transforms.
 - An orientation fixture contains an L-shaped landmark to detect mirrored or rotated image mapping.
 - The editable stock palette contains Roblox's documented standard material RGB keys. Additional Expanded Terrain material definitions use fixed slots 23–63; stock material slots 2–22 are not reassigned. The Studio companion can validate/configure empty custom slots before using the native Heightmap/Colormap importer.
-- Optional Roblox Studio companion plugin writes native 4-stud voxels, applies surface/subsurface materials and water, reads back corner/center samples to verify voxel channels, and offers an early procedural cave-carving pass.
+- The Roblox Studio companion writes native 4-stud voxels with biome-dependent strata, water, connected cave tunnels, chambers and cliff overhangs. Adjacent export tiles receive deterministic shared-edge cave portals, and small export tiles retain cave and overhang generation. The importer streams bounded voxel-write blocks and retains compatibility with older four-file packages.
 
 ### Complete terrain shaping
 
@@ -42,7 +45,7 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - Styled Bézier and Poly curves can be applied as physical road corridors or carved river channels. Roads grade a corridor to the sampled centerline profile with adjustable shoulders and crown; rivers cut a bed with configurable depth and banks.
 - A cursor-centered deformation brush supports raise, lower, smooth and flatten modes with radius and falloff controls.
 - Selected generated terrain meshes are mosaicked into one world-space heightfield before edits. Pads, roads, rivers, deformation and erosion therefore cross tile boundaries and write matching shared edge elevations back to each tile.
-- Erosion can run as one connected hydraulic, D8 drainage and thermal pass across a selected multi-tile region. The procedural baseline remains unchanged, so edits continue to be preserved as sculpt offsets during regeneration.
+- Erosion can run as one connected hydraulic, priority-flood/MFD drainage and thermal pass across a selected multi-tile region. The procedural baseline remains unchanged, so edits continue to be preserved as sculpt offsets during regeneration.
 - Curve guides remain editable Blender objects; applying their shaping to terrain is a separate operation.
 
 ### Preview and scale analysis
@@ -69,7 +72,7 @@ python scripts/build_extension.py
 
 For Blender 4.5 LTS and newer, choose **Edit → Preferences → Get Extensions → Install from Disk** and select:
 
-`dist/rblx_terrain_studio-0.7.0.zip`
+`dist/rblx_terrain_studio-0.8.0.zip`
 
 The script also produces a manual add-on ZIP for environments that use the legacy add-on installer. It does **not** restore Blender 3.6 compatibility.
 
@@ -88,7 +91,7 @@ The default Roblox export tile ceiling is 8,192 studs. The exporter balances til
 3. Use **Export Roblox Terrain Package**.
 4. Import large heightmap/colormap tiles through **Terrain Editor → Create → Import**. Follow each tile's `Studio.txt` values exactly.
 5. Import the 64×64 L fixture before the production world to verify axes in your Studio environment. Use `docs/STUDIO_VALIDATION.md` for the acceptance checklist.
-6. Use the Studio companion only for smaller regions that require direct voxel writing, water channels or the initial cave pass. It has a 30-million-cell safety limit; use the native importer for large world tiles.
+6. Use the Studio companion whenever the export requires depth-based strata, water, cave networks, chambers or overhangs. Select all six handoff files from the same tile folder. The companion processes large tiles in bounded voxel-write blocks; the native importer remains a surface-only alternative.
 
 ## Build the Studio companion
 
@@ -121,7 +124,7 @@ A GitHub Actions matrix is configured for Blender 4.5 LTS, 5.2 LTS and 5.3.1. A 
 
 ## Known limitations
 
-This is an active development project, not complete Gaea parity. Multi-tile shaping requires selecting the complete rectangular group of adjoining, unchunked generated meshes; all selected tiles must have been generated with RBLX Terrain Studio 0.7.0 or newer and share a world sample spacing, terrain-field signature, seed, world envelope, elevation range and sea level. The connected edit mosaic is capped at 1.5 million samples; reduce mesh resolution or edit a smaller connected tile group when that limit is exceeded. Gaps, rotated/scaled meshes, chunk meshes and incompatible tile grids are rejected rather than bridged. Road profiles now preserve both route tie-ins, smooth vertical transitions over a configurable curve length and enforce a maximum longitudinal grade; routes are rejected when their endpoint elevations cannot meet that grade. This is terrain-authoring design, not a stamped civil-engineering road design or compliance certification. River shaping now routes a configured discharge through a series of channel reaches using Manning flow capacity, conserves water volume between reach storage and the downstream outlet, and transports sediment with channel-bed erosion and deposition. The river solver is a 1D reach approximation, not a full 2D free-surface or grain-size CFD model, and it does not create a separate visible water surface. Other future work includes layered material strata, robust hand-authored cave graphs and controllable overhangs, vegetation/rock instance scattering with Roblox asset manifests, and automatic Studio mesh-proxy placement. The companion cave feature is an experimental noise-based carving pass, not a full cave authoring system.
+This is an active development project, not complete Gaea parity. Biome and cave generation are deterministic procedural approximations rather than climate simulation or hand-authored geological modeling. Cave and overhang generation is supported on every valid export tile; feature radii and extents adapt to the tile dimensions. Cave networks use stable shared-edge portals, allowing tunnels to continue across adjacent exported tiles when those tiles are imported with the companion plugin. The heightmap/colormap importer is surface-only; the Studio companion writes bounded voxel blocks rather than allocating a world-sized voxel volume. Multi-tile shaping requires selecting the complete rectangular group of adjoining, unchunked generated meshes; all selected tiles must have been generated with RBLX Terrain Studio 0.7.0 or newer and share a world sample spacing, terrain-field signature, seed, world envelope, elevation range and sea level. The connected edit mosaic is capped at 1.5 million samples; reduce mesh resolution or edit a smaller connected tile group when that limit is exceeded. Gaps, rotated/scaled meshes, chunk meshes and incompatible tile grids are rejected rather than bridged. Road profiles now preserve both route tie-ins, smooth vertical transitions over a configurable curve length and enforce a maximum longitudinal grade; routes are rejected when their endpoint elevations cannot meet that grade. This is terrain-authoring design, not a stamped civil-engineering road design or compliance certification. River shaping now routes a configured discharge through a series of channel reaches using Manning flow capacity, conserves water volume between reach storage and the downstream outlet, and transports sediment with channel-bed erosion and deposition. The river solver is a 1D reach approximation, not a full 2D free-surface or grain-size CFD model, and it does not create a separate visible water surface. Other future work includes manually authored cave graph editing, explicit biome transition painting, vegetation/rock instance scattering with Roblox asset manifests, and automatic Studio mesh-proxy placement.
 
 ## License
 

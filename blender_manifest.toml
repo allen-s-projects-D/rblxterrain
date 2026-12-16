@@ -1,8 +1,8 @@
 schema_version = "1.0.0"
 id = "rblx_terrain_studio"
-version = "0.7.0"
+version = "0.8.0"
 name = "RBLX Terrain Studio"
-tagline = "Connected multi-tile terrain authoring for Roblox"
+tagline = "Biome geology and connected terrain authoring for Roblox"
 maintainer = "RBLX Terrain Studio contributors"
 type = "add-on"
 tags = ["Add Mesh", "Modeling", "3D View"]

@@ -28,11 +28,11 @@ Use range direction to establish coherent connected mountain systems before chan
 4. Use the cursor-centered deformation brush or Blender sculpting to raise, lower, smooth and flatten local terrain. The generator stores sculpt deltas separately and reapplies them when the same region is regenerated.
 5. For building pads, road cut/fill, river channels or erosion across tile edges, select every adjoining generated tile that should participate. The selected tiles must make one complete rectangular sample mosaic and must not be Roblox mesh chunks.
 6. Place the 3D cursor at settlement/building locations and use the building-pad operator. Draw Bézier or Poly road/river curves, style them from the selected palette, conform them to terrain if needed, then apply the curve. Roads use a maximum longitudinal grade and vertical-curve length to fit a smooth cut/fill profile between both path endpoints. Rivers use the configured discharge and Manning roughness to route water through channel reaches while sediment is eroded, transported and deposited.
-7. Use **Run Connected Erosion** on the selected tile mosaic to run hydraulic, D8 drainage and thermal passes across tile boundaries. Do not run erosion independently on adjoining tiles when continuous drainage is required.
+7. Use **Run Connected Erosion** on the selected tile mosaic to run advected hydraulic droplets, Priority-Flood/MFD drainage and conservative thermal passes across tile boundaries. Do not run erosion independently on adjoining tiles when continuous drainage is required.
 8. Set the palette-driven Vertex Paint brush and paint biome materials. `RBLX_MaterialPaint` is preserved across regeneration and chunking.
 9. Use mesh chunking and the Roblox preflight checker for the mesh route.
 10. Export the tiled Roblox package. Import the L orientation fixture before production tiles.
-11. Import large tiles through Roblox's native Terrain heightmap/colormap workflow. Use the Studio companion for smaller regions that need direct voxel channels, water or experimental cave carving.
+11. Use Roblox's native Terrain heightmap/colormap workflow for surface-only terrain. For material strata, water, caves or overhangs, use the Studio companion and select all six files (`Height.raw16`, `Colormap.raw24`, `Height.json`, `palette.json`, `Biome.raw8`, `Geology.json`) from the same tile folder. Direct voxel writes are streamed in bounded blocks and can process the full 4096 × 4096-pixel export tile.
 
 ## Road grades and river flow
 
@@ -44,7 +44,7 @@ The river model is a deterministic 1D reach approximation. It accounts for reach
 
 ## Erosion
 
-Hydraulic erosion follows local downhill paths and deposits sediment where droplets stall. D8 flow accumulation carves a drainage network. Thermal erosion relaxes steep slopes. For production-sized tiles, these effects are simulated on a coarse field and the broad-form erosion delta is transferred to the final sample grid; this keeps expensive droplet and watershed work bounded. It is a visual terrain approximation, not a full fluid simulation.
+Hydraulic erosion advances seeded droplets with inertia, bilinear terrain sampling, sediment-capacity pickup/deposition and water evaporation. Priority-Flood routes closed depressions and multiple-flow-direction accumulation spreads runoff into connected drainage networks. Thermal erosion simultaneously redistributes material to lower neighboring samples and conserves heightfield mass. For production-sized tiles, these effects are simulated on a coarse field and the broad-form erosion delta is transferred to the final sample grid; this keeps expensive droplet and watershed work bounded. It is a visual terrain approximation, not a full fluid simulation.
 
 ## Performance
 
@@ -52,4 +52,4 @@ Hydraulic erosion follows local downhill paths and deposits sediment where dropl
 - Generate the full-region mesh only at a resolution appropriate to the sculpting task.
 - Use 4-stud pixel sampling only for Roblox heightmap export.
 - Prefer default 8,192-stud export tiles. Use smaller tiles for direct voxel companion imports.
-- The direct Studio plugin stops before writing more than 30 million voxel cells in a tile.
+- The companion bounds each Terrain API write and only decodes the active XY tile block; the full tile is not expanded into a world-sized voxel array.

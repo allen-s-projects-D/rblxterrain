@@ -14,14 +14,18 @@ Install the resulting plugin model in Roblox Studio's plugins folder, restart St
 
 ## Import a tile
 
-Use a smaller tile size for direct voxel writes. The plugin rejects imports above 30 million cells. For the entire Legends of War world, use the native Terrain heightmap importer.
+Direct voxel writes are streamed in bounded blocks; there is no fixed per-tile voxel-cell ceiling. Keep each export tile within the add-on's 4096-pixel-per-axis package limit. For surface-only imports, the native Terrain heightmap importer remains available.
 
-Select all four files from the *same* exported tile folder:
+Select all six files from the *same* exported tile folder for the new Milestone 3 features:
 
 - `Height.raw16`: top-down, unsigned big-endian 16-bit height samples.
 - `Colormap.raw24`: top-down, exact RGB palette keys.
 - `Height.json`: tile sample count, world dimensions, origin, vertical range, sea level and axes.
 - `palette.json`: exact RGB-to-material entries and optional Expanded Terrain slot definitions.
+- `Biome.raw8`: one unsigned-byte biome ID per pixel, top-down.
+- `Geology.json`: versioned cave tunnel/chamber graphs, cliff overhangs, biome lookup and depth-based strata profiles.
+
+Older packages can still be imported with the original four files. For new packages, `Biome.raw8` and `Geology.json` must be selected together.
 
 For a native Heightmap/Colormap import that uses custom materials, first click **Prepare custom slots for native heightmap import**. This validates the stock palette colors against the current place and configures only empty additional slots from 23–63. Existing slots must match the declared base material, variant and tint. The operation is undoable; if any conflict is found, it stops before applying slot changes.
 
@@ -31,13 +35,16 @@ For direct voxel import, click **Write voxel Terrain**. The plugin caches each s
 
 - Writes native 4-stud solid material and occupancy channels.
 - Uses exact palette RGB keys to resolve surface materials.
-- Adds a rock subsurface and liquid occupancy below sea level.
+- Applies biome-specific topsoil, subsoil, fractured-rock and bedrock materials at their configured depths.
+- Writes liquid occupancy below sea level.
 - Supports 21 stock terrain slots (2–22) and fixed additional custom slots (23–63) when Expanded Terrain is enabled in the place. Built-in slots are resolved and preserved; occupied custom slots must match the exported palette exactly.
-- Experimental noise-based tunnel carving can create enclosed cavities in sufficiently thick land. This is not yet a hand-authored cave graph or overhang generator.
+- Carves deterministic connected tunnel segments and junction chambers from `Geology.json`.
+- Writes oriented rock ledges as additional solid voxel occupancy to create cliff overhangs.
+- Uses 128 × 128-pixel spatial buckets so tunnel and shelf checks stay local to each import chunk. Adjacent export tiles receive deterministic matching cave portals at their shared edges. Cave and overhang geometry adapts to small valid tiles instead of being disabled by a 256-stud minimum.
 - Reads back the unique four tile corners and center after a completed import, checking solid occupancy, surface material/material index and water occupancy where applicable.
-- 30 million voxel-cell safety cap per import.
+- Bounded voxel-write blocks (at most one million cells per Terrain API write); no fixed total per-tile cell cap.
 - Rejects malformed raw lengths, invalid sample counts, non-4-stud spacing, unknown RGB keys and conflicting custom material slot configurations.
 
 GitHub Actions compiles the Luau source and builds the plugin model with Rojo on each push and pull request. This is a syntax/package check, not a substitute for a real Studio import and undo test.
 
-The large-map workflow remains the native Terrain Editor heightmap/colormap importer. This plugin exists for smaller tiles that need direct voxel channels. See `docs/ROBLOX_EXPORT.md`.
+The native Terrain Editor heightmap/colormap workflow remains a surface-only alternative. Heightmaps cannot encode caves or overhangs; these require the companion's direct voxel writer. The companion streams the terrain in bounded blocks and supports the package's full 4096 × 4096-pixel tile dimensions. See `docs/ROBLOX_EXPORT.md`.

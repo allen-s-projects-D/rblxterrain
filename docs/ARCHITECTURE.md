@@ -6,10 +6,13 @@ RBLX Terrain Studio separates the procedural field, Blender authoring, Roblox pa
 
 - `rblxterrain/noise.py`: deterministic value noise, fBm, ridged noise and domain warping.
 - `rblxterrain/engine.py`: rectangular signed heightfields, continent masks, coherent mountain ranges, coastal shelves and bathymetry. NumPy generation is processed in row slabs to cap temporary memory; a pure-Python fallback is available.
-- `rblxterrain/hydrology.py`: D8 steepest-descent flow accumulation and drainage carving.
+- `rblxterrain/hydrology.py`: Priority-Flood depression routing, multiple-flow-direction runoff accumulation and widened drainage carving.
 - `rblxterrain/overrides.py`: resampling of persistent sculpt and material-paint edit fields.
 - `rblxterrain/materials.py`: editable stock/custom material palette, exact RGB validation and Blender-linear/sRGB conversion.
-- `rblxterrain/roblox_package.py`: 4-stud sample generation, balanced tiling, material maps, raw streams, JSON metadata and Studio instructions.
+- `rblxterrain/biomes.py`: world-coordinate temperature/moisture fields, deterministic nine-biome classification, palette mapping and Blender color conversion.
+- `rblxterrain/strata.py`: validated per-biome topsoil, subsoil, fractured-rock and bedrock profiles.
+- `rblxterrain/caves.py`: deterministic cave tunnel graphs, junction chambers and cliff-shelf overhang descriptors.
+- `rblxterrain/roblox_package.py`: 4-stud sample generation, balanced tiling, climate material maps, raw height/material/biome streams, geology sidecars, metadata and Studio instructions.
 - `rblxterrain/mesh_chunks.py`: crack-free regular-grid chunk planning and Roblox mesh preflight metrics.
 - `rblxterrain/export.py`: streaming, stdlib PNG and raw binary writers.
 - `operators.py`, `preview_ops.py`, `shaping_ops.py`, `advanced_shaping_ops.py` and `ui.py`: Blender properties, generation, painting, mesh splitting, preflight, Roblox export, stepped 4-stud preview, slope visualization, character scale reference and terrain editing.
@@ -42,7 +45,7 @@ Heightmap rows are emitted north-to-south (positive Z to negative Z); columns ru
 
 `advanced_shaping_ops.py` collects selected generated meshes into one world-space sample mosaic through `rblxterrain/shaping.py`. It requires a complete rectangular sample lattice with equal per-axis spacing and matching terrain-field signature, seed/world envelope/height/sea-level metadata. Interior overlaps, gaps and mosaics above 1.5 million samples are rejected; for multi-tile edits, older meshes must be regenerated with version 0.7.0 or newer to stamp the shared field signature; single-tile edits remain compatible with older generated meshes. Shared edge samples are averaged on input, edited once, then written back identically to every tile. Building pads, constrained road grading, river-channel excavation plus reach-scale water/sediment simulation, deformation brushes and connected erosion all use this shared grid; `RBLX_BaseElevation` is left unchanged so edits remain persistent offsets. The existing curve tools style and conform Bézier/Poly guides; applying a styled curve is a separate physical terrain operation.
 
-Connected erosion normalizes the selected world elevations to the generated height range, runs hydraulic droplets, D8 drainage and thermal relaxation once over the assembled mosaic, then converts the result back to world studs. This allows flow paths and thermal movement to cross tile boundaries instead of restarting at each mesh edge.
+Connected erosion normalizes the selected world elevations to the generated height range, runs advected hydraulic droplets, priority-flood/MFD drainage and conservative thermal relaxation once over the assembled mosaic, then converts the result back to world studs. This allows flow paths and thermal movement to cross tile boundaries instead of restarting at each mesh edge.
 
 Road design resamples the centerline by world station, smooths its target profile over a configurable vertical-curve length, preserves endpoint tie-ins and iteratively enforces a maximum longitudinal grade. River design first carves a cross-section, then uses a 1D reach solver. The solver routes water storage using Manning flow capacity in SI units, tracks sediment solid volume, and applies rate-limited bed erosion and deposition. Its water and sediment balances are exposed as curve custom properties.
 
@@ -55,6 +58,14 @@ Road design resamples the centerline by world station, smooths its target profil
 1. **Native Terrain Importer:** 16-bit height PNG plus exact-byte RGB colormap PNG, one 4-stud voxel per pixel, with an 8-bit height fallback using identical elevation bounds. Black/white heights use a fixed shared world range; every tile carries exact selection size and center instructions. Sculpt, pad, road, river, deformation and connected-erosion deltas are sampled from Blender's regular-grid edit layer and applied before export. This is the recommended path for large world tiles.
 2. **Studio companion plugin:** raw16 elevation and raw24 material streams are read directly and written with `Terrain:WriteVoxelChannels`. It is intended for smaller feature tiles, additional voxel channels, water and the early cave pass.
 3. **Mesh chunks:** conventional meshes are split into regular patches under the configured triangle and side-length limits. Chunks reuse source border samples exactly.
+
+## Advanced generation data flow
+
+Blender generation evaluates temperature and moisture from absolute world coordinates plus seed, latitude, elevation and slope. Adjacent samples therefore receive the same climate values independent of tile layout. The nine biome IDs are stored as point attributes (`RBLX_BiomeId`, `RBLX_Temperature`, `RBLX_Moisture`) and the automatic material paint is derived from the classified biome; explicit vertex paint remains the surface override.
+
+Roblox export writes `Biome.raw8` in the same north-to-south row order as the height/material streams. `Geology.json` contains deterministic 3D cave segments and chamber spheres, oriented overhang descriptors, a biome-ID lookup and per-biome depth profiles. The Studio companion buckets cave/ledge descriptors by 128-pixel spatial chunks before evaluating voxels, applies strata below the surface, carves graph geometry and adds ledge occupancy. These data are optional for legacy packages but must be loaded together.
+
+Tile-local cave graphs are joined by deterministic shared-edge portals. Both sides derive the portal coordinate and vertical placement from the shared one-cell height halo, so tunnel segments and junction chambers meet across adjacent exports. Cave and overhang dimensions adapt to the tile footprint and remain enabled on small valid tiles. Heightmap and colormap imports remain surface-only; the Studio companion uses bounded voxel-write blocks for full 3D features.
 
 ## Version policy
 

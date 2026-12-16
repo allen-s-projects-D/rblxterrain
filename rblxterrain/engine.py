@@ -45,6 +45,11 @@ class TerrainConfig:
     sea_level: float = 0.0
     edge_falloff: float = 0.10
     biome: str = "TEMPERATE"
+    biome_temperature_offset: float = 0.0
+    biome_moisture_offset: float = 0.0
+    erosion_inertia: float = 0.32
+    erosion_evaporation: float = 0.015
+    erosion_min_slope: float = 0.01
 
 def _smoothstep(a, b, x):
     if a == b:
@@ -203,65 +208,208 @@ def generate_heightfield(cfg, progress=None):
     except ImportError:
         return _generate_heightfield_python(cfg,nx,ny,progress)
 
-def apply_hydraulic_erosion(grid, iterations=20, rain=0.035, capacity=3.0, deposition=0.3, seed=42):
-    """Deterministic droplet erosion with bounded work and conservative sediment updates."""
+def _sample_height_bilinear(grid, x, y):
+    """Bilinearly sample a row-major heightfield at floating grid coordinates."""
+    height = len(grid)
+    width = len(grid[0]) if height else 0
+    x = max(0.0, min(width - 1.0, float(x)))
+    y = max(0.0, min(height - 1.0, float(y)))
+    x0, y0 = int(math.floor(x)), int(math.floor(y))
+    x1, y1 = min(width - 1, x0 + 1), min(height - 1, y0 + 1)
+    tx, ty = x - x0, y - y0
+    top = float(grid[y0][x0]) * (1.0 - tx) + float(grid[y0][x1]) * tx
+    bottom = float(grid[y1][x0]) * (1.0 - tx) + float(grid[y1][x1]) * tx
+    return top * (1.0 - ty) + bottom * ty
+
+
+def _deposit_bilinear(grid, x, y, amount):
+    """Distribute sediment to the four samples surrounding a droplet."""
+    height = len(grid)
+    width = len(grid[0]) if height else 0
+    x0, y0 = int(math.floor(x)), int(math.floor(y))
+    x1, y1 = min(width - 1, x0 + 1), min(height - 1, y0 + 1)
+    tx, ty = x - x0, y - y0
+    grid[y0][x0] += amount * (1.0 - tx) * (1.0 - ty)
+    grid[y0][x1] += amount * tx * (1.0 - ty)
+    grid[y1][x0] += amount * (1.0 - tx) * ty
+    grid[y1][x1] += amount * tx * ty
+
+
+def _erode_bilinear(grid, x, y, amount):
+    """Remove terrain proportionally from the same four bilinear samples."""
+    height = len(grid)
+    width = len(grid[0]) if height else 0
+    x0, y0 = int(math.floor(x)), int(math.floor(y))
+    x1, y1 = min(width - 1, x0 + 1), min(height - 1, y0 + 1)
+    tx, ty = x - x0, y - y0
+    weights = (
+        ((y0, x0), (1.0 - tx) * (1.0 - ty)),
+        ((y0, x1), tx * (1.0 - ty)),
+        ((y1, x0), (1.0 - tx) * ty),
+        ((y1, x1), tx * ty),
+    )
+    remaining = max(0.0, float(amount))
+    removed_total = 0.0
+    for (row, column), weight in weights:
+        requested = remaining * weight
+        available = max(0.0, float(grid[row][column]))
+        removed = min(available, requested)
+        grid[row][column] = float(grid[row][column]) - removed
+        removed_total += removed
+    return removed_total
+
+
+def apply_hydraulic_erosion(
+    grid,
+    iterations=20,
+    rain=0.035,
+    capacity=3.0,
+    deposition=0.3,
+    seed=42,
+    inertia=0.32,
+    evaporation=0.015,
+    min_slope=0.01,
+):
+    """Run deterministic advected-droplet hydraulic erosion.
+
+    Droplets use bilinear height sampling, inertia, water evaporation and a
+    sediment-capacity model. Sediment is deposited on deceleration or at the
+    end of a path. Work and all movement are bounded to the supplied tile.
+    """
     height = len(grid)
     width = len(grid[0]) if height else 0
     if width < 3 or height < 3:
         return grid
+    if any(len(row) != width for row in grid):
+        raise ValueError("Hydraulic erosion requires a rectangular heightfield")
     iterations = max(0, min(200000, int(iterations)))
+    if iterations == 0:
+        return grid
+    inertia = max(0.0, min(0.95, float(inertia)))
+    evaporation = max(0.0, min(0.95, float(evaporation)))
+    rain = max(0.00001, min(0.2, float(rain)))
+    capacity = max(0.01, min(10.0, float(capacity)))
+    deposition = max(0.0, min(1.0, float(deposition)))
+    min_slope = max(0.000001, min(0.25, float(min_slope)))
+    max_steps = min(64, max(width, height))
     for drop in range(iterations):
-        x = 1 + ((drop * 2654435761 + seed * 97) % (width-2))
-        y = 1 + ((drop * 2246822519 + seed * 193) % (height-2))
+        # A low-discrepancy integer hash gives deterministic, well-distributed
+        # starting positions without importing random or allocating point lists.
+        x = 1.0 + ((drop * 2654435761 + seed * 97) % ((width - 2) * 1009)) / 1009.0
+        y = 1.0 + ((drop * 2246822519 + seed * 193) % ((height - 2) * 1013)) / 1013.0
+        x = min(width - 1.001, x)
+        y = min(height - 1.001, y)
+        direction_x = 0.0
+        direction_y = 0.0
         sediment = 0.0
-        for step in range(min(36, max(width,height))):
-            # Droplets stop at the world boundary. Without this guard, a
-            # downhill step onto row/column zero could wrap Python negative
-            # indices or step beyond the opposite edge on the next iteration.
-            if x <= 0 or x >= width - 1 or y <= 0 or y >= height - 1:
+        water = 1.0
+        for _ in range(max_steps):
+            if x < 1.0 or x >= width - 2.0 or y < 1.0 or y >= height - 2.0:
                 break
-            h = grid[y][x]
-            if h <= 0.0:
+            old_height = _sample_height_bilinear(grid, x, y)
+            grad_x = (
+                _sample_height_bilinear(grid, x + 1.0, y)
+                - _sample_height_bilinear(grid, x - 1.0, y)
+            ) * 0.5
+            grad_y = (
+                _sample_height_bilinear(grid, x, y + 1.0)
+                - _sample_height_bilinear(grid, x, y - 1.0)
+            ) * 0.5
+            direction_x = direction_x * inertia - grad_x * (1.0 - inertia)
+            direction_y = direction_y * inertia - grad_y * (1.0 - inertia)
+            magnitude = math.sqrt(direction_x * direction_x + direction_y * direction_y)
+            if magnitude < 1e-9:
+                if sediment > 0:
+                    _deposit_bilinear(grid, x, y, sediment)
                 break
-            best = (x, y, h)
-            for oy in (-1,0,1):
-                for ox in (-1,0,1):
-                    if ox == 0 and oy == 0: continue
-                    nh = grid[y+oy][x+ox]
-                    if nh < best[2]: best = (x+ox,y+oy,nh)
-            nx, ny, low = best
-            if nx == x and ny == y:
-                # Deposit where the droplet stalls.
-                grid[y][x] += sediment * deposition
+            direction_x /= magnitude
+            direction_y /= magnitude
+            next_x = x + direction_x
+            next_y = y + direction_y
+            if next_x < 1.0 or next_x >= width - 2.0 or next_y < 1.0 or next_y >= height - 2.0:
+                if sediment > 0:
+                    _deposit_bilinear(grid, x, y, sediment)
                 break
-            slope = max(0.0001, h-low)
-            erode = min(h*0.08, rain * (1.0 + slope) * capacity)
-            grid[y][x] = max(0.0, h-erode)
-            sediment += erode
-            sediment *= 0.985
-            x, y = nx, ny
+            next_height = _sample_height_bilinear(grid, next_x, next_y)
+            delta_height = next_height - old_height
+            slope = max(min_slope, -delta_height)
+            if delta_height > 0.0 or magnitude < 1e-8:
+                amount = min(sediment, max(sediment * deposition, sediment * 0.5))
+                _deposit_bilinear(grid, x, y, amount)
+                sediment -= amount
+                if sediment > 0:
+                    _deposit_bilinear(grid, x, y, sediment)
+                break
+            sediment_capacity = max(slope, min_slope) * magnitude * water * capacity
+            if sediment > sediment_capacity:
+                amount = (sediment - sediment_capacity) * deposition
+                _deposit_bilinear(grid, x, y, amount)
+                sediment -= amount
+            else:
+                amount = min(
+                    (sediment_capacity - sediment) * 0.25,
+                    max(0.0, old_height) * 0.08,
+                    rain * (1.0 + slope) * water,
+                )
+                if amount > 0.0:
+                    removed = _erode_bilinear(grid, x, y, amount)
+                    sediment += removed
+            x, y = next_x, next_y
+            water *= 1.0 - evaporation
+            if water < 0.01:
+                if sediment > 0:
+                    _deposit_bilinear(grid, x, y, sediment)
+                break
+        else:
+            if sediment > 0:
+                _deposit_bilinear(grid, x, y, sediment)
     return grid
 
+
 def apply_thermal_erosion(grid, iterations=8, talus=0.035, strength=0.18):
-    """Relax slopes by moving material from steep cells to their lowest neighbor."""
+    """Conservatively relax steep slopes by distributing material to lower neighbors.
+
+    Every pass computes simultaneous outflows, limits the amount removed from
+    each source sample, and transfers the same amount to its lower neighbors.
+    Boundary cells participate, so no sediment silently disappears at tile edges.
+    """
     height = len(grid)
     width = len(grid[0]) if height else 0
-    for _ in range(max(0, min(100, int(iterations)))):
-        delta = [[0.0]*width for _ in range(height)]
-        for y in range(1,height-1):
-            for x in range(1,width-1):
-                h = grid[y][x]
-                low_x, low_y, low = x, y, h
-                for oy in (-1,0,1):
-                    for ox in (-1,0,1):
-                        nh=grid[y+oy][x+ox]
-                        if nh < low: low_x,low_y,low=x+ox,y+oy,nh
-                excess = h-low-talus
-                if excess > 0:
-                    move = excess*strength
-                    delta[y][x] -= move
-                    delta[low_y][low_x] += move
-        for y in range(1,height-1):
-            for x in range(1,width-1):
-                grid[y][x] = grid[y][x]+delta[y][x]
+    if width < 2 or height < 2:
+        return grid
+    if any(len(row) != width for row in grid):
+        raise ValueError("Thermal erosion requires a rectangular heightfield")
+    iterations = max(0, min(100, int(iterations)))
+    talus = max(0.0, min(0.5, float(talus)))
+    strength = max(0.0, min(1.0, float(strength)))
+    offsets = (
+        (-1, -1, math.sqrt(2.0)), (0, -1, 1.0), (1, -1, math.sqrt(2.0)),
+        (-1, 0, 1.0), (1, 0, 1.0),
+        (-1, 1, math.sqrt(2.0)), (0, 1, 1.0), (1, 1, math.sqrt(2.0)),
+    )
+    for _ in range(iterations):
+        delta = [[0.0] * width for _ in range(height)]
+        for y in range(height):
+            for x in range(width):
+                source = float(grid[y][x])
+                lower = []
+                total_excess = 0.0
+                for ox, oy, distance in offsets:
+                    nx, ny = x + ox, y + oy
+                    if nx < 0 or nx >= width or ny < 0 or ny >= height:
+                        continue
+                    difference = source - float(grid[ny][nx])
+                    excess = difference / distance - talus
+                    if excess > 0.0:
+                        lower.append((ny, nx, excess))
+                        total_excess += excess
+                if total_excess <= 0.0:
+                    continue
+                moved = min(total_excess * strength, total_excess * 0.5)
+                delta[y][x] -= moved
+                for ny, nx, excess in lower:
+                    delta[ny][nx] += moved * (excess / total_excess)
+        for y in range(height):
+            for x in range(width):
+                grid[y][x] = float(grid[y][x]) + delta[y][x]
     return grid

@@ -40,9 +40,9 @@ This checklist covers the native Terrain heightmap route and the RBLX Terrain St
 
 ## Companion voxel importer and read-back
 
-1. Use a small tile below the 30-million-cell safety cap. Select `Height.raw16`, `Colormap.raw24`, `Height.json` and `palette.json` from the same tile folder.
+1. Select `Height.raw16`, `Colormap.raw24`, `Height.json`, `palette.json`, `Biome.raw8` and `Geology.json` from the same tile folder. The companion streams bounded write blocks and supports the full 4096 × 4096-pixel tile size. Legacy exports may still use the original four files.
 2. Use a tile with at least 3 × 3 pixels, then click **Write voxel Terrain**. The progress status should finish with **Read-back verified 5/5 unique samples**. Smaller tiles may contain fewer unique corner/center positions.
-3. Confirm the four corners and center report no occupancy or material mismatch. Inspect surface shape, rock subsurface and sea-level liquid in the 3D viewport.
+3. Confirm the four corners and center report no occupancy or material mismatch. Inspect surface shape, per-biome topsoil/subsoil/bedrock bands, sea-level liquid, cave tunnels/chambers and overhang shelves in the 3D viewport. Verify that caves remain enclosed and do not intersect the surface unintentionally.
 4. Undo the import and verify that the Terrain returns to its previous state.
 5. For a palette with additional custom materials, load the four tile package files in the companion and click **Prepare custom slots for native heightmap import**. Verify each free fixed slot from 23–63 is configured and the stock slots are only checked, not changed. Repeat with the same palette; it must verify without changing any slot. Then deliberately change one custom slot's tint or base material and verify preparation fails without partial slot changes. Built-in slots 2–22 must remain unchanged.
 6. Cancel during a larger small-tile import. Verify the status indicates a partial write and that one Studio Undo restores the pre-import state.
@@ -53,6 +53,9 @@ Check that the importer rejects each of the following before or during import wi
 
 - Raw byte length that does not equal the dimensions in `Height.json`.
 - A colormap RGB triplet absent from `palette.json`.
+- A `Biome.raw8` length that does not match the tile sample dimensions.
+- A missing companion half of the `Biome.raw8` / `Geology.json` pair.
+- A malformed cave segment, chamber, overhang descriptor or strata material name.
 - Width/depth inconsistent with four studs per pixel.
 - Tile origin not aligned to the 4-stud voxel grid.
 - A custom slot that is already occupied by a different material configuration.
@@ -62,4 +65,4 @@ For a validation report, record the Studio version/build, place setting for Expa
 
 ## Acceptance condition
 
-Milestone 1 should be treated as Studio-validated only after the L fixture, production height mapping, neighboring tile seams, sculpt/pad transfer, exact material mapping, five-sample read-back and Undo all pass in a real Studio session. Automated repository tests and plugin code inspection alone do not meet that condition.
+The new cave/overhang/strata path is Studio-validated only after the six-file import, voxel visual inspection, tunnel/ledge continuity, depth-material inspection, five-sample read-back and Undo all pass. Milestone 1 should be treated as Studio-validated only after the L fixture, production height mapping, neighboring tile seams, sculpt/pad transfer, exact material mapping, five-sample read-back and Undo all pass in a real Studio session. Automated repository tests and plugin code inspection alone do not meet that condition.

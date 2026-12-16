@@ -386,6 +386,9 @@ class RBLX_OT_connected_erosion(bpy.types.Operator):
                 thermal_iterations=settings.thermal_iterations,
                 thermal_talus=settings.thermal_talus,
                 thermal_strength=settings.thermal_strength,
+                inertia=settings.erosion_inertia,
+                evaporation=settings.erosion_evaporation,
+                min_slope=settings.erosion_min_slope,
                 height_scale=mosaic["height_scale"],
                 height_offset=mosaic["sea_level"],
             )

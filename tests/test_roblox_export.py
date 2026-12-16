@@ -9,7 +9,7 @@ import zlib
 from rblxterrain.engine import TerrainConfig, generate_heightfield
 from rblxterrain.export import (write_heightmap_png, write_heightmap_png_8bit, write_colormap_png,
                                 write_heightmap_raw16, write_material_colormap_from_fields,
-                                write_material_raw24_from_fields)
+                                write_material_raw24_from_fields, write_biome_raw8)
 from rblxterrain.materials import (load_palette, validate_palette, classify_material_grid,
                                     palette_color_linear, paint_color_grid_to_material_names)
 from rblxterrain.roblox_package import export_roblox_tiles
@@ -161,6 +161,15 @@ class RobloxExportTests(unittest.TestCase):
         self.assertEqual(len(grid), 2)
         self.assertEqual(len(grid[0]), 4)
 
+    def test_biome_raw8_is_top_down_and_validates_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "Biome.raw8")
+            write_biome_raw8(path, [[1, 2], [3, 4]])
+            with open(path, "rb") as stream:
+                self.assertEqual(stream.read(), bytes([3, 4, 1, 2]))
+            with self.assertRaisesRegex(ValueError, "unsigned bytes"):
+                write_biome_raw8(path, [[1, 2], [3, 256]])
+
     def test_roblox_package_tiles_and_studio_settings(self):
         cfg = TerrainConfig(
             width=16, depth=8, world_span=32, origin_x=100, origin_y=-52,
@@ -171,6 +180,7 @@ class RobloxExportTests(unittest.TestCase):
             self.assertEqual(manifest["tile_count"], 2)
             self.assertEqual(manifest["studs_per_pixel"], 4)
             self.assertEqual(manifest["heightmap_primary_encoding"], "16-bit grayscale PNG")
+            self.assertEqual(manifest["biome_model"], "world-coordinate temperature-moisture-elevation-slope-v1")
             self.assertEqual(
                 manifest["heightmap_compatibility_fallback"],
                 "8-bit grayscale PNG with identical world elevation bounds",
@@ -182,7 +192,26 @@ class RobloxExportTests(unittest.TestCase):
                 self.assertTrue(os.path.isfile(os.path.join(directory, tile["heightmap"])))
                 self.assertTrue(os.path.isfile(os.path.join(directory, tile["heightmap_8bit_fallback"])))
                 self.assertTrue(os.path.isfile(os.path.join(directory, tile["colormap"])))
-                self.assertTrue(os.path.isfile(os.path.join(directory, tile["studio_instructions"])))
+                self.assertTrue(os.path.isfile(os.path.join(directory, tile["biome_raw8"])))
+                self.assertTrue(os.path.isfile(os.path.join(directory, tile["geology_json"])))
+                with open(os.path.join(directory, tile["biome_raw8"]), "rb") as stream:
+                    biome_bytes = stream.read()
+                self.assertEqual(len(biome_bytes), tile["width_pixels"] * tile["height_pixels"])
+                self.assertTrue(set(biome_bytes).issubset(set(range(1, 10))))
+                with open(os.path.join(directory, tile["geology_json"]), encoding="utf-8") as stream:
+                    geology = json.load(stream)
+                self.assertEqual(geology["format_version"], 1)
+                self.assertIn("GRASSLAND", geology["strata_profiles"])
+                self.assertIn("cave_segments", geology)
+                self.assertIn("overhangs", geology)
+                instructions_path = os.path.join(directory, tile["studio_instructions"])
+                self.assertTrue(os.path.isfile(instructions_path))
+                with open(instructions_path, encoding="utf-8") as stream:
+                    instructions = stream.read()
+                self.assertIn("Height.raw16", instructions)
+                self.assertIn("Biome.raw8", instructions)
+                self.assertIn("Geology.json", instructions)
+                self.assertIn("surface-only", instructions)
                 with open(os.path.join(directory, tile["studio_instructions"]), encoding="utf-8") as stream:
                     instructions = stream.read()
                 self.assertIn("Selection Size X: 8.000", instructions)
@@ -321,6 +350,9 @@ class RobloxExportTests(unittest.TestCase):
             auto_full = open(os.path.join(full_auto_root, full_auto["tiles"][0]["colormap_raw24"]), "rb").read()
             auto_split = assemble_tiles(split_auto_root, split_auto["tiles"], "colormap_raw24", 3)
             self.assertEqual(auto_split, auto_full)
+            biome_full = open(os.path.join(full_auto_root, full_auto["tiles"][0]["biome_raw8"]), "rb").read()
+            biome_split = assemble_tiles(split_auto_root, split_auto["tiles"], "biome_raw8", 1)
+            self.assertEqual(biome_split, biome_full)
 
     def test_export_rejects_unaligned_world_origin(self):
         cfg = TerrainConfig(width=16, depth=8, world_span=32, origin_x=0, origin_y=2)
