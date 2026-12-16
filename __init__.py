@@ -3,8 +3,8 @@
 bl_info = {
     "name": "RBLX Terrain Studio",
     "author": "RBLX Terrain Studio contributors",
-    "version": (0, 2, 0),
-    "blender": (4, 2, 0),
+    "version": (0, 3, 0),
+    "blender": (4, 5, 0),
     "location": "View3D > Sidebar > RBLX Terrain",
     "description": "Procedural terrain generation and Roblox-oriented heightmap export",
     "category": "Add Mesh",
