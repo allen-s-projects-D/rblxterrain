@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: MIT
 import math
+import struct
 import unittest
 
 from rblxterrain.mesh_export import (
     MESH_HEADER,
     MESH_MAGIC,
+    MESH_HEADER,
     decode_mesh_binary,
     encode_mesh_binary,
     grid_lod_indices,
@@ -28,6 +30,20 @@ class MeshExportTests(unittest.TestCase):
         self.assertEqual(result["version"], 2)
         self.assertEqual(result["uvs"], [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)])
         self.assertEqual(len(payload), MESH_HEADER.size + 4 * 23 + 2 * 12)
+
+    def test_legacy_version_one_binary_remains_readable(self):
+        header = MESH_HEADER.pack(MESH_MAGIC, 1, len(self.vertices), len(self.triangles))
+        payload = bytearray(header)
+        for position, color in zip(self.vertices, self.colors):
+            payload.extend(struct.pack("<fffBBB", *(position + color)))
+        for triangle in self.triangles:
+            payload.extend(struct.pack("<III", *triangle))
+        result = decode_mesh_binary(payload)
+        self.assertEqual(result["version"], 1)
+        self.assertEqual(result["vertices"], [tuple(map(float, point)) for point in self.vertices])
+        self.assertEqual(result["colors"], self.colors)
+        self.assertEqual(result["triangles"], self.triangles)
+        self.assertIsNone(result["uvs"])
 
     def test_binary_round_trip_preserves_authored_uvs(self):
         uvs = [(0.0, 0.0), (8.0, 0.0), (0.0, 8.0), (8.0, 8.0)]
