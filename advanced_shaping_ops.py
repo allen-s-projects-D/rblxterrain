@@ -89,10 +89,19 @@ def _collect_selected_tiles(context):
         elif (metadata[0] != shared_metadata[0] or metadata[4] != shared_metadata[4] or
               any(abs(metadata[index] - shared_metadata[index]) > 1.0e-4 for index in (1, 2, 3))):
             raise ValueError("Selected tiles must share the same terrain generation settings, seed, world envelope, elevation range and sea level")
-        if (not _is_identity(obj.rotation_euler.x) or
+        if obj.parent is not None:
+            raise ValueError("%s is parented; unparent it while keeping its world transform before shaping" % obj.name)
+        if obj.rotation_mode == "QUATERNION":
+            rotated = abs(float(obj.rotation_quaternion.angle)) > 1.0e-5
+        elif obj.rotation_mode == "AXIS_ANGLE":
+            rotated = abs(float(obj.rotation_axis_angle[0])) > 1.0e-5
+        else:
+            rotated = (
+                not _is_identity(obj.rotation_euler.x) or
                 not _is_identity(obj.rotation_euler.y) or
-                not _is_identity(obj.rotation_euler.z) or
-                any(abs(float(obj.scale[i]) - 1.0) > 1.0e-5 for i in range(3))):
+                not _is_identity(obj.rotation_euler.z)
+            )
+        if rotated or any(abs(float(obj.scale[i]) - 1.0) > 1.0e-5 for i in range(3)):
             raise ValueError("%s has unapplied rotation or scale; apply transforms before shaping" % obj.name)
         if (abs(float(obj.location.x) - origin_x) > 1.0e-4 or
                 abs(float(obj.location.y) - origin_y) > 1.0e-4 or
@@ -310,6 +319,7 @@ class RBLX_OT_connected_erosion(bpy.types.Operator):
 
     def execute(self, context):
         settings = context.scene.rblx_terrain
+        from .operators import _region_river_scale
         try:
             _, mosaic = _collect_selected_tiles(context)
             if not (settings.erosion_iterations or settings.river_strength or settings.thermal_iterations):
@@ -320,8 +330,8 @@ class RBLX_OT_connected_erosion(bpy.types.Operator):
                 rain=settings.erosion_rain,
                 capacity=settings.erosion_capacity,
                 deposition=settings.erosion_deposition,
-                seed=settings.seed,
-                river_strength=settings.river_strength,
+                seed=mosaic["seed"],
+                river_strength=settings.river_strength * _region_river_scale(settings),
                 river_threshold=settings.river_threshold,
                 thermal_iterations=settings.thermal_iterations,
                 thermal_talus=settings.thermal_talus,
