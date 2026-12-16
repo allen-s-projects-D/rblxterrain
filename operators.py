@@ -10,7 +10,7 @@ from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
 from .rblxterrain.mesh_export import grid_lod_indices, write_mesh_binary
-from .rblxterrain.mesh_volume import build_collision_volume
+from .rblxterrain.mesh_volume import build_collision_volume, rasterize_displaced_heightfield
 from .rblxterrain.caves import build_geology_features
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MAX_MESH_CHUNKS
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute, create_point_color_attribute, copy_point_attribute
@@ -1061,19 +1061,9 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 if not all(math.isfinite(value) for position in world_positions for value in position):
                     raise ValueError("%s contains non-finite world-space vertices" % chunk.name)
                 if s.mesh_collision_enabled:
-                    horizontal_tolerance = 0.05
-                    grid_origin_x = world_positions[0][0]
-                    grid_origin_z = world_positions[0][2]
-                    for vertex_index, position in enumerate(world_positions):
-                        local_x = vertex_index % nx
-                        local_z = vertex_index // nx
-                        expected_x = grid_origin_x + width * local_x / (nx - 1)
-                        expected_z = grid_origin_z + depth * local_z / (nz - 1)
-                        if abs(position[0] - expected_x) > horizontal_tolerance or abs(position[2] - expected_z) > horizontal_tolerance:
-                            raise ValueError(
-                                "%s has horizontal vertex displacement; volumetric collision requires an unchanged regular X/Z grid. Use the native voxel route for non-heightfield caves or overhangs."
-                                % chunk.name
-                            )
+                    # The collision field is rasterized from the edited X/Z
+                    # projection. Folds and uncovered areas are rejected later.
+                    pass
                 minima = tuple(min(position[axis] for position in world_positions) for axis in range(3))
                 maxima = tuple(max(position[axis] for position in world_positions) for axis in range(3))
                 origin = tuple((minima[axis] + maxima[axis]) * 0.5 for axis in range(3))
@@ -1129,16 +1119,16 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     }
 
                 if s.mesh_collision_enabled:
-                    top_grid = [
-                        [world_positions[z * nx + x][1] for x in range(nx)]
-                        for z in range(nz)
-                    ]
+                    top_grid, collision_width, collision_depth, collision_center_x, collision_center_z = (
+                        rasterize_displaced_heightfield(world_positions, nx, nz)
+                    )
+                    collision_origin = (collision_center_x, origin[1], collision_center_z)
                     normalized_grid = [
                         [(value - float(s.sea_level_y)) / max(1e-6, float(s.height)) for value in row]
                         for row in top_grid
                     ]
-                    sample_x = width / (nx - 1)
-                    sample_z = depth / (nz - 1)
+                    sample_x = collision_width / (nx - 1)
+                    sample_z = collision_depth / (nz - 1)
                     collision_voxel_size = min(
                         128.0,
                         max(float(s.mesh_collision_voxel_size), sample_x, sample_z),
@@ -1156,7 +1146,8 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                             row.append(min(1.0, math.atan(math.sqrt(gx * gx + gz * gz)) / (math.pi * 0.5)))
                         slope_grid.append(row)
                     geology = build_geology_features(
-                        normalized_grid, slope_grid, width, depth, origin[0], origin[2],
+                        normalized_grid, slope_grid, collision_width, collision_depth,
+                        collision_origin[0], collision_origin[2],
                         float(s.height), sea_level_y=float(s.sea_level_y), seed=int(s.seed),
                         cave_count=int(s.cave_count), cave_radius_studs=float(s.cave_radius_studs),
                         overhang_density=float(s.overhang_density), overhang_length_studs=float(s.overhang_length_studs), pixel_centers=False,
@@ -1169,8 +1160,8 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                         network = segment.get("network")
                         if network not in first_nodes:
                             first_nodes[network] = segment["start"]
-                    minimum_x = origin[0] - width * 0.5
-                    minimum_z = origin[2] - depth * 0.5
+                    minimum_x = collision_origin[0] - collision_width * 0.5
+                    minimum_z = collision_origin[2] - collision_depth * 0.5
                     for network, start in first_nodes.items():
                         gx = max(0.0, min(nx - 1.0, (float(start[0]) - minimum_x) / sample_x))
                         gz = max(0.0, min(nz - 1.0, (float(start[2]) - minimum_z) / sample_z))
@@ -1188,7 +1179,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                                 "network": network,
                             })
                     volume_pieces = build_collision_volume(
-                        top_grid, width, depth, origin,
+                        top_grid, collision_width, collision_depth, collision_origin,
                         bottom_depth_studs=float(s.mesh_collision_bottom_depth),
                         voxel_size_studs=collision_voxel_size,
                         cave_segments=cave_segments,
@@ -1210,6 +1201,9 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                             "bytes": stats["bytes"],
                         })
                     chunk_record["collision"] = {
+                        "width_studs": collision_width,
+                        "depth_studs": collision_depth,
+                        "origin": list(collision_origin),
                         "stride": int(s.mesh_collision_stride),
                         "voxel_size_studs": collision_voxel_size,
                         "bottom_depth_studs": float(s.mesh_collision_bottom_depth),

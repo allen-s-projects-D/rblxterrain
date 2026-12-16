@@ -35,6 +35,87 @@ def _height_sample(grid, fx, fz):
     return top * (1.0 - tz) + bottom * tz
 
 
+
+
+def rasterize_displaced_heightfield(world_vertices, samples_x, samples_z,
+                                    coverage_tolerance=1e-5,
+                                    maximum_triangle_tests=25000000):
+    """Rasterize a horizontally sculpted, single-valued regular-topology mesh.
+
+    Each source quad is split into two triangles in X/Z. The triangles are
+    sampled onto a regular grid spanning the projected mesh bounds. Overlapping
+    triangles that produce materially different heights are rejected as folds;
+    uncovered samples are rejected as holes. Returns (grid, width, depth,
+    center_x, center_z).
+    """
+    nx, nz = int(samples_x), int(samples_z)
+    if nx < 2 or nz < 2 or len(world_vertices) != nx * nz:
+        raise ValueError("Displaced heightfield rasterization requires matching regular-grid vertices")
+    if not all(math.isfinite(float(component)) for position in world_vertices for component in position):
+        raise ValueError("Displaced heightfield contains non-finite positions")
+    minimum_x = min(float(position[0]) for position in world_vertices)
+    maximum_x = max(float(position[0]) for position in world_vertices)
+    minimum_z = min(float(position[2]) for position in world_vertices)
+    maximum_z = max(float(position[2]) for position in world_vertices)
+    width, depth = maximum_x - minimum_x, maximum_z - minimum_z
+    if width <= 1e-5 or depth <= 1e-5:
+        raise ValueError("Displaced heightfield has a degenerate horizontal extent")
+    spacing_x, spacing_z = width / (nx - 1), depth / (nz - 1)
+    grid = [[None] * nx for _ in range(nz)]
+    triangle_tests = 0
+
+    def rasterize_triangle(i0, i1, i2):
+        nonlocal triangle_tests
+        a, b, c = world_vertices[i0], world_vertices[i1], world_vertices[i2]
+        ax, az, ay = float(a[0]), float(a[2]), float(a[1])
+        bx, bz, by = float(b[0]), float(b[2]), float(b[1])
+        cx, cz, cy = float(c[0]), float(c[2]), float(c[1])
+        denominator = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+        if abs(denominator) <= 1e-10:
+            return
+        lower_x = max(0, int(math.floor((min(ax, bx, cx) - minimum_x) / spacing_x)))
+        upper_x = min(nx - 1, int(math.ceil((max(ax, bx, cx) - minimum_x) / spacing_x)))
+        lower_z = max(0, int(math.floor((min(az, bz, cz) - minimum_z) / spacing_z)))
+        upper_z = min(nz - 1, int(math.ceil((max(az, bz, cz) - minimum_z) / spacing_z)))
+        triangle_tests += max(0, upper_x - lower_x + 1) * max(0, upper_z - lower_z + 1)
+        if triangle_tests > int(maximum_triangle_tests):
+            raise ValueError("Horizontal sculpt rasterization exceeds its bounded sample budget")
+        for iz in range(lower_z, upper_z + 1):
+            z = minimum_z + iz * spacing_z
+            for ix in range(lower_x, upper_x + 1):
+                x = minimum_x + ix * spacing_x
+                w0 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / denominator
+                w1 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / denominator
+                w2 = 1.0 - w0 - w1
+                if min(w0, w1, w2) < -coverage_tolerance:
+                    continue
+                height = w0 * ay + w1 * by + w2 * cy
+                previous = grid[iz][ix]
+                if previous is not None and abs(previous - height) > 0.25:
+                    raise ValueError(
+                        "Horizontal sculpting creates overlapping or folded surfaces; "
+                        "collision requires one height per X/Z location"
+                    )
+                grid[iz][ix] = height if previous is None else (previous + height) * 0.5
+
+    for z in range(nz - 1):
+        for x in range(nx - 1):
+            a = z * nx + x
+            b = a + 1
+            d = a + nx
+            c = d + 1
+            rasterize_triangle(a, b, c)
+            rasterize_triangle(a, c, d)
+
+    missing = sum(value is None for row in grid for value in row)
+    if missing:
+        raise ValueError(
+            "Horizontal sculpting leaves %d samples outside the projected surface; "
+            "keep the outer boundary covered and avoid folds or holes" % missing
+        )
+    return grid, width, depth, (minimum_x + maximum_x) * 0.5, (minimum_z + maximum_z) * 0.5
+
+
 def _build_signed_field(top_grid, width, depth, origin, bottom_depth, voxel_size,
                         cave_segments, cave_chambers, overhangs):
     rows = len(top_grid)
