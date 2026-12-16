@@ -5,7 +5,7 @@
 | Setting | Meaning |
 |---|---|
 | World Width / Depth | The full region or tile extent in Roblox studs. |
-| World Envelope | Shared world span for noise coordinates. Keep this identical for every tile; 36,864 is the Legends of War world. |
+| World Envelope | Shared world span for noise coordinates. Keep this identical for every tile in one connected world. |
 | Tile Origin X / Y | World-space center. Blender Y is Roblox Z. |
 | Vertical Range | Elevation range above sea level, in studs. |
 | Ocean Depth | Fraction of vertical range used to generate signed bathymetry below sea level. |
@@ -16,7 +16,7 @@
 
 ## Landform profiles
 
-**Legends of War Region** applies a regional multiplier for Custom, Snowy Mountains, Highlands, River Valley, Western Plains, Swamplands, Southern Coast and Volcanic Ranges.
+**Landform Profile** applies a regional multiplier for Custom, Snowy Mountains, Highlands, River Valley, Plains, Swamplands, Southern Coast and Volcanic Ranges.
 
 **Climate Profile** selects the base climate for Temperate, Alpine, Arid, Tropical or Volcanic conditions. **Temperature Bias** and **Moisture Bias** shift the climate fields for warmer/colder or wetter/drier regional variants. The biome classifier also accounts for world-coordinate latitude, elevation and slope to assign Grassland, Temperate Forest, Wetland, Desert, Tropical Forest, Alpine, Tundra, Volcanic or Coastal cells.
 
@@ -62,7 +62,7 @@ During Roblox export, painted colors are quantized back to exact palette RGB key
 | Ground Vegetation Density | 0.012 | Shrub/fern/reed/grass/plant-clump candidate probability multiplier. |
 | Vegetation Scatter Spacing | 28 studs | World-anchored ground-cover candidate cell size. |
 | Minimum / Maximum Instance Scale | 0.78 / 1.28 | Seeded uniform scale range for each placement. |
-| Maximum Instances per Tile | 12,000 | Deterministic candidate budget; zero disables the budget. |
+| Maximum Instances per Tile | 12,000 | Deterministic output budget, capped at 50,000. A value of zero selects the maximum. |
 | Avoid Environment Collisions | On | Removes nearby candidates whose estimated circular footprints overlap. |
 | Collision Clearance | 1 stud | Extra gap between estimated asset footprints. |
 | Simulate Ecological Growth | On | Applies age-cohort growth, competition, canopy shade, health and deterministic mortality. |
