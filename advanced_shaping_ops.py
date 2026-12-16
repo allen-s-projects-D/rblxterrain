@@ -80,9 +80,9 @@ def _collect_selected_tiles(context):
                     (width, depth, origin_x, origin_y, height_scale, sea_level, world_span)) or
                 width <= 0.0 or depth <= 0.0 or height_scale <= 0.0 or world_span <= 0.0 or seed < 0):
             raise ValueError("%s has invalid world dimensions, origin or terrain metadata" % obj.name)
-        if not field_signature:
+        if not field_signature and len(meshes) > 1:
             raise ValueError(
-                "%s predates the shared terrain-field signature. Regenerate this tile with RBLX Terrain Studio 0.6.0."
+                "%s predates the shared terrain-field signature. Regenerate all selected tiles with RBLX Terrain Studio 0.6.0 for multi-tile editing."
                 % obj.name
             )
         metadata = (seed, world_span, height_scale, sea_level, field_signature)
