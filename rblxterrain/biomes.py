@@ -16,6 +16,117 @@ BIOME_IDS = {
     "COASTAL": 9,
 }
 BIOME_NAMES = {value: key for key, value in BIOME_IDS.items()}
+
+# Discrete linear vertex colors used by the optional manual biome-paint layer.
+# ID 0 is black/automatic and leaves the climate classifier unchanged.
+BIOME_PAINT_COLORS = {
+    0: (0.0, 0.0, 0.0, 1.0),
+    1: (1.0, 0.0, 0.0, 1.0),
+    2: (0.0, 1.0, 0.0, 1.0),
+    3: (0.0, 0.0, 1.0, 1.0),
+    4: (1.0, 1.0, 0.0, 1.0),
+    5: (0.0, 1.0, 1.0, 1.0),
+    6: (1.0, 0.0, 1.0, 1.0),
+    7: (1.0, 0.5, 0.0, 1.0),
+    8: (0.5, 0.0, 1.0, 1.0),
+    9: (0.0, 0.5, 1.0, 1.0),
+}
+
+
+def biome_paint_color(biome_id):
+    """Return the exact linear RGBA brush color for a biome paint ID."""
+    try:
+        return BIOME_PAINT_COLORS[int(biome_id)]
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("Unsupported biome paint ID: %r" % (biome_id,)) from None
+
+
+def biome_paint_grid_to_ids(color_grid):
+    """Decode the discrete vertex-paint layer; black or weak strokes mean automatic."""
+    rows = len(color_grid)
+    columns = len(color_grid[0]) if rows else 0
+    if rows < 2 or columns < 2 or any(len(row) != columns for row in color_grid):
+        raise ValueError("Biome paint must be a rectangular grid of at least 2x2")
+    result = []
+    candidates = tuple((key, color[:3]) for key, color in BIOME_PAINT_COLORS.items() if key)
+    for row in color_grid:
+        output = []
+        for color in row:
+            rgb = tuple(float(channel) for channel in color[:3])
+            if not all(math.isfinite(channel) for channel in rgb):
+                raise ValueError("Biome paint contains non-finite color components")
+            best_id, distance = min(
+                ((key, sum((rgb[i] - candidate[i]) ** 2 for i in range(3)))
+                 for key, candidate in candidates),
+                key=lambda item: item[1],
+            )
+            output.append(best_id if distance <= 0.75 else 0)
+        result.append(output)
+    return result
+
+
+def apply_biome_id_overrides(fields, overrides, height_grid, slope_grid, palette=None):
+    """Apply nonzero hand-painted biome IDs to climate fields and surface materials."""
+    rows = len(overrides)
+    columns = len(overrides[0]) if rows else 0
+    if (rows < 2 or columns < 2 or len(height_grid) != rows or len(slope_grid) != rows or
+            any(len(row) != columns for row in overrides) or
+            any(len(row) != columns for row in height_grid) or
+            any(len(row) != columns for row in slope_grid)):
+        raise ValueError("Biome override, height and slope grids must have identical rectangular dimensions")
+    allowed = set(BIOME_NAMES)
+    available = {entry["name"] for entry in (palette or {}).get("materials", [])}
+    if not available:
+        available = {"Grass", "Ground", "Rock", "Sand", "Snow", "Mud", "LeafyGrass", "Basalt", "Water"}
+    rules = (palette or {}).get("rules", {})
+    water_below = float(rules.get("water_below", 0.015))
+    rock_slope = float(rules.get("rock_slope_above", 0.56))
+    names = {
+        1: "Grass", 2: "LeafyGrass", 3: "Mud", 4: "Sand", 5: "LeafyGrass",
+        6: "Snow", 7: "Ground", 8: "Basalt", 9: "Sand",
+    }
+    ids = fields["biome_ids"]
+    materials = fields["materials"]
+    try:
+        import numpy as np
+        override_array = np.asarray(overrides, dtype=np.uint8)
+        if np.any(override_array > max(allowed)):
+            raise ValueError("Biome paint contains an unknown biome ID")
+        mask = override_array > 0
+        ids[mask] = override_array[mask]
+        for biome_id, material in names.items():
+            if material in available:
+                selected = mask & (override_array == biome_id)
+                materials[selected] = material
+        coastal = mask & (override_array == 9)
+        heights = np.asarray(height_grid)
+        materials[coastal & (heights <= water_below)] = "Water" if "Water" in available else (
+            "Sand" if "Sand" in available else "Ground"
+        )
+        slopes = np.asarray(slope_grid)
+        steep = mask & (slopes >= rock_slope) & (override_array != 9) & (override_array != 8)
+        materials[steep] = "Rock" if "Rock" in available else (
+            "Ground" if "Ground" in available else "Grass"
+        )
+        return fields
+    except ImportError:
+        for y in range(rows):
+            for x in range(columns):
+                biome_id = int(overrides[y][x])
+                if biome_id == 0:
+                    continue
+                if biome_id not in allowed:
+                    raise ValueError("Biome paint contains an unknown biome ID")
+                ids[y][x] = biome_id
+                material = names[biome_id]
+                if biome_id == 9 and float(height_grid[y][x]) <= water_below:
+                    material = "Water"
+                elif (biome_id not in (8, 9) and float(slope_grid[y][x]) >= rock_slope):
+                    material = "Rock"
+                if material not in available:
+                    material = "Ground" if "Ground" in available else "Grass"
+                materials[y][x] = material
+        return fields
 _CLIMATE = {
     "TEMPERATE": (0.56, 0.52),
     "ALPINE": (0.34, 0.48),
