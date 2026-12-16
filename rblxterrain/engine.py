@@ -32,6 +32,7 @@ class TerrainConfig:
     plateau_strength: float = 0.0
     terrace_steps: int = 0
     coastal_shelf: float = 0.12
+    ocean_depth: float = 0.15
     erosion_iterations: int = 0
     erosion_rain: float = 0.035
     erosion_capacity: float = 3.0
@@ -126,13 +127,13 @@ def _generate_heightfield_numpy(cfg, nx, ny, progress=None):
     shelf_t = np.clip(land/max(0.02,cfg.coastal_shelf),0.0,1.0)
     shelf = shelf_t*shelf_t*(3.0-2.0*shelf_t)
     edge = np.clip((1.0-np.maximum(np.abs(xx),np.abs(yy)))/max(0.01,cfg.edge_falloff),0.0,1.0)
-    h = (base*(0.35+0.65*shelf)+cfg.sea_level)*edge
+    h = (base*(0.35+0.65*shelf) - (1.0-land)*cfg.ocean_depth)*edge + cfg.sea_level
     if cfg.plateau_strength:
         plateau = np.round(h*5.0)/5.0
         h = h*(1.0-cfg.plateau_strength)+plateau*cfg.plateau_strength
     if cfg.terrace_steps > 1:
         h = np.round(h*cfg.terrace_steps)/float(cfg.terrace_steps)
-    result = np.maximum(0.0,h).astype(np.float64)
+    result = h.astype(np.float64)
     if progress:
         progress(1.0,"Built NumPy terrain field")
     return result
@@ -170,13 +171,13 @@ def _generate_heightfield_python(cfg, nx, ny, progress=None):
             base=(0.42+macro+hills+detail+mountain)*land
             shelf=_smoothstep(0.0,max(0.02,cfg.coastal_shelf),land)
             edge=min(1.0,max(0.0,(1.0-max(abs(x),abs(y)))/max(0.01,cfg.edge_falloff)))
-            h=(base*(0.35+0.65*shelf)+cfg.sea_level)*edge
+            h=(base*(0.35+0.65*shelf)-(1.0-land)*cfg.ocean_depth)*edge+cfg.sea_level
             if cfg.plateau_strength:
                 plateau=round(h*5.0)/5.0
                 h=h*(1.0-cfg.plateau_strength)+plateau*cfg.plateau_strength
             if cfg.terrace_steps > 1:
                 h=round(h*cfg.terrace_steps)/float(cfg.terrace_steps)
-            grid[j][i]=max(0.0,h)
+            grid[j][i]=h
         if progress and j%max(1,ny//20)==0:
             progress(j/float(ny),"Building landforms")
     return grid
