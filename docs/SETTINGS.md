@@ -1,53 +1,54 @@
 # Settings reference
 
-## World dimensions
+## Dimensions and coordinates
 
 | Setting | Meaning |
 |---|---|
-| World Width / Depth | Horizontal dimensions of this generated tile, in studs. |
-| World Envelope | Full world span used to normalize procedural coordinates. Keep it identical across tiles. Use 36864 for the current Legends of War master map. |
-| Tile Origin X / Y | World-space center of the tile. Adjacent tiles should be offset by one tile width/depth. |
-| Vertical Range | Multiplier applied to generated height fractions, in studs. |
-| Grid Resolution | Number of samples along each axis. Even values are rounded up to the next odd value. |
-| Random Seed | Deterministic seed. Keep it identical across tiles for coherent terrain. |
+| World Width / Depth | The full region or tile extent in Roblox studs. |
+| World Envelope | Shared world span for noise coordinates. Keep this identical for every tile; 36,864 is the Legends of War world. |
+| Tile Origin X / Y | World-space center. Blender Y is Roblox Z. |
+| Vertical Range | Elevation range above sea level, in studs. |
+| Ocean Depth | Fraction of vertical range used to generate signed bathymetry below sea level. |
+| Sea Level Y | Roblox world Y coordinate of the water surface. |
+| Grid Resolution | Preview or sculpt mesh samples; even values are rounded up to the next odd value. Production import tiles use exactly 4 studs per pixel, independent of this preview setting. |
+| Maximum Export Tile | Maximum export tile width/depth in studs. Images are split to stay below 4096 × 4096 pixels; default is 8192 studs. |
+| Random Seed | Deterministic seed. Use the same value for adjoining regions. |
 
-## Landmass and climate
+## Landform profiles
 
-- **Legends of War Region** applies a regional shape multiplier: Custom, Snowy Mountains, Highlands, River Valley, Western Plains, Swamplands, Southern Coast, or Volcanic Ranges.
-- **Climate Profile** adjusts macro, hill, detail, and mountain influence: Temperate, Alpine, Arid, Tropical, or Volcanic.
-- **Land Coverage** and **Continent Shape** affect the broad land mask.
-- **Continent Scale** changes the scale of large landform variation.
-- **Coastal Shelf** controls how quickly terrain rises from the low coastal band.
-- **Edge Falloff** softens the outer world envelope. For a tile workflow, keep the same envelope and origin scheme.
+**Legends of War Region** applies a regional multiplier for Custom, Snowy Mountains, Highlands, River Valley, Western Plains, Swamplands, Southern Coast and Volcanic Ranges.
 
-## Terrain structure
+**Climate Profile** adjusts terrain response for Temperate, Alpine, Arid, Tropical or Volcanic conditions.
 
-- **Macro Relief** controls broad elevation variation.
-- **Hill Relief** controls medium-scale rolling terrain.
-- **Surface Detail** adds smaller-scale variation.
-- **Domain Warp** bends the underlying noise fields to reduce repetitive blobs.
-- **Plateau Blend** mixes in stepped broad elevations.
-- **Terrace Steps** quantizes elevation into discrete levels; zero disables it.
+Land Coverage and Continent Shape control the broad land mask. Continent Scale changes the size of landform variation. Coastal Shelf controls near-shore rise. Edge Falloff softens the configured world envelope.
 
-## Mountain systems
+## Terrain structure and mountain systems
 
-- **Mountain Height** controls the ridge contribution to elevation.
-- **Ridge Scale** controls the size of ridge features.
-- **Ridge Sharpness** changes broad ridges into narrower crests.
-- **Range Direction** rotates the dominant ridge system.
-- **Range Frequency** changes the number and spacing of range systems.
-- **Valley Definition** breaks up ridges and strengthens separation between mountain masses.
+- Macro Relief controls broad elevation variation.
+- Hill Relief controls medium-scale rolling terrain.
+- Surface Detail adds smaller-scale variation.
+- Domain Warp bends noise fields to avoid repetitive blobs.
+- Plateau Blend mixes in broad stepped elevations; Terrace Steps quantizes elevation.
+- Mountain Height controls ridgeline contribution.
+- Ridge Scale and Ridge Sharpness control ridge size and crest width.
+- Range Direction rotates the dominant range system.
+- Range Frequency changes ridge spacing.
+- Valley Definition strengthens separation between mountain masses.
 
 ## Erosion and drainage
 
-- **Hydraulic Droplets** controls the number of downhill erosion droplets. This is computationally expensive; begin with a few hundred or thousand.
-- **Erosion Rain**, **Sediment Capacity**, and **Deposition** control the droplet approximation.
-- **River Carving** enables a D8 steepest-descent flow accumulation pass.
-- **River Flow Threshold** controls how much accumulated runoff is needed before a channel is carved. Raise it to retain only major drainage lines.
-- **Thermal Passes**, **Talus Threshold**, and **Thermal Strength** relax steep slopes and mountain shoulders.
+Hydraulic Droplets controls the local droplet erosion count. Erosion Rain, Sediment Capacity and Deposition shape its response. River Carving and River Flow Threshold control the D8 drainage pass. Thermal Passes, Talus Threshold and Thermal Strength relax steep slopes. On high-resolution Roblox exports, these operations run on a bounded coarse field and transfer their broad elevation delta.
 
-## Output
+## Material painting
 
-Generated meshes carry RBLX_Elevation and RBLX_Slope point attributes for downstream material and biome work, plus custom properties for seed, scale, tile origin, and selected profiles.
+The Material Palette JSON points to the editable Roblox stock/custom palette. The Paint Material selector is populated from the active palette. Click **Use Selected Terrain Material**, then paint the `RBLX_MaterialPaint` vertex-color layer in Blender Vertex Paint Mode. The brush uses the selected palette material's sRGB key converted into Blender's linear working color.
 
-The heightmap exporter writes a 16-bit grayscale PNG and a JSON sidecar. The sidecar records the tile dimensions, world envelope, origin, vertical scale, seed, and actual maximum elevation. Keep both files together.
+During Roblox export, painted colors are quantized back to exact palette RGB keys. Keep the palette file with the tile package.
+
+## Mesh and Roblox output
+
+Generated meshes carry `RBLX_Elevation`, `RBLX_BaseElevation`, `RBLX_Slope` and `RBLX_MaterialPaint` point attributes, plus custom properties for seed, scale, tile origin and profiles.
+
+**Create Roblox Mesh Chunks** splits regular grid meshes into patches under 20,000 triangles and 2,048 studs per horizontal side. **Validate Roblox Export** checks triangle count, dimensions, unapplied transform, material slot count, palette names and paint attribute format.
+
+**Export Roblox Terrain Package** creates 16-bit heightmap PNGs, exact-byte RGB colormaps, raw streams for the Studio companion, tile metadata, palette snapshots, Studio position/size instructions and an orientation test.
