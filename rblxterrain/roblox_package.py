@@ -54,19 +54,69 @@ def compute_slope_field(height_grid, vertical_range_studs, sample_spacing=4.0):
             result.append(row)
         return result
 
+def _resample_coarse_delta(delta_grid, target_width, target_height):
+    source_height = len(delta_grid)
+    source_width = len(delta_grid[0]) if source_height else 0
+    try:
+        import numpy as np
+        source = np.asarray(delta_grid, dtype=np.float32)
+        x = np.linspace(0.0, source_width - 1.0, int(target_width), dtype=np.float32)
+        y = np.linspace(0.0, source_height - 1.0, int(target_height), dtype=np.float32)
+        x0 = np.floor(x).astype(np.intp)
+        y0 = np.floor(y).astype(np.intp)
+        x1 = np.minimum(source_width - 1, x0 + 1)
+        y1 = np.minimum(source_height - 1, y0 + 1)
+        fx = (x - x0)[None, :]
+        fy = (y - y0)[:, None]
+        top = source[y0[:, None], x0[None, :]] * (1.0 - fx) + source[y0[:, None], x1[None, :]] * fx
+        bottom = source[y1[:, None], x0[None, :]] * (1.0 - fx) + source[y1[:, None], x1[None, :]] * fx
+        return top * (1.0 - fy) + bottom * fy
+    except ImportError:
+        from .overrides import resample_delta_grid
+        return resample_delta_grid(delta_grid, target_width, target_height)
+
 def _apply_export_erosion(grid, cfg):
+    """Run expensive erosion on a coarse field and transfer its broad-form delta."""
+    erosion_enabled = bool(cfg.erosion_iterations or cfg.thermal_iterations or cfg.river_strength)
+    if not erosion_enabled:
+        return grid
+    target_height = len(grid)
+    target_width = len(grid[0]) if target_height else 0
+    coarse_width = min(257, max(17, target_width))
+    coarse_height = min(257, max(17, target_height))
+    coarse_cfg = replace(
+        cfg, resolution=(coarse_width, coarse_height), sample_spacing=0.0,
+        erosion_iterations=0, thermal_iterations=0, river_strength=0.0
+    )
+    coarse = generate_heightfield(coarse_cfg)
+    try:
+        import numpy as np
+        before = np.asarray(coarse, dtype=np.float32).copy()
+    except ImportError:
+        before = [list(row) for row in coarse]
     if cfg.erosion_iterations:
         apply_hydraulic_erosion(
-            grid, cfg.erosion_iterations, cfg.erosion_rain,
-            cfg.erosion_capacity, cfg.erosion_deposition, cfg.seed
+            coarse, min(int(cfg.erosion_iterations), 50000),
+            cfg.erosion_rain, cfg.erosion_capacity, cfg.erosion_deposition, cfg.seed
         )
+    if cfg.river_strength:
+        apply_river_carving(coarse, cfg.river_strength, cfg.river_threshold)
     if cfg.thermal_iterations:
-        apply_thermal_erosion(grid, cfg.thermal_iterations, cfg.thermal_talus, cfg.thermal_strength)
-    # D8 accumulation can be expensive but remains independently configurable.
-    if getattr(cfg, "river_strength", 0.0):
-        cell_count = len(grid) * (len(grid[0]) if len(grid) else 0)
-        if cell_count <= 1000000:
-            apply_river_carving(grid, cfg.river_strength, getattr(cfg, "river_threshold", 0.002))
+        apply_thermal_erosion(coarse, min(int(cfg.thermal_iterations), 8),
+                              cfg.thermal_talus, cfg.thermal_strength)
+    if hasattr(before, "__array__"):
+        delta = before - np.asarray(coarse, dtype=np.float32)
+    else:
+        delta = [[before[y][x] - coarse[y][x] for x in range(coarse_width)]
+                 for y in range(coarse_height)]
+    expanded = _resample_coarse_delta(delta, target_width, target_height)
+    if hasattr(grid, "__array__"):
+        grid -= expanded
+    else:
+        for y in range(target_height):
+            for x in range(target_width):
+                grid[y][x] -= expanded[y][x]
+    return grid
 
 def _validate_export_dimensions(width_studs, depth_studs, tile_size_studs):
     for label, value in (("width", width_studs), ("depth", depth_studs), ("tile size", tile_size_studs)):
