@@ -6,6 +6,7 @@ from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_er
 from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
+from .blender_compat import create_point_float_attribute, copy_point_float_attribute
 
 class RBLXTerrainSettings(bpy.types.PropertyGroup):
     width: FloatProperty(name="World Width (studs)", default=36864, min=64, max=65536)
@@ -165,10 +166,8 @@ class RBLX_OT_generate(bpy.types.Operator):
                 gx = (right-left) / (dx * (2 if 0 < x < n-1 else 1))
                 gy = (up-down) / (dy * (2 if 0 < y < n-1 else 1))
                 slopes.append(min(1.0, math.atan(math.sqrt(gx*gx+gy*gy)) / (math.pi*0.5)))
-        elevation_attr = mesh.attributes.new(name="RBLX_Elevation", type="FLOAT", domain="POINT")
-        elevation_attr.data.foreach_set("value", elevations)
-        slope_attr = mesh.attributes.new(name="RBLX_Slope", type="FLOAT", domain="POINT")
-        slope_attr.data.foreach_set("value", slopes)
+        create_point_float_attribute(mesh, "RBLX_Elevation", elevations)
+        create_point_float_attribute(mesh, "RBLX_Slope", slopes)
         bpy.ops.object.select_all(action="DESELECT")
         obj.select_set(True)
         context.view_layer.objects.active = obj
@@ -288,12 +287,8 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                 for attr_name in ("RBLX_Elevation", "RBLX_Slope"):
                     source_attr = source.data.attributes.get(attr_name)
                     if source_attr and source_attr.domain == "POINT" and source_attr.data_type == "FLOAT":
-                        attr = mesh.attributes.new(name=attr_name, type="FLOAT", domain="POINT")
-                        vals = []
-                        for z in range(z0, z1 + 1):
-                            for x in range(x0, x1 + 1):
-                                vals.append(source_attr.data[z * nx + x].value)
-                        attr.data.foreach_set("value", vals)
+                        indices = [z * nx + x for z in range(z0, z1 + 1) for x in range(x0, x1 + 1)]
+                        copy_point_float_attribute(source.data, mesh, attr_name, indices)
                 obj = bpy.data.objects.new("%s_Chunk_%04d" % (source.name, index), mesh)
                 collection.objects.link(obj)
                 obj.location = source.location.copy()
