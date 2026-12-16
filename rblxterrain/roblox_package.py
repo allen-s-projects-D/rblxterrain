@@ -26,7 +26,7 @@ def compute_slope_field(height_grid, vertical_range_studs, sample_spacing=4.0):
         raise ValueError("Slope calculation needs at least a 2x2 heightfield")
     try:
         import numpy as np
-        values = np.asarray(height_grid, dtype=np.float64) * float(vertical_range_studs)
+        values = np.asarray(height_grid, dtype=np.float32) * float(vertical_range_studs)
         if height > 2 and width > 2:
             dz, dx = np.gradient(values, float(sample_spacing), float(sample_spacing))
         else:
