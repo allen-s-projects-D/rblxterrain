@@ -30,13 +30,21 @@ This checklist covers the native Terrain heightmap route and the RBLX Terrain St
 3. Assemble the raw per-tile row streams in row/column order. The combined `Height.raw16` and `Colormap.raw24` bytes must match the single-tile streams exactly. The automated Python suite checks this invariant, but also visually inspect imported neighboring tiles in Studio.
 4. Import adjacent tiles with no scaling or manual repositioning. Inspect each boundary from low and grazing camera angles. There should be no visible height step, missing 4-stud strip, material discontinuity or gap.
 
-## Sculpt, pads and material keys
+## Sculpt, pads, materials and biome paint
 
 1. On the small test mesh, sculpt a recognizable raised/indented landmark and create a building pad.
 2. Export the Roblox package. Confirm `package.json` reports `sculpted_elevation_applied: true`.
 3. Import the tiles and verify both edited shapes are present at the matching world coordinates.
 4. Paint a small asymmetric pattern using several palette materials. Verify each material matches its exact documented RGB key. Use a custom palette to check that an unknown or duplicate RGB key is rejected rather than silently changed.
-5. If the mesh has been chunked, sculpt across a chunk boundary and repeat the export check. The seam and sculpt continuity must remain intact.
+5. Choose at least three Biome Paint brush types, activate `RBLX_BiomePaint` and paint distinct test regions with one unpainted black/automatic region. Regenerate and chunk the mesh; verify the paint layer survives. Export split and single-tile packages and confirm matching `Biome.raw8` bytes and corresponding surface material keys. Confirm biome paint does not overwrite existing `RBLX_MaterialPaint` strokes.
+6. If the mesh has been chunked, sculpt across a chunk boundary and repeat the export check. The seam and sculpt continuity must remain intact.
+
+## Authored cave paths
+
+1. Create a 3D Blender Curve that crosses an export tile boundary, select it and click **Use Selected Curves as Cave Paths**. Use a radius between 4 and 64 studs.
+2. Export the two adjoining tiles. Confirm the generated `Geology.json` files each contain the same authored network with interpolated endpoints that meet exactly at the shared boundary.
+3. Import both tiles using the companion voxel path. Inspect the tunnel entrance, tunnel continuity, radius and clearance from the surface. Repeat with a path fully contained in one tile and a curve that misses a tile entirely.
+4. Mark a cyclic curve and a multi-spline curve. Confirm each spline is represented without a spurious connecting segment. Verify malformed/non-finite points and more than 96 combined cave segments are rejected before export.
 
 ## Companion voxel importer and read-back
 
@@ -85,17 +93,19 @@ The cave/overhang/strata path is Studio-validated only after the six-file import
 
 ## Mesh chunk package import, dynamic LOD and volumetric collision
 
-1. In Blender, create Roblox Mesh Chunks and export a version-2 package with all three render tiers and volumetric collision enabled. Confirm the manifest contains the medium/low distance thresholds, hysteresis, volume resolution/depth and per-chunk collision-piece descriptors.
-2. For malformed-package checks, verify the companion rejects a missing payload, changed byte length, unsupported magic/version, non-finite vertex, out-of-range triangle index, duplicate file reference, invalid LOD thresholds and collision piece-count mismatch before it modifies Workspace.
+1. In Blender, create Roblox Mesh Chunks and export a version-2 package with all three render tiers and volumetric collision enabled. Confirm the manifest declares binary version 2, 23-byte vertex records, the UV projection/repeat size, optional image asset ID, LOD thresholds, hysteresis, volume resolution/depth and one closed collision payload per chunk.
+2. For malformed-package checks, verify the companion rejects a missing payload, changed byte length, unsupported magic/version, non-finite position/UV, out-of-range triangle index, duplicate file reference, invalid texture asset ID/repeat size, invalid LOD thresholds and collision piece-count mismatch before it modifies Workspace. Also import a version-1 package to confirm its 15-byte vertex records remain supported.
 3. Select MeshPackage.json and every referenced .meshbin file. Confirm the importer reports the chunk count. Place the package with the default 600-stud medium threshold, 1,600-stud low threshold and 100-stud hysteresis.
 4. Verify each chunk has RenderLOD0, RenderLOD1 and RenderLOD2. Confirm StarterPlayerScripts (the standard, non-creatable container under StarterPlayer) contains the marked RBLXTerrainMeshLODController LocalScript and each new chunk model has the LOD collection tag plus center/radius/threshold attributes. Confirm a pre-existing unmarked controller with the same name is protected.
 5. In a published or local playtest, move the camera through both thresholds. Confirm a chunk switches High → Medium → Low and back again, and that switching is local to each client. Test quick camera movement around the thresholds to confirm hysteresis prevents flicker. Repeat with chunks streamed in/out and with multiple chunks visible.
-6. Verify only the active render tier is visible per client, and that render parts have CanCollide/CanTouch disabled. Record the remaining cost of all tier instances: dynamic switching hides unused meshes but does not unload them from DataModel memory.
-7. Enable collision visualization. Check every collision chunk is a closed volume with top, bottom and side boundaries. Walk and raycast across chunk seams and inspect cave entrances, carved tunnel segments, chambers and generated cliff shelves. Ensure the visible render parts remain non-collidable and the invisible collision pieces are anchored and collidable.
+6. Verify only the active render tier is visible per client, and that render parts have CanCollide/CanTouch disabled. With Workspace.StreamingEnabled, confirm the chunk Model has ModelStreamingMode = Atomic and LevelOfDetail = SLIM. Stream the chunk out and back in; confirm all custom LOD variants leave and return together. Record client memory while loaded and while streamed out; atomic streaming reduces off-area memory, but all custom LOD variants remain present while their chunk is loaded.
+7. Enable collision visualization. Verify each terrain chunk has exactly one collision MeshPart and every undirected edge in its source mesh is shared by exactly two oppositely wound faces. Check the closed volume has top, bottom and side boundaries. Walk and raycast across chunk seams and inspect cave entrances, authored/generated tunnel segments, chambers and generated cliff shelves. Ensure visible render parts remain non-collidable and the invisible collision part is anchored and collidable.
 8. Exercise narrow and wide cave passages at the selected voxel resolution. Check that entrances remain connected to the surface, that tunnel voids are not accidentally filled, and that cave branches do not create unsupported thin collision slivers. Verify overhang surfaces have collision where expected.
-9. Export a maximum-size chunk at the default 16-stud voxel size and 256-stud bottom depth. Confirm the exporter adapts collision voxel size to the source mesh spacing (maximum 128 studs), the per-chunk field budget does not exceed 1.5 million grid points, and every collision payload remains within 19,998 triangles, 30,000 vertices and the 2 MB binary limit. Repeat with a larger voxel size and reduced bottom depth if the limit is reached.
+9. Export a maximum-size chunk at the default 16-stud voxel size and 256-stud bottom depth. Confirm the exporter adapts collision sampling when required (maximum 128 studs), the per-chunk field budget does not exceed 1.5 million grid points, and every closed collision payload remains within 19,998 triangles, 30,000 vertices and the 2 MB binary limit. Verify a small custom test cap causes adaptive resampling rather than open pieces. When the limits still cannot be met, confirm export fails with a useful smaller-chunk/reduced-depth message.
 10. Test Box, Hull, Default and PreciseConvexDecomposition collision fidelity on the chosen target platform. These are Roblox physics approximations; record gaps between rendered cave/ledge surfaces and actual collision behavior rather than assuming triangle-exact contact.
-11. Cancel during a multi-chunk import and verify one Studio Undo removes all partial MeshParts and the generated controller/collection changes. Confirm an unmarked same-name Workspace package folder or StarterPlayer script is never replaced.
+11. Move several grid vertices horizontally while preserving the quad topology. Export collision and verify the BVH-resampled collision follows the deformed upper surface. Also test a vertical hole/folded surface and confirm the exporter rejects it rather than making a mismatched volume.
+12. Set a preuploaded image asset ID and non-default repeat size. Confirm imported render tiers use the image, UVs remain world-aligned over adjacent chunks/tiles, and blank texture ID retains vertex-color-only rendering. An inaccessible image asset must not be reported as successfully textured.
+13. Cancel during a multi-chunk import and verify one Studio Undo removes all partial MeshParts and the generated controller/collection changes. Confirm an unmarked same-name Workspace package folder or StarterPlayer script is never replaced.
 12. Import a legacy version-1 package and confirm its package-wide LOD selector and single surface proxy still work. Version-2 dynamic LOD/volume behavior must not be required for the legacy format.
 
 ## Persistent mesh asset publishing
