@@ -6,7 +6,6 @@ import unittest
 from rblxterrain.mesh_export import (
     MESH_HEADER,
     MESH_MAGIC,
-    MESH_HEADER,
     decode_mesh_binary,
     encode_mesh_binary,
     grid_lod_indices,
