@@ -4,6 +4,32 @@ import math
 import random
 
 
+MAX_VOXEL_CAVE_SEGMENTS = 96
+MAX_VOXEL_CAVE_CHAMBERS = 64
+MAX_VOXEL_OVERHANGS = 48
+
+
+def validate_voxel_geology_limits(geology, tile_name="tile"):
+    """Keep native voxel geology within the Studio companion's declared caps."""
+    if not isinstance(geology, dict):
+        raise ValueError("%s geology data must be a mapping" % tile_name)
+    for key, maximum in (
+        ("cave_segments", MAX_VOXEL_CAVE_SEGMENTS),
+        ("cave_chambers", MAX_VOXEL_CAVE_CHAMBERS),
+        ("overhangs", MAX_VOXEL_OVERHANGS),
+    ):
+        items = geology.get(key)
+        if not isinstance(items, list):
+            raise ValueError("%s geology field %s must be a list" % (tile_name, key))
+        if len(items) > maximum:
+            raise ValueError(
+                "%s contains %d %s; the Studio voxel importer limit is %d. "
+                "Reduce generated/manual features or export fewer cave networks."
+                % (tile_name, len(items), key.replace("_", " "), maximum)
+            )
+    return geology
+
+
 def _clamp(value, lower, upper):
     return max(lower, min(upper, float(value)))
 

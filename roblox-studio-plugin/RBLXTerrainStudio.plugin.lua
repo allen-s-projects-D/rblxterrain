@@ -17,6 +17,9 @@ local Terrain = workspace.Terrain
 local MAX_ENVIRONMENT_INSTANCES_PER_TILE = 50000
 local MAX_MESH_CHUNKS = 1000
 local MAX_COLLISION_PIECES_PER_CHUNK = 128
+local MAX_VOXEL_CAVE_SEGMENTS = 96
+local MAX_VOXEL_CAVE_CHAMBERS = 64
+local MAX_VOXEL_OVERHANGS = 48
 local MAX_MESH_PACKAGE_BYTES = 128 * 1024 * 1024
 local MAX_MESH_PACKAGE_TEXTURE_BYTES = 64 * 1024 * 1024
 
@@ -555,7 +558,9 @@ local function prepareFiles(files)
             type(geology.overhangs) ~= "table" then
             error("Geology.json has an unsupported or incomplete feature schema")
         end
-        if #geology.cave_segments > 96 or #geology.cave_chambers > 64 or #geology.overhangs > 48 then
+        if #geology.cave_segments > MAX_VOXEL_CAVE_SEGMENTS or
+            #geology.cave_chambers > MAX_VOXEL_CAVE_CHAMBERS or
+            #geology.overhangs > MAX_VOXEL_OVERHANGS then
             error("Geology.json exceeds the supported cave or overhang feature limits")
         end
         for index = 1, #biomeBytes do

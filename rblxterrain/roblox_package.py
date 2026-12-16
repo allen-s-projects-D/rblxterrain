@@ -9,7 +9,10 @@ from .engine import generate_heightfield, apply_hydraulic_erosion, apply_thermal
 from .hydrology import apply_river_carving
 from .materials import load_palette
 from .biomes import build_biome_fields
-from .caves import build_geology_features, add_tile_boundary_cave_connections, clip_manual_cave_features
+from .caves import (
+    build_geology_features, add_tile_boundary_cave_connections,
+    clip_manual_cave_features, validate_voxel_geology_limits,
+)
 from .strata import build_strata_profiles
 from .environment import (
     ENVIRONMENT_HALO_PIXELS, MAX_ENVIRONMENT_INSTANCES_PER_TILE,
@@ -506,6 +509,7 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 )
             geology["cave_segments"].extend(tile_manual_segments)
             geology["cave_chambers"].extend(tile_manual_chambers)
+            validate_voxel_geology_limits(geology, tile_name)
             geology["manual_authoring"] = {
                 "segment_count": len(tile_manual_segments),
                 "chamber_count": len(tile_manual_chambers),

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 import unittest
 
-from rblxterrain.caves import clip_manual_cave_features
+from rblxterrain.caves import clip_manual_cave_features, validate_voxel_geology_limits
 
 
 class ManualCaveAuthoringTests(unittest.TestCase):
@@ -32,6 +32,28 @@ class ManualCaveAuthoringTests(unittest.TestCase):
         )
         self.assertEqual(len(chambers), 1)
         self.assertTrue(chambers[0]["authored"])
+
+    def test_native_voxel_geology_caps_match_studio_importer(self):
+        validate_voxel_geology_limits({
+            "cave_segments": [{}] * 96,
+            "cave_chambers": [{}] * 64,
+            "overhangs": [{}] * 48,
+        }, "boundary")
+        cases = (
+            ("cave_segments", 97, "cave segments"),
+            ("cave_chambers", 65, "cave chambers"),
+            ("overhangs", 49, "overhangs"),
+        )
+        for key, count, label in cases:
+            data = {
+                "cave_segments": [],
+                "cave_chambers": [],
+                "overhangs": [],
+            }
+            data[key] = [{}] * count
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, label):
+                    validate_voxel_geology_limits(data, "tile")
 
     def test_invalid_radius_and_coordinates_are_rejected(self):
         with self.assertRaises(ValueError):
