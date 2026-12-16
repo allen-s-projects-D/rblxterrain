@@ -17,10 +17,13 @@ def _paint_material_enum_items(settings, context):
     try:
         palette_path = bpy.path.abspath(settings.palette_file) if settings.palette_file else None
         palette = load_palette(palette_path)
+        ordered = sorted(
+            [entry for entry in palette["materials"] if entry["name"] != "Air"],
+            key=lambda entry: (entry["name"] != "Grass", entry["name"])
+        )
         _PAINT_ITEM_CACHE = [
             (entry["name"], entry["name"], "Paint with Roblox terrain material: " + entry["name"])
-            for entry in palette["materials"]
-            if entry["name"] not in ("Air",)
+            for entry in ordered
         ]
     except (OSError, ValueError, AttributeError):
         _PAINT_ITEM_CACHE = [
@@ -477,24 +480,24 @@ class RBLX_OT_set_paint_brush(bpy.types.Operator):
             entry = next((item for item in palette["materials"] if item["name"] == s.paint_material), None)
             if entry is None:
                 raise ValueError("Selected material is not present in the active palette")
-            vertex_paint = context.tool_settings.vertex_paint
-            brush = vertex_paint.brush
-            if brush is None:
-                brush = bpy.data.brushes.get("Paint")
-                if brush is None:
-                    raise ValueError("Blender's Vertex Paint brush is unavailable")
-                vertex_paint.brush = brush
-            brush.color = palette_color_linear(entry)
-            brush.blend = "MIX"
-            obj.data.color_attributes.active_color = obj.data.color_attributes.get("RBLX_MaterialPaint")
-            if obj.hide_get():
-                obj.hide_set(False)
             if context.view_layer.objects.active is not obj:
                 bpy.ops.object.select_all(action="DESELECT")
                 obj.select_set(True)
                 context.view_layer.objects.active = obj
             if obj.mode != "VERTEX_PAINT":
                 bpy.ops.object.mode_set(mode="VERTEX_PAINT")
+            # Paint.brush is read-only in Blender's RNA API; select the active
+            # vertex draw brush through the operator after entering paint mode.
+            vertex_paint = context.tool_settings.vertex_paint
+            brush = vertex_paint.brush
+            if brush is None:
+                bpy.ops.paint.brush_select(vertex_tool="DRAW", create_missing=True)
+                brush = vertex_paint.brush
+            if brush is None:
+                raise ValueError("Blender could not activate a Vertex Paint brush")
+            brush.color = palette_color_linear(entry)
+            brush.blend = "MIX"
+            obj.data.color_attributes.active_color = obj.data.color_attributes.get("RBLX_MaterialPaint")
             self.report({"INFO"}, "Vertex Paint uses %s; the paint layer is preserved when regenerating" % entry["name"])
             return {"FINISHED"}
         except (ValueError, RuntimeError, AttributeError) as exc:
