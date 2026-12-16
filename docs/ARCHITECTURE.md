@@ -12,7 +12,7 @@ RBLX Terrain Studio separates the procedural field, Blender authoring, Roblox pa
 - `rblxterrain/roblox_package.py`: 4-stud sample generation, balanced tiling, material maps, raw streams, JSON metadata and Studio instructions.
 - `rblxterrain/mesh_chunks.py`: crack-free regular-grid chunk planning and Roblox mesh preflight metrics.
 - `rblxterrain/export.py`: streaming, stdlib PNG and raw binary writers.
-- `operators.py` and `ui.py`: Blender properties, generation, painting, mesh splitting, preflight and export UI.
+- `operators.py`, `preview_ops.py` and `ui.py`: Blender properties, generation, painting, mesh splitting, preflight, Roblox export, stepped 4-stud preview, slope visualization and character scale reference.
 - `blender_compat.py`: the only location for Blender version checks and small API adapters.
 
 The procedural engine does not require `bpy`. NumPy is used by the fast Blender path when available; the pure-Python generator remains available for standalone tests and portability.
@@ -36,6 +36,10 @@ Blender coordinates map to Roblox as follows:
 | Z | Y |
 
 Heightmap rows are emitted north-to-south (positive Z to negative Z); columns run negative X to positive X.
+
+## Preview and analysis
+
+`preview_ops.py` builds a bounded stepped mesh proxy at exact 4-stud spacing for small areas. It adds slope visualization and a 4.82-stud block-humanoid scale marker. These are authoring aids only; the preview does not recreate all solid/liquid voxel channels and is not a native Terrain replacement.
 
 ## Roblox export paths
 
