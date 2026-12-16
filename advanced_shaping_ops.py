@@ -13,6 +13,7 @@ from .rblxterrain.shaping import (
     apply_terrain_brush,
     compute_slope_grid,
     apply_connected_erosion,
+    MAX_MOSAIC_SAMPLES,
 )
 
 
@@ -39,6 +40,7 @@ def _collect_selected_tiles(context):
         )
 
     tiles = []
+    total_source_samples = 0
     shared_metadata = None
     for obj in meshes:
         if obj.get("rblxterrain_chunk_index") is not None:
@@ -108,6 +110,12 @@ def _collect_selected_tiles(context):
                 abs(float(obj.location.z)) > 1.0e-4):
             raise ValueError("%s has moved from its generated world-space origin" % obj.name)
 
+        total_source_samples += nx * nz
+        if total_source_samples > MAX_MOSAIC_SAMPLES + 65536:
+            raise ValueError(
+                "Selected source meshes exceed the connected shaping sample budget. "
+                "Reduce mesh resolution or select a smaller tile group."
+            )
         heights = []
         for z in range(nz):
             row = []
