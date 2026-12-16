@@ -273,7 +273,10 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 height_path, grid, tile_width, tile_depth, cfg.height, cfg.seed,
                 cfg.world_span, center_x, center_z, sea_level_y,
                 sea_level_y - cfg.ocean_depth * cfg.height, sea_level_y + cfg.height,
-                value_scale=cfg.height, value_offset=sea_level_y
+                value_scale=cfg.height, value_offset=sea_level_y,
+                studs_per_pixel=STUDS_PER_PIXEL,
+                sample_spacing_x_studs=STUDS_PER_PIXEL,
+                sample_spacing_z_studs=STUDS_PER_PIXEL
             )
             # Store the exact palette snapshot with each tile so later edits do not
             # silently change the meaning of previously exported colors.
