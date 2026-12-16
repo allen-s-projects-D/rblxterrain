@@ -2,7 +2,7 @@
 """Roblox mesh chunk planning and export preflight checks."""
 import math
 
-MAX_MESH_TRIANGLES = 20000
+MAX_MESH_TRIANGLES = 19998
 MAX_MESH_SIDE_STUDS = 2048.0
 
 def plan_grid_chunks(samples_x, samples_z, width_studs, depth_studs,
