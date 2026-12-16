@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT
 import unittest
 
+import rblxterrain.shaping as shaping
+
 from rblxterrain.shaping import (
     build_heightfield_mosaic,
     apply_building_pad,
@@ -47,6 +49,28 @@ class MultiTileShapingTests(unittest.TestCase):
                 self.tile("first", flat_grid(3, 3), 1.0, 1.0, 2.0, 2.0),
                 self.tile("second", flat_grid(3, 3), 1.0, 1.0, 2.0, 2.0),
             ])
+
+    def test_four_tiles_share_one_corner_without_overlap_error(self):
+        tiles = [
+            self.tile("southwest", flat_grid(3, 3, 1.0), 1.0, 1.0, 2.0, 2.0),
+            self.tile("southeast", flat_grid(3, 3, 2.0), 3.0, 1.0, 2.0, 2.0),
+            self.tile("northwest", flat_grid(3, 3, 3.0), 1.0, 3.0, 2.0, 2.0),
+            self.tile("northeast", flat_grid(3, 3, 4.0), 3.0, 3.0, 2.0, 2.0),
+        ]
+        mosaic = build_heightfield_mosaic(tiles)
+        self.assertEqual((mosaic["samples_x"], mosaic["samples_z"]), (5, 5))
+        self.assertEqual(mosaic["grid"][2][2], 2.5)
+
+    def test_mosaic_enforces_sample_budget(self):
+        previous_limit = shaping.MAX_MOSAIC_SAMPLES
+        shaping.MAX_MOSAIC_SAMPLES = 8
+        try:
+            with self.assertRaisesRegex(ValueError, "shaping limit"):
+                build_heightfield_mosaic([
+                    self.tile("too-large", flat_grid(3, 3), 1.0, 1.0, 2.0, 2.0)
+                ])
+        finally:
+            shaping.MAX_MOSAIC_SAMPLES = previous_limit
 
     def test_mosaic_rejects_different_sample_spacing(self):
         with self.assertRaisesRegex(ValueError, "identical X sample spacing"):
