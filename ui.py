@@ -109,11 +109,12 @@ class RBLX_PT_terrain(bpy.types.Panel):
         box.separator()
         box.label(text="Mesh chunk optimization", icon="MESH_DATA")
         box.prop(s,"mesh_lod_enabled")
+        box.label(text="Default: one mesh per chunk with Roblox Automatic render fidelity and native SLIM/streaming. Custom three-tier meshes are optional and use more memory while loaded.",icon="INFO")
         if s.mesh_lod_enabled:
             box.prop(s,"mesh_lod_medium_distance")
             box.prop(s,"mesh_lod_low_distance")
             box.prop(s,"mesh_lod_hysteresis")
-            box.label(text="Each chunk switches High / Medium / Low locally by camera distance; atomic streaming and engine SLIM apply when place streaming is enabled.",icon="INFO")
+            box.label(text="Each chunk switches High / Medium / Low locally by camera distance. Enable place streaming for atomic chunk streaming and engine SLIM; the three custom meshes remain loaded while a chunk is resident.",icon="INFO")
         box.separator()
         box.prop(s,"mesh_collision_enabled")
         if s.mesh_collision_enabled:
