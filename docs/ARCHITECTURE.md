@@ -13,7 +13,7 @@ The core does not import `bpy`, so algorithm tests can run with ordinary Python.
 
 ## Coordinate and scale model
 
-The horizontal grid spans the configured width and depth in Blender units. The generated height fraction is multiplied by the configured vertical range. When the target is Roblox, treat those values as studs. The exported heightmap stores normalized elevation in unsigned 16-bit grayscale; retain the configured vertical range as import metadata.
+The horizontal grid spans the configured width and depth in Blender units. Noise is sampled in world coordinates using the configured world envelope and tile origin. Adjacent tiles with the same seed and envelope share identical boundary samples. The generated height fraction is multiplied by the configured vertical range. When the target is Roblox, treat those values as studs. The exported heightmap stores normalized elevation in unsigned 16-bit grayscale; retain the configured vertical range as import metadata.
 
 ## Compatibility
 
