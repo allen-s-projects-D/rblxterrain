@@ -1518,59 +1518,119 @@ local function placeEnvironmentInstances(data)
 end
 
 
+local retainedEditableMeshes = {}
+
 local function createMeshPartFromBinary(bytes, collisionFidelity, renderFidelity)
     local editableMesh = nil
+    local keepEditableMesh = false
     local ok, result = pcall(function()
         editableMesh = AssetService:CreateEditableMesh()
         if not editableMesh then
-            error("Studio exhausted its EditableMesh memory budget. Import fewer or smaller chunks, or reduce Blender grid resolution.")
+            error("Studio could not allocate an EditableMesh. Reduce Blender grid resolution or chunk density.")
         end
+
         local data = buffer.fromstring(bytes)
         local vertexCount = buffer.readu32(data, 12)
         local triangleCount = buffer.readu32(data, 16)
-        local vertexIds = table.create(vertexCount)
-        local vertexColorIds = table.create(vertexCount)
-        local colorCache = {}
+        local positions = table.create(vertexCount)
+        local uniqueColors = {}
+        local colorAlphas = {}
+        local colorLookup = {}
+        local vertexColorLookup = table.create(vertexCount)
+
         for index = 0, vertexCount - 1 do
             local offset = 20 + index * 15
-            local x = buffer.readf32(data, offset)
-            local y = buffer.readf32(data, offset + 4)
-            local z = buffer.readf32(data, offset + 8)
+            positions[index + 1] = Vector3.new(
+                buffer.readf32(data, offset),
+                buffer.readf32(data, offset + 4),
+                buffer.readf32(data, offset + 8)
+            )
             local red = buffer.readu8(data, offset + 12)
             local green = buffer.readu8(data, offset + 13)
             local blue = buffer.readu8(data, offset + 14)
-            vertexIds[index + 1] = editableMesh:AddVertex(Vector3.new(x, y, z))
-            local colorKey = string.format("%d:%d:%d", red, green, blue)
-            local colorId = colorCache[colorKey]
-            if not colorId then
-                colorId = editableMesh:AddColor(Color3.fromRGB(red, green, blue), 1)
-                colorCache[colorKey] = colorId
+            local key = string.format("%d:%d:%d", red, green, blue)
+            local colorIndex = colorLookup[key]
+            if not colorIndex then
+                colorIndex = #uniqueColors + 1
+                colorLookup[key] = colorIndex
+                uniqueColors[colorIndex] = Color3.fromRGB(red, green, blue)
+                colorAlphas[colorIndex] = 1
             end
-            vertexColorIds[index + 1] = colorId
+            vertexColorLookup[index + 1] = colorIndex
         end
+
+        local vertexIds = editableMesh:BatchAdd(Enum.MeshAttribute.Vertex, positions)
+        local colorIds = editableMesh:BatchAdd(Enum.MeshAttribute.Color, uniqueColors, colorAlphas)
+        local faces = table.create(triangleCount)
+        local cornerVertexIds = table.create(triangleCount * 3)
+        local cornerFaceIds = table.create(triangleCount * 3)
+        local cornerColorIds = table.create(triangleCount * 3)
         local triangleOffset = 20 + vertexCount * 15
+
         for index = 0, triangleCount - 1 do
             local offset = triangleOffset + index * 12
             local a = buffer.readu32(data, offset) + 1
             local b = buffer.readu32(data, offset + 4) + 1
             local c = buffer.readu32(data, offset + 8) + 1
-            local faceId = editableMesh:AddTriangle(vertexIds[a], vertexIds[b], vertexIds[c])
-            editableMesh:SetVertexFaceColor(vertexIds[a], faceId, vertexColorIds[a])
-            editableMesh:SetVertexFaceColor(vertexIds[b], faceId, vertexColorIds[b])
-            editableMesh:SetVertexFaceColor(vertexIds[c], faceId, vertexColorIds[c])
+            faces[index + 1] = {vertexIds[a], vertexIds[b], vertexIds[c]}
         end
-        return AssetService:CreateMeshPartAsync(Content.fromObject(editableMesh), {
+
+        local faceIds = editableMesh:BatchAdd(Enum.MeshAttribute.Face, faces)
+        local cornerIndex = 0
+        for index = 1, triangleCount do
+            local offset = triangleOffset + (index - 1) * 12
+            local a = buffer.readu32(data, offset) + 1
+            local b = buffer.readu32(data, offset + 4) + 1
+            local c = buffer.readu32(data, offset + 8) + 1
+            cornerIndex += 1
+            cornerVertexIds[cornerIndex] = vertexIds[a]
+            cornerFaceIds[cornerIndex] = faceIds[index]
+            cornerColorIds[cornerIndex] = colorIds[vertexColorLookup[a]]
+            cornerIndex += 1
+            cornerVertexIds[cornerIndex] = vertexIds[b]
+            cornerFaceIds[cornerIndex] = faceIds[index]
+            cornerColorIds[cornerIndex] = colorIds[vertexColorLookup[b]]
+            cornerIndex += 1
+            cornerVertexIds[cornerIndex] = vertexIds[c]
+            cornerFaceIds[cornerIndex] = faceIds[index]
+            cornerColorIds[cornerIndex] = colorIds[vertexColorLookup[c]]
+        end
+        editableMesh:BatchSetVertexFaceAttributes(
+            cornerVertexIds,
+            cornerFaceIds,
+            cornerColorIds
+        )
+
+        local meshContent = Content.fromObject(editableMesh)
+        local baked = false
+        local bakeOk, bakeResult, bakedContent = pcall(function()
+            return AssetService:CreateDataModelContentAsync(meshContent)
+        end)
+        if bakeOk and bakeResult == Enum.CreateContentResult.Success then
+            meshContent = bakedContent
+            baked = true
+        end
+
+        local meshPart = AssetService:CreateMeshPartAsync(meshContent, {
             CollisionFidelity = collisionFidelity,
             RenderFidelity = renderFidelity,
         })
+        if not baked then
+            -- Older Studio versions can still display EditableMesh-backed parts.
+            -- Keep the source alive because the MeshPart references its content.
+            keepEditableMesh = true
+            table.insert(retainedEditableMeshes, editableMesh)
+        end
+        return meshPart
     end)
-    if editableMesh then
+
+    if editableMesh and not keepEditableMesh then
         pcall(function()
             editableMesh:Destroy()
         end)
     end
     if not ok then
-        error("Editable terrain mesh creation failed. Check Studio's Allow Mesh & Image APIs permission and available editable-mesh memory. Details: " .. tostring(result))
+        error("Editable terrain mesh creation failed. Check Studio's mesh generation API availability and available memory. Details: " .. tostring(result))
     end
     return result
 end
