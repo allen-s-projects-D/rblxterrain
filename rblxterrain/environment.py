@@ -857,7 +857,30 @@ def build_environment_manifest(
             if not generation_candidates:
                 break
             seedling_candidates.extend(generation_candidates)
-            seedling_parents = generation_candidates
+
+            # A descendant only reproduces after its current cohort survives
+            # collision exclusion and the same ecological viability pass used
+            # for the final manifest. This prevents dead/fire-killed seedlings
+            # from producing later generations.
+            generation_ids = {item["id"] for item in generation_candidates}
+            interaction_candidates = emitted + seedling_candidates
+            if collision_enabled:
+                interaction_candidates, _ = _collision_filter(
+                    interaction_candidates, collision_margin
+                )
+            preview_survivors, _, _ = _ecological_snapshot(
+                interaction_candidates, True, ecology_years,
+                seasonal_climate_variability=seasonal_climate_variability,
+                fire_return_interval_years=fire_return_interval_years,
+            )
+            surviving_generation_ids = {
+                item["id"] for item in preview_survivors
+                if item["id"] in generation_ids and item["category"] == "tree"
+            }
+            seedling_parents = [
+                item for item in generation_candidates
+                if item["id"] in surviving_generation_ids
+            ]
         emitted.extend(seedling_candidates)
     candidate_count = len(emitted)
     if collision_enabled:

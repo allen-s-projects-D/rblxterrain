@@ -6,6 +6,7 @@ from rblxterrain.environment import (
     ASSET_CATALOG,
     _propagate_fire_events,
     _footprints_overlap,
+    _generate_seed_dispersal_candidates,
     asset_catalog_manifest,
     build_environment_manifest,
 )
@@ -135,6 +136,39 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         self.assertTrue(all(
             not any(key.startswith("_") for key in item)
             for item in limited["instances"]
+        ))
+
+    def test_seed_generation_lineage_stays_within_total_source_radius(self):
+        height, slope, biome = sample_fields(0, 0, 320, 320, 80, 80)
+        source = {
+            "id": "tree:0:0", "asset_key": "tree_deciduous", "category": "tree",
+            "position": [0.0, 534.0, 0.0], "_age_years": 300,
+            "_cell_x": 0, "_cell_z": 0, "_seed": 42,
+            "_soil_nutrient": 0.9, "_water_availability": 0.7,
+        }
+        bounds = (-128.0, 128.0, -128.0, 128.0)
+        occupied = set()
+        first_generation = _generate_seed_dispersal_candidates(
+            [source], height, slope, biome, 0, 0, 320, 320, 900, 12, 42,
+            0.015, 0.78, 1.28, 300, 0.9, 0.35, 64, 1.0, 20, bounds,
+            generation_index=2, generation_count=3, occupied_cells=occupied,
+        )
+        self.assertTrue(first_generation)
+        self.assertTrue(all(
+            math.hypot(item["position"][0], item["position"][2]) <= 64.0
+            for item in first_generation
+        ))
+        descendant = first_generation[0]
+        self.assertGreaterEqual(descendant["_age_years"], 32)
+        second_generation = _generate_seed_dispersal_candidates(
+            [descendant], height, slope, biome, 0, 0, 320, 320, 900, 12, 42,
+            0.015, 0.78, 1.28, 300, 0.9, 0.35, 64, 1.0, 20, bounds,
+            generation_index=3, generation_count=3, occupied_cells=occupied,
+        )
+        self.assertTrue(second_generation)
+        self.assertTrue(all(
+            math.hypot(item["position"][0], item["position"][2]) <= 64.0
+            for item in second_generation
         ))
 
     def test_ecology_emits_climate_and_disturbance_metadata(self):
