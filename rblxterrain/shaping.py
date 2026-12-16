@@ -300,12 +300,12 @@ def _sample_station_profile(stations, elevations, station):
 
 def design_road_grade_profile(stations, terrain_elevations, max_grade_percent=12.0,
                               vertical_curve_length=64.0):
-    """Design a terrain-following profile with bounded grades and smoothed vertical curves.
+    """Design a tie-in profile with a hard grade cap and parabolic vertical transitions.
 
-    Both end elevations are fixed as tie-ins. Interior elevations are smoothed
-    over the requested vertical-curve length, then projected onto the maximum
-    longitudinal-grade constraints. The function rejects endpoint pairs that
-    cannot be connected within the configured grade.
+    The terrain-derived longitudinal grades are smoothed over the requested
+    vertical-curve length. Their weighted mean is preserved so both endpoint
+    elevations remain exact tie-ins. A final scalar projection limits both
+    maximum grade and grade-change rate without shifting those endpoints.
     """
     if len(stations) != len(terrain_elevations) or len(stations) < 2:
         raise ValueError("A road profile requires matching station/elevation samples")
@@ -319,55 +319,98 @@ def design_road_grade_profile(stations, terrain_elevations, max_grade_percent=12
         raise ValueError("Vertical curve length cannot be negative")
     if any(stations[index + 1] <= stations[index] for index in range(len(stations) - 1)):
         raise ValueError("Road stations must be strictly increasing")
-    total_length = stations[-1] - stations[0]
+
+    segment_lengths = [
+        stations[index + 1] - stations[index]
+        for index in range(len(stations) - 1)
+    ]
+    total_length = sum(segment_lengths)
     max_grade = max_grade_percent / 100.0
-    endpoint_grade = abs(elevations[-1] - elevations[0]) / total_length
-    if endpoint_grade > max_grade + 1.0e-8:
+    mean_grade = (elevations[-1] - elevations[0]) / total_length
+    if abs(mean_grade) > max_grade + 1.0e-8:
         raise ValueError(
             "Road endpoints require a %.2f%% grade, above the configured %.2f%% maximum; "
             "adjust the route or increase the grade limit"
-            % (endpoint_grade * 100.0, max_grade_percent)
+            % (abs(mean_grade) * 100.0, max_grade_percent)
         )
 
-    profile = elevations[:]
+    grades = [
+        (elevations[index + 1] - elevations[index]) / segment_lengths[index]
+        for index in range(len(segment_lengths))
+    ]
+    deviations = [grade - mean_grade for grade in grades]
     radius = vertical_curve_length * 0.5
     if radius > 0.0:
-        smoothed = profile[:]
-        for index in range(1, len(profile) - 1):
+        grade_stations = [
+            0.5 * (stations[index] + stations[index + 1])
+            for index in range(len(segment_lengths))
+        ]
+        smoothed = []
+        for index, station in enumerate(grade_stations):
             weighted_total = 0.0
             weight_sum = 0.0
-            for other, other_station in enumerate(stations):
-                distance = abs(other_station - stations[index])
+            for other, other_station in enumerate(grade_stations):
+                distance = abs(other_station - station)
                 if distance > radius:
                     continue
                 weight = 1.0 - distance / radius
-                weighted_total += elevations[other] * weight
+                weighted_total += deviations[other] * weight
                 weight_sum += weight
-            if weight_sum > 0.0:
-                smoothed[index] = weighted_total / weight_sum
-        profile = smoothed
+            smoothed.append(
+                weighted_total / weight_sum if weight_sum > 0.0 else deviations[index]
+            )
+        deviations = smoothed
 
-    profile[0] = elevations[0]
+    # Recenter after smoothing so the integrated profile still lands exactly
+    # on the original end elevation, including nonuniform station spacing.
+    weighted_mean = sum(
+        deviation * length
+        for deviation, length in zip(deviations, segment_lengths)
+    ) / total_length
+    deviations = [deviation - weighted_mean for deviation in deviations]
+
+    attenuation = 1.0
+    for deviation in deviations:
+        if deviation > 1.0e-12:
+            attenuation = min(
+                attenuation, (max_grade - mean_grade) / deviation
+            )
+        elif deviation < -1.0e-12:
+            attenuation = min(
+                attenuation, (-max_grade - mean_grade) / deviation
+            )
+    if vertical_curve_length > 0.0:
+        max_grade_change_per_stud = 2.0 * max_grade / vertical_curve_length
+        for index in range(len(deviations) - 1):
+            station_gap = 0.5 * (
+                segment_lengths[index] + segment_lengths[index + 1]
+            )
+            allowed_change = max_grade_change_per_stud * station_gap
+            actual_change = abs(deviations[index + 1] - deviations[index])
+            if actual_change > 1.0e-12:
+                attenuation = min(attenuation, allowed_change / actual_change)
+    attenuation = max(0.0, min(1.0, attenuation))
+    grades = [
+        mean_grade + attenuation * deviation
+        for deviation in deviations
+    ]
+
+    profile = [elevations[0]]
+    for grade, length in zip(grades, segment_lengths):
+        profile.append(profile[-1] + grade * length)
+    endpoint_error = abs(profile[-1] - elevations[-1])
+    if endpoint_error > 1.0e-6:
+        raise ValueError("Road vertical-curve solver could not preserve both endpoint tie-ins")
     profile[-1] = elevations[-1]
-    for _ in range(24):
-        for index in range(1, len(profile) - 1):
-            allowed = max_grade * (stations[index] - stations[index - 1])
-            profile[index] = max(
-                profile[index - 1] - allowed,
-                min(profile[index - 1] + allowed, profile[index]),
-            )
-        for index in range(len(profile) - 2, 0, -1):
-            allowed = max_grade * (stations[index + 1] - stations[index])
-            profile[index] = max(
-                profile[index + 1] - allowed,
-                min(profile[index + 1] + allowed, profile[index]),
-            )
-    for index in range(len(profile) - 1):
-        grade = abs(profile[index + 1] - profile[index]) / (
-            stations[index + 1] - stations[index]
-        )
-        if grade > max_grade + 1.0e-5:
+
+    for index, grade in enumerate(grades):
+        if abs(grade) > max_grade + 1.0e-6:
             raise ValueError("Road grade constraints could not be satisfied for this path")
+        if vertical_curve_length > 0.0 and index + 1 < len(grades):
+            gap = 0.5 * (segment_lengths[index] + segment_lengths[index + 1])
+            allowed = (2.0 * max_grade / vertical_curve_length) * gap
+            if abs(grades[index + 1] - grade) > allowed + 1.0e-6:
+                raise ValueError("Road vertical-curve transition constraints could not be satisfied")
     return profile
 
 
