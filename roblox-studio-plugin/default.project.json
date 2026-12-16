@@ -1,0 +1,9 @@
+{
+  "name": "RBLX Terrain Studio",
+  "tree": {
+    "$className": "Folder",
+    "RBLXTerrainStudio": {
+      "$path": "RBLXTerrainStudio.plugin.lua"
+    }
+  }
+}
