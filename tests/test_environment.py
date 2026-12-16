@@ -2,6 +2,8 @@
 import math
 import unittest
 
+from rblxterrain.limits import MAX_ENVIRONMENT_INSTANCES_PER_TILE, normalize_environment_instance_limit
+
 from rblxterrain.environment import (
     ASSET_CATALOG,
     asset_catalog_manifest,
@@ -40,12 +42,21 @@ def scatter(height, slope, biome, width, depth, origin_x, origin_z,
         tree_density=1.0, rock_density=0.55, vegetation_density=0.3,
         tree_spacing_studs=16.0, rock_spacing_studs=12.0,
         vegetation_spacing_studs=8.0,
-        max_instances_per_tile=options.pop("max_instances_per_tile", 0),
+        max_instances_per_tile=options.pop("max_instances_per_tile", MAX_ENVIRONMENT_INSTANCES_PER_TILE),
         **options
     )
 
 
 class EnvironmentalGenerationTests(unittest.TestCase):
+    def test_zero_budget_is_normalized_to_the_studio_maximum(self):
+        self.assertEqual(normalize_environment_instance_limit(0), MAX_ENVIRONMENT_INSTANCES_PER_TILE)
+
+    def test_instance_budget_rejects_values_outside_the_studio_contract(self):
+        for value in (-1, 50001, 1.5, True):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    normalize_environment_instance_limit(value)
+
     def test_repeat_generation_is_identical(self):
         height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
         first = scatter(height, slope, biome, 32, 32, 0, 0, 192, 192)

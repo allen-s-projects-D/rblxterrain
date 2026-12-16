@@ -3,6 +3,10 @@ import unittest
 from rblxterrain.mesh_chunks import plan_grid_chunks, preflight_mesh_metrics, MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS
 
 class MeshChunkTests(unittest.TestCase):
+    def test_chunk_limit_is_enforced_before_export(self):
+        with self.assertRaisesRegex(ValueError, "more than 1 mesh chunks"):
+            plan_grid_chunks(65, 65, 4096, 4096, max_side_studs=512, max_chunks=1)
+
     def test_large_36k_heightfield_is_partitioned_under_studio_mesh_limits(self):
         chunks = plan_grid_chunks(1025, 1025, 36864, 36864)
         self.assertGreater(len(chunks), 1)

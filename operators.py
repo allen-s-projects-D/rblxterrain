@@ -11,6 +11,10 @@ from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
 from .rblxterrain.mesh_export import grid_lod_indices, write_mesh_binary
 from .rblxterrain.mesh_volume import build_collision_volume
+from .rblxterrain.limits import (
+    MAX_ENVIRONMENT_INSTANCES_PER_TILE, MAX_MESH_CHUNKS,
+    MAX_COLLISION_PIECES_PER_CHUNK, normalize_environment_instance_limit,
+)
 from .rblxterrain.caves import build_geology_features
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute, create_point_color_attribute, copy_point_attribute
@@ -160,7 +164,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     vegetation_spacing_studs: FloatProperty(name="Vegetation Scatter Spacing", default=28.0, min=8.0, max=256.0)
     environment_min_scale: FloatProperty(name="Minimum Instance Scale", default=0.78, min=0.25, max=2.5)
     environment_max_scale: FloatProperty(name="Maximum Instance Scale", default=1.28, min=0.25, max=2.5)
-    environment_max_instances_per_tile: IntProperty(name="Maximum Instances per Tile (0 = unlimited)", default=12000, min=0, max=50000)
+    environment_max_instances_per_tile: IntProperty(name="Maximum Instances per Tile (0 = Studio maximum)", default=12000, min=0, max=MAX_ENVIRONMENT_INSTANCES_PER_TILE)
     environment_collision_enabled: BoolProperty(name="Avoid Environment Collisions", default=True)
     environment_collision_margin_studs: FloatProperty(name="Collision Clearance (studs)", default=1.0, min=0.0, max=8.0)
     environment_ecology_enabled: BoolProperty(name="Simulate Ecological Growth", default=True)
@@ -191,7 +195,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     river_strength: FloatProperty(name="River Carving", default=0.025, min=0, max=0.2)
     river_threshold: FloatProperty(name="Drainage Accumulation Threshold", default=0.002, min=0.0001, max=0.1)
     edge_falloff: FloatProperty(name="Edge Falloff", default=0.10, min=0.01, max=0.8)
-    region_profile: EnumProperty(name="Legends of War Region", items=[
+    region_profile: EnumProperty(name="Landform Profile", items=[
         ("CUSTOM","Custom","Use the climate and individual controls without a regional multiplier"),
         ("SNOWY_MOUNTAINS","Snowy Mountains","High alpine relief and connected mountain chains"),
         ("HIGHLANDS","Highlands","Rolling elevated terrain with broad shoulders"),
@@ -899,7 +903,7 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
             depth = float(source.get("rblxterrain_depth_studs", 0))
             if nx < 2 or nz < 2 or len(source.data.vertices) != nx * nz:
                 raise ValueError("Active mesh is not a supported generated regular heightfield")
-            chunks = plan_grid_chunks(nx, nz, width, depth)
+            chunks = plan_grid_chunks(nx, nz, width, depth, max_chunks=MAX_MESH_CHUNKS)
             collection_name = source.name + "_RobloxChunks"
             collection = bpy.data.collections.get(collection_name)
             if collection is None:
@@ -994,6 +998,9 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
         if not chunks:
             self.report({"ERROR"}, "The Roblox chunk collection contains no mesh objects")
             return {"CANCELLED"}
+        if len(chunks) > MAX_MESH_CHUNKS:
+            self.report({"ERROR"}, "Mesh package has %d chunks; the Studio importer limit is %d" % (len(chunks), MAX_MESH_CHUNKS))
+            return {"CANCELLED"}
 
         try:
             import json
@@ -1001,6 +1008,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
             import math
             from .rblxterrain.materials import nearest_palette_material_name
 
+            normalize_environment_instance_limit(s.environment_max_instances_per_tile)
             palette = _palette_for_settings(s)
             palette_rgb = {entry["name"]: tuple(int(channel) for channel in entry["rgb"])
                            for entry in palette["materials"]}
@@ -1184,14 +1192,20 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                                 "radius": max(4.0, float(s.cave_radius_studs)),
                                 "network": network,
                             })
-                    volume_pieces = build_collision_volume(
+                    volume_pieces, collision_voxel_size = build_collision_volume(
                         top_grid, width, depth, origin,
                         bottom_depth_studs=float(s.mesh_collision_bottom_depth),
                         voxel_size_studs=collision_voxel_size,
                         cave_segments=cave_segments,
                         cave_chambers=geology.get("cave_chambers", []),
                         overhangs=geology.get("overhangs", []),
+                        return_metadata=True,
                     )
+                    if len(volume_pieces) > MAX_COLLISION_PIECES_PER_CHUNK:
+                        raise ValueError(
+                            "%s produced %d collision pieces; the Studio limit is %d" %
+                            (chunk.name, len(volume_pieces), MAX_COLLISION_PIECES_PER_CHUNK)
+                        )
                     collision_records = []
                     for piece_index, piece in enumerate(volume_pieces):
                         filename = "%s_Chunk_%04d_Collision_%03d.meshbin" % (safe_prefix, index, piece_index)
@@ -1235,6 +1249,9 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 "limits": {
                     "maximum_triangles_per_mesh": MAX_MESH_TRIANGLES,
                     "maximum_horizontal_side_studs": MAX_MESH_SIDE_STUDS,
+                    "maximum_mesh_chunks": MAX_MESH_CHUNKS,
+                    "maximum_collision_pieces_per_chunk": MAX_COLLISION_PIECES_PER_CHUNK,
+                    "maximum_environment_instances_per_tile": MAX_ENVIRONMENT_INSTANCES_PER_TILE,
                 },
                 "lod": {
                     "enabled": bool(s.mesh_lod_enabled),

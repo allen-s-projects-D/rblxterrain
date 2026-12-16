@@ -2,12 +2,15 @@
 """Roblox mesh chunk planning and export preflight checks."""
 import math
 
+from .limits import MAX_MESH_CHUNKS
+
 MAX_MESH_TRIANGLES = 19998
 MAX_MESH_SIDE_STUDS = 2048.0
 
 def plan_grid_chunks(samples_x, samples_z, width_studs, depth_studs,
                      max_triangles=MAX_MESH_TRIANGLES,
-                     max_side_studs=MAX_MESH_SIDE_STUDS):
+                     max_side_studs=MAX_MESH_SIDE_STUDS,
+                     max_chunks=MAX_MESH_CHUNKS):
     """Partition a rectangular regular heightfield into crack-free overlapping vertex patches.
 
     Each patch owns its faces and reuses the exact source boundary samples. Adjacent
@@ -17,7 +20,8 @@ def plan_grid_chunks(samples_x, samples_z, width_studs, depth_studs,
     nx, nz = int(samples_x), int(samples_z)
     if nx < 2 or nz < 2:
         raise ValueError("A chunked heightfield needs at least 2x2 samples")
-    if width_studs <= 0 or depth_studs <= 0 or max_triangles < 2 or max_side_studs <= 0:
+    if (width_studs <= 0 or depth_studs <= 0 or max_triangles < 2 or
+            max_side_studs <= 0 or int(max_chunks) < 1):
         raise ValueError("Chunk limits and dimensions must be positive")
     dx = float(width_studs) / (nx - 1)
     dz = float(depth_studs) / (nz - 1)
@@ -42,6 +46,11 @@ def plan_grid_chunks(samples_x, samples_z, width_studs, depth_studs,
             triangles = 2 * cells_x * cells_z
             chunk_width = cells_x * dx
             chunk_depth = cells_z * dz
+            if len(chunks) >= int(max_chunks):
+                raise ValueError(
+                    "Terrain requires more than %d mesh chunks; reduce source resolution or increase chunk dimensions"
+                    % int(max_chunks)
+                )
             chunks.append({
                 "x_vertex_start": x0,
                 "x_vertex_end": x1,

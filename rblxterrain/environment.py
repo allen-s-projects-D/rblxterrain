@@ -3,6 +3,7 @@
 import math
 
 from .biomes import BIOME_NAMES
+from .limits import normalize_environment_instance_limit
 
 # 20 four-stud samples give an 80-stud halo around each tile. The interaction
 # model uses at most 64 studs, leaving room for normal sampling at the edge.
@@ -341,9 +342,7 @@ def build_environment_manifest(
     minimum_scale, maximum_scale = _finite(minimum_scale, "Minimum scale"), _finite(maximum_scale, "Maximum scale")
     if minimum_scale < 0.25 or maximum_scale > 2.5 or maximum_scale < minimum_scale:
         raise ValueError("Environmental scale range must be ordered within 0.25-2.5")
-    max_instances_per_tile = int(max_instances_per_tile)
-    if max_instances_per_tile < 0:
-        raise ValueError("Maximum instances per tile cannot be negative")
+    max_instances_per_tile = normalize_environment_instance_limit(max_instances_per_tile)
     ecology_years = int(ecology_years)
     if not 0 <= ecology_years <= 300:
         raise ValueError("Ecological simulation years must be from 0 to 300")
@@ -448,7 +447,7 @@ def build_environment_manifest(
             tile_candidates.append(item)
 
     before_budget = len(tile_candidates)
-    if max_instances_per_tile and before_budget > max_instances_per_tile:
+    if before_budget > max_instances_per_tile:
         tile_candidates.sort(key=lambda item: (
             _hash32(int(item["id"].split(":")[1]), int(item["id"].split(":")[2]),
                     seed, _CATEGORY_DEFAULTS[item["category"]]["salt"] + 7),
