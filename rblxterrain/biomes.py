@@ -150,6 +150,25 @@ def build_biome_fields(
         raise ValueError("Biome classification needs matching grids of at least 2x2")
     if any(len(row) != columns for row in height_grid) or any(len(row) != columns for row in slope_grid):
         raise ValueError("Biome elevation and slope fields must be rectangular and equal-sized")
+    if biome_override_grid is not None:
+        if (len(biome_override_grid) != rows or
+                any(len(row) != columns for row in biome_override_grid)):
+            raise ValueError("Biome override grids must match the terrain grid dimensions")
+        for row in biome_override_grid:
+            for value in row:
+                numeric = float(value)
+                if (not math.isfinite(numeric) or not numeric.is_integer() or
+                        numeric < 0 or numeric > max(BIOME_NAMES)):
+                    raise ValueError("Biome overrides contain invalid IDs")
+        if biome_override_strength_grid is not None:
+            if (len(biome_override_strength_grid) != rows or
+                    any(len(row) != columns for row in biome_override_strength_grid)):
+                raise ValueError("Biome override strength grids must match the terrain grid dimensions")
+            for row in biome_override_strength_grid:
+                for value in row:
+                    numeric = float(value)
+                    if not math.isfinite(numeric) or not 0.0 <= numeric <= 1.0:
+                        raise ValueError("Biome override strengths must be between zero and one")
     world_span = float(world_span)
     width_studs = float(width_studs if width_studs is not None else world_span)
     depth_studs = float(depth_studs if depth_studs is not None else world_span)

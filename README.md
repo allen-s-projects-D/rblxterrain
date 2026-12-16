@@ -1,6 +1,6 @@
 # RBLX Terrain Studio
 
-A procedural Blender terrain authoring and Roblox interchange extension for configurable world-building workflows.
+A procedural Blender terrain authoring and interchange extension for configurable world-building workflows.
 
 Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and newer**, with no upper version cap. The 3.6 line is intentionally unsupported because its LTS support ended in June 2025.
 
@@ -73,7 +73,7 @@ python scripts/build_extension.py
 
 For Blender 4.5 LTS and newer, choose **Edit → Preferences → Get Extensions → Install from Disk** and select:
 
-`dist/rblx_terrain_studio-0.11.0.zip`
+`dist/rblx_terrain_studio-0.12.0.zip`
 
 The script also produces a manual add-on ZIP for environments that use the legacy add-on installer. It does **not** restore Blender 3.6 compatibility.
 

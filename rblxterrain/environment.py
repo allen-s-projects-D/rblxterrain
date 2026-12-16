@@ -439,8 +439,14 @@ def _ecological_snapshot(
         if item["category"] == "tree":
             continue
         if item["category"] == "rock":
-            item["ecology"] = {"age_years": 0, "growth": 1.0, "health": 1.0,
-                               "biomass": 0.0, "shade": 0.0}
+            item["ecology"] = {
+                "age_years": 0, "growth": 1.0, "health": 1.0,
+                "biomass": 0.0, "shade": 0.0,
+                "soil_nutrient": round(float(item.get("_soil_nutrient", 0.65)), 5),
+                "water_availability": round(float(item.get("_water_availability", 0.5)), 5),
+                "drought_stress": 0.0, "fire_event": False,
+                "seedling": False,
+            }
             item["scale"] = round(item["_base_scale"], 5)
             output.append(item)
             continue

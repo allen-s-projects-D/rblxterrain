@@ -6,7 +6,7 @@ bl_info = {
     "version": (0, 12, 0),
     "blender": (4, 5, 0),
     "location": "View3D > Sidebar > RBLX Terrain",
-    "description": "Procedural terrain, optimized mesh chunks, biome geology and Roblox export",
+    "description": "Procedural terrain, optimized mesh chunks, editable biomes and volumetric export",
     "category": "Add Mesh",
 }
 
