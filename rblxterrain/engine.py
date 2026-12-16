@@ -8,6 +8,9 @@ from .noise import fbm, ridged, domain_warp
 class TerrainConfig:
     width: float = 4096.0
     depth: float = 4096.0
+    world_span: float = 36864.0
+    origin_x: float = 0.0
+    origin_y: float = 0.0
     height: float = 900.0
     resolution: int = 257
     seed: int = 42
@@ -56,10 +59,12 @@ def generate_heightfield(cfg, progress=None):
     angle = math.radians(cfg.range_angle)
     ca, sa = math.cos(angle), math.sin(angle)
     for j in range(n):
-        y = (j / (n-1) - 0.5) * 2.0
+        world_y = cfg.origin_y + (j / (n-1) - 0.5) * cfg.depth
+        y = world_y / max(1.0, cfg.world_span * 0.5)
         row = grid[j]
         for i in range(n):
-            x = (i / (n-1) - 0.5) * 2.0
+            world_x = cfg.origin_x + (i / (n-1) - 0.5) * cfg.width
+            x = world_x / max(1.0, cfg.world_span * 0.5)
             wx, wy = domain_warp(x, y, cfg.seed, cfg.warp_strength, cfg.warp_scale)
             radial = math.sqrt((wx*0.92)**2 + (wy*1.04)**2)
             continent_noise = fbm(wx*cfg.continent_scale+8, wy*cfg.continent_scale-4, cfg.seed+3, 5)
