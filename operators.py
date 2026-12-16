@@ -58,6 +58,10 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     output_name: StringProperty(name="Object Name", default="RBLX_Terrain")
     smooth_shading: BoolProperty(name="Smooth Shading", default=True)
 
+def _region_river_scale(s):
+    return {"CUSTOM":1,"SNOWY_MOUNTAINS":0.8,"HIGHLANDS":0.9,"RIVER_VALLEY":1.8,
+            "PLAINS":0.8,"SWAMPLANDS":1.4,"SOUTHERN_COAST":1.3,"VOLCANIC_RANGES":1.1}[s.region_profile]
+
 def _config(s):
     climate = {"TEMPERATE":(1,1,1),"ALPINE":(1.22,1.15,1.0),"ARID":(0.62,0.8,0.65),
                "TROPICAL":(0.78,1.0,1.25),"VOLCANIC":(1.35,1.2,0.8)}[s.biome]
@@ -101,7 +105,7 @@ class RBLX_OT_generate(bpy.types.Operator):
             apply_hydraulic_erosion(grid, s.erosion_iterations, s.erosion_rain,
                                     s.erosion_capacity, s.erosion_deposition, s.seed)
         if s.river_strength:
-            apply_river_carving(grid, s.river_strength*region[4], s.river_threshold)
+            apply_river_carving(grid, s.river_strength*_region_river_scale(s), s.river_threshold)
         if s.thermal_iterations:
             apply_thermal_erosion(grid, s.thermal_iterations, s.thermal_talus, s.thermal_strength)
         n = len(grid)
@@ -175,7 +179,7 @@ class RBLX_OT_export_heightmap(bpy.types.Operator):
         if s.erosion_iterations:
             apply_hydraulic_erosion(grid,s.erosion_iterations,s.erosion_rain,s.erosion_capacity,s.erosion_deposition,s.seed)
         if s.river_strength:
-            apply_river_carving(grid,s.river_strength*{"CUSTOM":1,"SNOWY_MOUNTAINS":0.8,"HIGHLANDS":0.9,"RIVER_VALLEY":1.8,"PLAINS":0.8,"SWAMPLANDS":1.4,"SOUTHERN_COAST":1.3,"VOLCANIC_RANGES":1.1}[s.region_profile],s.river_threshold)
+            apply_river_carving(grid,s.river_strength*_region_river_scale(s),s.river_threshold)
         if s.thermal_iterations:
             apply_thermal_erosion(grid,s.thermal_iterations,s.thermal_talus,s.thermal_strength)
         try:
