@@ -30,9 +30,9 @@ Collision radii are conservative authoring estimates, not exact Roblox bounding-
 
 ## Ecological growth snapshot
 
-When enabled, each candidate receives a deterministic age cohort, local soil-nutrient factor and biome-derived water-availability estimate. Species-specific maturity curves estimate growth and biomass. Trees compete with nearby trees for growing space; surviving canopies provide distance-weighted shade to ground vegetation. Species moisture preference, nutrient fit, seasonal drought stress, fire risk/tolerance, shade tolerance and competition affect growth, health, size and deterministic mortality. Rocks remain static and do not undergo growth or mortality. Mature viable trees may create a bounded number of seeded offspring around parent placements; those seedlings are passed through the same terrain-suitability, collision and per-tile budget stages.
+When enabled, each candidate receives a deterministic age cohort, local soil-nutrient factor and biome-derived water-availability estimate. Species-specific maturity curves estimate growth and biomass. Trees compete with nearby trees for growing space; surviving canopies provide distance-weighted shade to ground vegetation. Species moisture preference, nutrient fit, seasonal drought stress, fire risk/tolerance, shade tolerance and competition affect growth, health, size and deterministic mortality. Seeded ignitions can spread through nearby tree and ground-vegetation candidates for up to four waves at a 16-stud radius per wave; the total fire footprint is bounded to the exporter's 64-stud interaction buffer and is stable across adjacent tile exports. Rocks remain static and do not undergo growth or mortality. Mature viable trees may create a bounded number of seeded offspring around parent placements; those seedlings are passed through the same terrain-suitability, collision and per-tile budget stages.
 
-The climate and disturbance factors use seeded biome/species heuristics, not measured climate normals or a physically simulated soil-water balance. Fire is a deterministic per-candidate disturbance snapshot derived from age and biome fire risk, not a spatially propagating fire-front simulation. Seed dispersal is a one-generation, local candidate-generation pass; it does not iterate multiple generations or model reproduction biology.
+The climate and disturbance factors use seeded biome/species heuristics, not measured climate normals or a physically simulated soil-water balance. Fire uses a deterministic ignition pass followed by bounded four-wave neighborhood propagation; it is an offline snapshot, not a continuously evolving fire-front simulation with wind, fuel-moisture transport or combustion physics. Seed dispersal is a one-generation, local candidate-generation pass; it does not iterate multiple generations or model reproduction biology.
 
 ## Vegetation LOD
 
@@ -52,7 +52,7 @@ Each exported tile contains optional Instances.json with:
 
 - Format version 2, tile name/origin/dimensions, catalog keys and world-space placement transforms.
 - Collision radius, ecological age/growth/health/biomass/shade, soil nutrient, water availability, drought stress, fire-event and seedling flags, surface normal, scale, yaw, biome and category.
-- Per-category output counts and collision/ecology/LOD configuration, seedling generation/survival counts and rejection statistics.
+- Per-category output counts and collision/ecology/LOD configuration, seedling generation/survival counts, fire ignition/spread counts, spread radius/wave limit and rejection statistics.
 
 The package root contains EnvironmentAssets.json, including each key's category, description, approximate collision radius and maturity/shade parameters. Templates are direct children of ServerStorage/RBLXTerrainAssets and must be Model or BasePart with Archivable enabled.
 

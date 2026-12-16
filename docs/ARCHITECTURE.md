@@ -9,6 +9,7 @@ RBLX Terrain Studio separates the procedural field, Blender authoring, Roblox pa
 - `rblxterrain/hydrology.py`: Priority-Flood depression routing, multiple-flow-direction runoff accumulation and widened drainage carving.
 - `rblxterrain/overrides.py`: resampling of persistent sculpt and material-paint edit fields.
 - `rblxterrain/materials.py`: editable stock/custom material palette, exact RGB validation and Blender-linear/sRGB conversion.
+- `rblxterrain/pbr.py`: deterministic palette-driven tangent-space normal, roughness and metalness map baking for mesh chunks.
 - `rblxterrain/biomes.py`: world-coordinate temperature/moisture fields, deterministic nine-biome classification, palette mapping and Blender color conversion.
 - `rblxterrain/strata.py`: validated per-biome topsoil, subsoil, fractured-rock and bedrock profiles.
 - `rblxterrain/caves.py`: deterministic cave tunnel graphs, junction chambers and cliff-shelf overhang descriptors.

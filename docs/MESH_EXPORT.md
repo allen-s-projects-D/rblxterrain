@@ -8,9 +8,15 @@ The mesh path supports camera-distance LOD, volumetric collision meshes and reus
 2. Choose **Create Roblox Mesh Chunks**. Each patch retains shared border samples and stays within the 19,998-triangle and 2,048-stud horizontal-side limits.
 3. Sculpt the chunk objects as needed. Vertical and horizontal edits are carried into render output. Collision rasterizes the edited X/Z surface back onto a regular grid; it rejects holes, folds and overlapping projections because the volume model requires one elevation per X/Z coordinate. Use native voxel Terrain for arbitrary underground caves or freeform overhang meshes.
 4. Configure the render LOD distances and volumetric collision settings, then choose **Export Roblox Mesh Package**.
-5. Keep `MeshPackage.json`, every referenced `.meshbin` file and each chunk's `.rgba` sidecar together. Render binaries use a 20-byte header, 23-byte vertex records (float32 local Roblox X/Y/Z, uint8 sRGB RGB and float32 UV), and 12-byte triangle records. Collision binaries retain 15-byte vertex records.
+5. Keep `MeshPackage.json`, every referenced `.meshbin` file and all color/PBR `.rgba` sidecars together. Every chunk contains an albedo atlas plus aligned tangent-space normal, roughness and metalness maps. Render binaries use a 20-byte header, 23-byte vertex records (float32 local Roblox X/Y/Z, uint8 sRGB RGB and float32 UV), and 12-byte triangle records. Collision binaries retain 15-byte vertex records.
 
 The exporter validates regular-grid topology and transforms before writing the package. LOD meshes retain the last row and column even when the source sample count is not divisible by the reduction stride.
+
+## Palette-driven PBR maps
+
+Every version-3 chunk contains four aligned RGBA8 images: color, tangent-space normal, roughness and metalness. The normal map follows Roblox's OpenGL tangent-space convention, with neutral RGB `(127,127,255)`; UV U follows +world X and UV V follows -world Z. Procedural micro-relief is deterministic in world coordinates so shared chunk-border samples receive the same pattern. Roughness and metalness are palette-driven grayscale maps. Stock terrain materials use conservative non-metallic defaults. Custom palette entries may override `pbr.roughness`, `pbr.metalness` and `pbr.normal_strength` with values from 0 to 1.
+
+PBR maps are generated from the categorical material selected by the existing vertex-paint/palette workflow; they are not independently painted texture layers. All maps must have identical dimensions and valid RGBA8 byte lengths. Albedo and PBR maps share the 64 MiB texture-sidecar and 128 MiB complete-package budgets. Publish the color and all three PBR maps as persistent Roblox Image assets before placing the package to get a full `SurfaceAppearance`. If any PBR image is missing from the registry, the importer deliberately falls back to the color atlas only. It does not place server-local EditableImages into SurfaceAppearance because those do not replicate to clients. Arbitrary UV islands, multi-layer blending and artist-authored PBR source maps are not provided by this regular-grid exporter.
 
 ## Camera-distance render LOD
 
@@ -46,7 +52,7 @@ This is a volume derived from a single-valued heightfield plus generated or manu
 
 The Studio companion separates asset publishing from placement:
 
-1. Select the version 3 package, every referenced mesh binary and every referenced RGBA texture sidecar. Earlier manifest versions 1 and 2 do not include texture sidecars.
+1. Select the version 3 package, every referenced mesh binary and every referenced color/PBR RGBA texture sidecar. Earlier manifest versions 1 and 2 do not include texture sidecars.
 2. Enter an asset-name prefix and choose User or Group ownership. Leave Creator ID blank for the logged-in Studio user, or enter a group/user ID as appropriate.
 3. Click **Publish/update persistent mesh assets**. The plugin uploads every render LOD and collision piece, creates new Mesh assets when no registry entry exists, and creates a new version for an existing registered asset.
 4. The returned asset IDs are stored as StringValues under `ReplicatedStorage/RBLXTerrainMeshAssets/<package>`. Save the place to preserve the registry.
@@ -68,6 +74,6 @@ Render fidelity supports Roblox `Automatic` or `Performance`. Performance is the
 
 ## Performance guidance
 
-Keep chunks geographically bounded and avoid using maximum triangle counts as a target. The exporter and importer share hard limits of 1,000 chunks per package, 128 collision pieces per chunk, 128 MiB total selected package payload and 64 MiB of RGBA texture sidecars. A three-tier package without registered render assets contains three render MeshParts per chunk plus the independent collision pieces. Asset-backed LOD loading keeps one render MeshPart active per chunk after each successful transition. Atomic model streaming unloads whole chunks outside the configured streaming region when `Workspace.StreamingEnabled` is enabled; it does not unload hidden LOD tiers inside a loaded chunk. With streaming disabled, all imported chunks remain resident. All packages remain subject to instance, collision, draw-call and memory budgets. Use the coarsest collision voxel size that preserves the needed walkable/cave geometry. For very large open worlds, stream chunks and profile client part counts, draw calls, collision cost and memory in the target experience.
+Keep chunks geographically bounded and avoid using maximum triangle counts as a target. The exporter and importer share hard limits of 1,000 chunks per package, 128 collision pieces per chunk, 128 MiB total selected package payload and 64 MiB across all color/PBR RGBA texture sidecars. A three-tier package without registered render assets contains three render MeshParts per chunk plus the independent collision pieces. Asset-backed LOD loading keeps one render MeshPart active per chunk after each successful transition. Atomic model streaming unloads whole chunks outside the configured streaming region when `Workspace.StreamingEnabled` is enabled; it does not unload hidden LOD tiers inside a loaded chunk. With streaming disabled, all imported chunks remain resident. All packages remain subject to instance, collision, draw-call and memory budgets. Use the coarsest collision voxel size that preserves the needed walkable/cave geometry. For very large open worlds, stream chunks and profile client part counts, draw calls, collision cost and memory in the target experience.
 
 The native Terrain/voxel workflow remains the recommended route when Roblox Terrain streaming, voxel material behavior or complex cave topology is the priority. Mesh chunks are an alternative for editable custom terrain geometry.

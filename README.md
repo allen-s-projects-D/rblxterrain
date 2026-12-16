@@ -61,7 +61,7 @@ These are Blender inspection tools. The stepped preview is not native voxel Terr
 
 ### Mesh output
 
-Regular terrain meshes split into bounded chunks and export actual Roblox MeshPart payloads. Version-3 packages include High/Medium/Low render tiers with local camera-distance switching and hysteresis, asset-backed on-demand tier loading, individually watertight signed-distance collision volumes, manually authored cave/chamber descriptors, normalized UVs and per-chunk RGBA color atlases, and collision/render fidelity controls. The Studio companion can explicitly publish each LOD and collision mesh as persistent Roblox Mesh assets and store their IDs in the place. Version-1 packages remain importable. See docs/MESH_EXPORT.md.
+Regular terrain meshes split into bounded chunks and export actual Roblox MeshPart payloads. Version-3 packages include High/Medium/Low render tiers with local camera-distance switching and hysteresis, asset-backed on-demand tier loading, individually watertight signed-distance collision volumes, manually authored cave/chamber descriptors, normalized UVs, per-chunk RGBA color atlases and aligned tangent-space normal, roughness and metalness maps. Custom palettes can define PBR roughness, metalness and micro-normal strength. The Studio companion can explicitly publish each LOD and collision mesh as persistent Roblox Mesh assets and store their IDs in the place. Version-1 packages remain importable. See docs/MESH_EXPORT.md.
 
 ## Installation
 
@@ -73,7 +73,7 @@ python scripts/build_extension.py
 
 For Blender 4.5 LTS and newer, choose **Edit → Preferences → Get Extensions → Install from Disk** and select:
 
-`dist/rblx_terrain_studio-0.12.0.zip`
+`dist/rblx_terrain_studio-0.13.0.zip`
 
 The script also produces a manual add-on ZIP for environments that use the legacy add-on installer. It does **not** restore Blender 3.6 compatibility.
 
@@ -99,11 +99,11 @@ The default Roblox export tile ceiling is 8,192 studs. The exporter balances til
 
 1. Generate the terrain and click Create Roblox Mesh Chunks.
 2. Configure camera-distance LOD thresholds, volumetric collision voxel size/depth, collision fidelity, render fidelity and shadows. Export the Roblox Mesh Package.
-3. Keep MeshPackage.json, every referenced .meshbin file and every referenced .rgba texture sidecar together.
-4. In the Studio companion, select the manifest, all referenced mesh binaries and RGBA texture sidecars, then click Place mesh chunks with dynamic LOD. The plugin requires the existing non-creatable StarterPlayerScripts container and installs a marked LocalScript there. When all three render meshes have been published and registered, only the active tier is loaded per chunk; otherwise it retains the three-tier visibility fallback.
+3. Keep MeshPackage.json, every referenced .meshbin file and all referenced color/PBR .rgba sidecars together.
+4. In the Studio companion, select the manifest, all referenced mesh binaries and color/PBR RGBA sidecars, then click Place mesh chunks with dynamic LOD. The plugin requires the existing non-creatable StarterPlayerScripts container and installs a marked LocalScript there. When all three render meshes have been published and registered, only the active tier is loaded per chunk; otherwise it retains the three-tier visibility fallback.
 5. For persistent reuse, click Publish/update persistent mesh assets. Set the asset name prefix and User/Group creator details. Roblox asset IDs and versions are registered under ReplicatedStorage/RBLXTerrainMeshAssets; save the place to keep the registry.
 
-The mesh path uses EditableMesh construction and CreateMeshPartAsync. Asset publishing is a separate explicit operation and depends on a locally loaded Studio plugin plus Roblox asset-creation API availability and permissions; partial uploads are not undone by Studio Undo. Version-3 render meshes contain normalized UVs and per-chunk RGBA atlases; collision meshes are partitioned into individually closed volume pieces and use generated or manually authored cave descriptors, but Roblox still approximates MeshPart physics collision. Published and registered render assets can be loaded on demand so inactive tiers are not retained; packages without all registered render assets use the three-part visibility fallback. Version-1 packages remain importable with the legacy package-wide tier selector. See docs/MESH_EXPORT.md.
+The mesh path uses EditableMesh construction and CreateMeshPartAsync. Asset publishing is a separate explicit operation and depends on a locally loaded Studio plugin plus Roblox asset-creation API availability and permissions; partial uploads are not undone by Studio Undo. Version-3 render meshes contain normalized UVs, an albedo atlas and aligned palette-driven PBR maps. All color/PBR image assets must be published and registered before SurfaceAppearance is applied; incomplete image registries fall back to color-only rendering. Collision meshes are partitioned into individually closed volume pieces and use generated or manually authored cave descriptors, but Roblox still approximates MeshPart physics collision. Published and registered render assets can be loaded on demand so inactive tiers are not retained; packages without all registered render assets use the three-part visibility fallback. Version-1 packages remain importable with the legacy package-wide tier selector. See docs/MESH_EXPORT.md.
 
 ## Build the Studio companion
 
@@ -141,8 +141,8 @@ The geometry and package pipeline is implemented, but several behaviors remain p
 - Roblox cooks each MeshPart using approximate collision fidelity; closed mesh boundaries do not guarantee exact triangle-level physics. Collision export supports vertically single-valued surfaces, generated geology and manually authored cave descriptors. Folded or uncovered X/Z projections are rejected; arbitrary freeform underground surfaces should use the native voxel workflow.
 - Three-tier custom mesh LOD is opt-in. Memory-optimized tier loading requires all three render tiers (and the texture atlas, when present) to be published and registered as persistent assets. Without that registry, the compatibility path retains all three render meshes while switching visibility. Chunk models use atomic instance streaming so their render and collision set streams together when the experience enables Workspace.StreamingEnabled.
 - Mesh asset publishing depends on Roblox Studio's current API capability and permissions. External asset uploads cannot be reverted with Studio Undo.
-- Environmental placement still uses deterministic offline ecology approximations and replaceable parametric reference templates. Custom production models remain artist-supplied; climate stress, disturbance and seed dispersal are not a continuously running in-experience climate or soil simulation.
-- The render texture pipeline currently bakes one palette-derived RGBA color atlas per chunk. Dedicated PBR channels, texture painting, multiple material layers and advanced UV unwrapping are not yet included.
+- Environmental placement still uses deterministic offline ecology approximations and replaceable parametric reference templates. Fire now propagates across a bounded four-wave local footprint, but climate stress and seed dispersal remain offline approximations (seed dispersal is one generation), not a continuously running ecosystem. Custom production models remain artist-supplied.
+- Mesh exports bake color, tangent-space normal, roughness and metalness maps from categorical palette assignments. Independent texture painting, multi-layer material blending, artist-supplied map authoring and arbitrary UV unwrapping remain future authoring features.
 - GitHub tests can validate Python logic, Luau syntax and package construction, but only a real Blender/Roblox Studio session can verify physics cooking, client streaming, mesh asset permissions and large-world performance.
 
 The native voxel workflow remains the supported route for non-heightfield caves, overhangs and multi-valued underground geometry. See `docs/STUDIO_VALIDATION.md` for the runtime acceptance cases.
