@@ -85,6 +85,13 @@ def apply_biome_id_overrides(fields, overrides, height_grid, slope_grid, palette
         1: "Grass", 2: "LeafyGrass", 3: "Mud", 4: "Sand", 5: "LeafyGrass",
         6: "Snow", 7: "Ground", 8: "Basalt", 9: "Sand",
     }
+    fallback = (
+        "Ground" if "Ground" in available else
+        "Grass" if "Grass" in available else
+        next((name for name in sorted(available) if name not in ("Air", "Water")), None)
+    )
+    if fallback is None:
+        raise ValueError("Palette needs at least one solid material")
     ids = fields["biome_ids"]
     materials = fields["materials"]
     try:
@@ -95,19 +102,14 @@ def apply_biome_id_overrides(fields, overrides, height_grid, slope_grid, palette
         mask = override_array > 0
         ids[mask] = override_array[mask]
         for biome_id, material in names.items():
-            if material in available:
-                selected = mask & (override_array == biome_id)
-                materials[selected] = material
+            selected = mask & (override_array == biome_id)
+            materials[selected] = material if material in available else fallback
         coastal = mask & (override_array == 9)
         heights = np.asarray(height_grid)
-        materials[coastal & (heights <= water_below)] = "Water" if "Water" in available else (
-            "Sand" if "Sand" in available else "Ground"
-        )
+        materials[coastal & (heights <= water_below)] = "Water" if "Water" in available else fallback
         slopes = np.asarray(slope_grid)
         steep = mask & (slopes >= rock_slope) & (override_array != 9) & (override_array != 8)
-        materials[steep] = "Rock" if "Rock" in available else (
-            "Ground" if "Ground" in available else "Grass"
-        )
+        materials[steep] = "Rock" if "Rock" in available else fallback
         return fields
     except ImportError:
         for y in range(rows):
