@@ -586,15 +586,29 @@ class RBLX_OT_preflight(bpy.types.Operator):
             self.report({"ERROR"}, "Select at least one mesh to validate")
             return {"CANCELLED"}
         errors, warnings = [], []
+        try:
+            palette = _palette_for_settings(context.scene.rblx_terrain)
+            known_names = {entry["name"] for entry in palette["materials"]}
+        except (OSError, ValueError) as exc:
+            self.report({"ERROR"}, "Invalid Roblox material palette: %s" % exc)
+            return {"CANCELLED"}
         for obj in objects:
             metrics = preflight_mesh_metrics(
                 obj.name, obj.dimensions, triangle_count(obj.data),
-                len(obj.data.materials), obj.scale
+                len(obj.data.materials), obj.scale, obj.rotation_euler
             )
             errors.extend("%s: %s" % (obj.name, item) for item in metrics["errors"])
             warnings.extend("%s: %s" % (obj.name, item) for item in metrics["warnings"])
+            unknown_slots = [material.name for material in obj.data.materials if material.name not in known_names]
+            if unknown_slots:
+                errors.append("%s: unknown Roblox material palette names: %s" % (obj.name, ", ".join(unknown_slots)))
             if not obj.data.materials:
-                warnings.append("%s: no Blender material is assigned" % obj.name)
+                warnings.append("%s: no Blender material slots; RBLX_MaterialPaint is used for colormap export" % obj.name)
+            if abs(float(obj.dimensions.x) / 4.0 - round(float(obj.dimensions.x) / 4.0)) > 1e-4 or abs(float(obj.dimensions.y) / 4.0 - round(float(obj.dimensions.y) / 4.0)) > 1e-4:
+                warnings.append("%s: horizontal dimensions are not multiples of the 4-stud Terrain voxel size" % obj.name)
+            paint_attr = obj.data.attributes.get("RBLX_MaterialPaint")
+            if paint_attr is not None and (paint_attr.domain != "POINT" or paint_attr.data_type != "FLOAT_COLOR"):
+                errors.append("%s: RBLX_MaterialPaint has an unsupported attribute type" % obj.name)
         if errors:
             self.report({"ERROR"}, "Roblox preflight failed: %d error(s), %d warning(s)" % (len(errors), len(warnings)))
             print("RBLX Terrain Studio preflight errors:", *errors, sep="\\n- ")
