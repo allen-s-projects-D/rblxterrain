@@ -1,0 +1,31 @@
+# Terrain workflow for Legends of War
+
+## Suggested regional workflow
+
+Generate separate terrain regions rather than forcing an entire enormous world into one dense mesh. Use shared seeds and overlapping dimensions to keep adjoining regions consistent. For the Japan campaign region, generate the main landmass at low-to-medium preview resolution, establish the large mountain-chain direction first, then increase resolution and erosion only after the macro silhouette is approved.
+
+Useful starting points:
+- World tile: 4096–8192 studs per side.
+- Preview: 129 or 257 samples.
+- Final region: 513 samples; use 1025 only for smaller, focused regions.
+- Seed: 42 as the known baseline seed.
+- Mountain range direction: align the angle to the intended NW–SE or NE–SW chain.
+- Hydraulic droplets: start at 0; add a few thousand for drainage cuts, then inspect.
+- Thermal passes: 2–8 for shoulder relaxation and talus.
+
+## Large-scale landforms
+
+1. Set land coverage and continent scale to establish the coastline and broad mass.
+2. Set macro relief and domain warp to avoid circular or rectangular-looking noise blobs.
+3. Set mountain range direction and frequency to create connected ranges.
+4. Increase ridge scale for finer secondary ridges; adjust ridge sharpness for broader or narrower crests.
+5. Use valley definition to create separation between mountain systems.
+6. Adjust coastal shelf and edge falloff before spending time on fine detail.
+
+## Erosion
+
+Hydraulic erosion is a deterministic droplet approximation, not a physically complete watershed solver. It carves local downhill paths and deposits sediment where drops stall. Thermal erosion relaxes slopes using a talus threshold. Both are intentionally opt-in because high iteration counts can be expensive in pure Python.
+
+## Roblox export
+
+The mesh output is a Blender mesh, not a Roblox voxel Terrain object. Export the 16-bit heightmap when preparing a heightfield import. Use the configured width/depth/height as the target stud dimensions in the downstream import step. Validate terrain resolution and memory budget in Roblox Studio before splitting or importing large regions.
