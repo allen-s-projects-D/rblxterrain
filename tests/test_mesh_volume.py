@@ -45,7 +45,7 @@ class MeshVolumeTests(unittest.TestCase):
             cave_chambers=[{"center": [0.0, 20.0, 0.0], "radius": 5.0}],
         )
         self.assertTrue(pieces)
-        self.assertTrue(all(count == 2 for count in self._edge_counts(pieces).values()))
+        self._assert_each_piece_watertight(pieces)
         self.assertGreater(sum(len(piece["triangles"]) for piece in pieces), 100)
 
     def test_generated_overhang_is_part_of_collision_volume(self):
