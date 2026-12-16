@@ -2,6 +2,7 @@
 """Sidebar interface for RBLX Terrain Studio."""
 import bpy
 from .operators import CLASSES
+from .blender_compat import register_classes, unregister_classes
 
 class RBLX_PT_terrain(bpy.types.Panel):
     bl_label = "RBLX Terrain Studio"
@@ -44,13 +45,10 @@ class RBLX_PT_terrain(bpy.types.Panel):
         layout.label(text="Production export: 4 studs/pixel, 4096px max per tile.",icon="INFO")
 
 def register():
-    for cls in CLASSES + (RBLX_PT_terrain,):
-        bpy.utils.register_class(cls)
+    register_classes(CLASSES + (RBLX_PT_terrain,))
     bpy.types.Scene.rblx_terrain = bpy.props.PointerProperty(type=__import__(__package__ + ".operators",fromlist=["RBLXTerrainSettings"]).RBLXTerrainSettings)
 
 def unregister():
     if hasattr(bpy.types.Scene,"rblx_terrain"):
         del bpy.types.Scene.rblx_terrain
-    for cls in reversed(CLASSES + (RBLX_PT_terrain,)):
-        try: bpy.utils.unregister_class(cls)
-        except RuntimeError: pass
+    unregister_classes(CLASSES + (RBLX_PT_terrain,))
