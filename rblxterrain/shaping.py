@@ -480,17 +480,19 @@ STUDS_TO_METERS = 0.28
 
 
 def simulate_river_hydrology(grid, min_x, min_y, spacing_x, spacing_y, points,
-                             width, discharge_m3_s=1.5, roughness=0.035,
-                             time_step_seconds=1.0, simulation_steps=128,
-                             sediment_capacity=0.15,
-                             erosion_rate_m_per_hour=2.0,
-                             deposition_rate_m_per_hour=2.0):
-    """Route water and sediment through a 1D river-reach model on a terrain grid.
+                              width, discharge_m3_s=1.5, roughness=0.035,
+                              time_step_seconds=1.0, simulation_steps=128,
+                              sediment_capacity=0.15,
+                              erosion_rate_m_per_hour=2.0,
+                              deposition_rate_m_per_hour=2.0,
+                              max_active_cells=250000):
+    """Solve a 2D, depth-averaged shallow-water and sediment-routing model.
 
-    Water storage is conserved between reaches and the downstream outlet. Flow
-    capacity uses the Manning equation in SI units (1 stud = 0.28 m). Sediment
-    is represented as transported solid volume; capacity deficits erode the
-    channel bed and excess load deposits into it.
+    The solver uses a finite-volume water-depth field on the terrain grid,
+    eight-neighbour Manning fluxes, an upstream source boundary, lateral
+    floodplain spill and a downstream outlet. It is a stable terrain-authoring
+    approximation, not a full Navier-Stokes or wave-resolving CFD solver.
+    Volumes are conserved between the inlet, grid storage and all exits.
     """
     points = _normalize_polyline(points)
     if (len(grid) < 2 or not grid[0] or
@@ -515,125 +517,251 @@ def simulate_river_hydrology(grid, min_x, min_y, spacing_x, spacing_y, points,
         raise ValueError("Sediment capacity must be in [0, 2] and erosion/deposition rates cannot be negative")
     try:
         steps = int(simulation_steps)
-    except (TypeError, ValueError):
-        raise ValueError("River simulation steps must be a positive integer")
+        cell_limit = int(max_active_cells)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("River simulation steps and active-cell limit must be integers")
     if steps < 1 or steps > 4096 or steps != simulation_steps:
         raise ValueError("River simulation steps must be an integer in [1, 4096]")
+    if cell_limit < 16 or cell_limit != max_active_cells:
+        raise ValueError("River active-cell limit must be an integer of at least 16")
 
-    path_samples, _ = _resample_polyline(
-        points, max(0.5 * min(spacing_x, spacing_y), 1.0e-4)
-    )
     grid_height, grid_width = len(grid), len(grid[0])
-    cells = []
-    for point_x, point_y in path_samples:
-        gx = (point_x - min_x) / spacing_x
-        gy = (point_y - min_y) / spacing_y
-        if (gx < -1.0e-6 or gy < -1.0e-6 or
-                gx > grid_width - 1 + 1.0e-6 or gy > grid_height - 1 + 1.0e-6):
-            raise ValueError("River path falls outside the selected terrain tiles")
-        ix = max(0, min(grid_width - 1, int(round(gx))))
-        iz = max(0, min(grid_height - 1, int(round(gy))))
-        if not cells or (ix, iz) != (cells[-1]["x"], cells[-1]["z"]):
-            cells.append({
-                "x": ix, "z": iz,
-                "world_x": min_x + ix * spacing_x,
-                "world_y": min_y + iz * spacing_y,
-            })
-    if len(cells) < 2:
-        raise ValueError("River path must cross at least two distinct terrain samples")
+    station_offsets = _path_cumulative_lengths(points)
+    total_length_studs = station_offsets[-1]
+    if total_length_studs <= 1.0e-6:
+        raise ValueError("River path must have a positive length")
+    # The first point is the source unless it is lower than the downstream end.
+    first_x = max(0, min(grid_width - 1, int(round((points[0][0] - min_x) / spacing_x))))
+    first_z = max(0, min(grid_height - 1, int(round((points[0][1] - min_y) / spacing_y))))
+    last_x = max(0, min(grid_width - 1, int(round((points[-1][0] - min_x) / spacing_x))))
+    last_z = max(0, min(grid_height - 1, int(round((points[-1][1] - min_y) / spacing_y))))
+    if grid[first_z][first_x] < grid[last_z][last_x]:
+        points.reverse()
+        station_offsets = _path_cumulative_lengths(points)
+        total_length_studs = station_offsets[-1]
+        first_x = max(0, min(grid_width - 1, int(round((points[0][0] - min_x) / spacing_x))))
+        first_z = max(0, min(grid_height - 1, int(round((points[0][1] - min_y) / spacing_y))))
+        last_x = max(0, min(grid_width - 1, int(round((points[-1][0] - min_x) / spacing_x))))
+        last_z = max(0, min(grid_height - 1, int(round((points[-1][1] - min_y) / spacing_y))))
 
-    if grid[cells[0]["z"]][cells[0]["x"]] < grid[cells[-1]["z"]][cells[-1]["x"]]:
-        cells.reverse()
-    count = len(cells)
-    water_storage = [0.0] * count
-    sediment_storage = [0.0] * count
     width_m = width * STUDS_TO_METERS
+    dx_m, dz_m = spacing_x * STUDS_TO_METERS, spacing_y * STUDS_TO_METERS
+    cell_area_m2 = dx_m * dz_m
+    min_cell = min(spacing_x, spacing_y)
+    domain_radius = max(width * 1.5, min_cell * 2.0)
+    bounds = (
+        min(point[0] for point in points) - domain_radius,
+        max(point[0] for point in points) + domain_radius,
+        min(point[1] for point in points) - domain_radius,
+        max(point[1] for point in points) + domain_radius,
+    )
+    x0, x1, z0, z1 = _grid_bounds(grid, min_x, min_y, spacing_x, spacing_y, bounds)
+    cells = {}
+    for z in range(z0, z1 + 1):
+        world_z = min_y + z * spacing_y
+        for x in range(x0, x1 + 1):
+            world_x = min_x + x * spacing_x
+            distance, _, _, station = _closest_path_position(
+                world_x, world_z, points, station_offsets
+            )
+            if distance > domain_radius:
+                continue
+            if not math.isfinite(float(grid[z][x])):
+                raise ValueError("River heightfield contains a non-finite elevation")
+            cells[(x, z)] = {
+                "station": station,
+                "distance": distance,
+                "bed": float(grid[z][x]) * STUDS_TO_METERS,
+            }
+            if len(cells) > cell_limit:
+                raise ValueError(
+                    "2D river corridor contains more than %d active cells; reduce river width/length or increase grid spacing"
+                    % cell_limit
+                )
+    if len(cells) < 4:
+        raise ValueError("River corridor intersects fewer than four terrain samples")
+
+    source_zone = max(min_cell * 1.5, width * 0.25)
+    source_cells = [
+        key for key, cell in cells.items()
+        if cell["station"] <= source_zone and cell["distance"] <= max(width * 0.5, min_cell)
+    ]
+    outlet_cells = [
+        key for key, cell in cells.items()
+        if cell["station"] >= total_length_studs - source_zone and
+        cell["distance"] <= max(width * 0.5, min_cell)
+    ]
+    if not source_cells:
+        source_cells = [min(cells, key=lambda key: (cells[key]["station"], cells[key]["distance"]))]
+    if not outlet_cells:
+        outlet_cells = [min(cells, key=lambda key: (
+            total_length_studs - cells[key]["station"], cells[key]["distance"]
+        ))]
+    source_set, outlet_set = set(source_cells), set(outlet_cells)
+    # Estimate only the terminal slope for the downstream boundary. Local
+    # neighbour fluxes use the instantaneous two-dimensional water surface.
+    terminal_key = min(outlet_cells, key=lambda key: abs(cells[key]["station"] - total_length_studs))
+    previous_key = min(cells, key=lambda key: abs(
+        cells[key]["station"] - max(0.0, total_length_studs - min_cell)
+    ))
+    terminal_distance_m = max(
+        math.hypot((terminal_key[0] - previous_key[0]) * dx_m,
+                   (terminal_key[1] - previous_key[1]) * dz_m),
+        min(dx_m, dz_m),
+    )
+    outlet_slope = max(
+        (cells[previous_key]["bed"] - cells[terminal_key]["bed"]) /
+        terminal_distance_m,
+        1.0e-4,
+    )
+
+    water = {key: 0.0 for key in cells}
+    sediment = {key: 0.0 for key in cells}
     water_in = discharge * dt * steps
-    water_out = 0.0
+    water_downstream = 0.0
+    water_spill = 0.0
     eroded = 0.0
     deposited = 0.0
     sediment_exported = 0.0
+    max_water_depth = 0.0
+    neighbour_offsets = (
+        (-1, 0, dz_m), (1, 0, dz_m), (0, -1, dx_m), (0, 1, dx_m),
+        (-1, -1, math.hypot(dx_m, dz_m)), (-1, 1, math.hypot(dx_m, dz_m)),
+        (1, -1, math.hypot(dx_m, dz_m)), (1, 1, math.hypot(dx_m, dz_m)),
+    )
+
     for _ in range(steps):
-        incoming_water = discharge * dt
-        incoming_sediment = 0.0
-        for index, cell in enumerate(cells):
-            available_water = water_storage[index] + incoming_water
-            water_storage[index] = available_water
-            available_sediment = sediment_storage[index] + incoming_sediment
-            if index + 1 < count:
-                next_cell = cells[index + 1]
-            else:
-                next_cell = cells[index - 1]
-            dx_m = (next_cell["world_x"] - cell["world_x"]) * STUDS_TO_METERS
-            dy_m = (next_cell["world_y"] - cell["world_y"]) * STUDS_TO_METERS
-            reach_length_m = max(math.hypot(dx_m, dy_m), 1.0e-4)
-            bed = grid[cell["z"]][cell["x"]]
-            next_bed = grid[next_cell["z"]][next_cell["x"]]
-            if index + 1 < count:
-                slope = max(
-                    (bed - next_bed) * STUDS_TO_METERS / reach_length_m, 1.0e-4
+        source_volume = discharge * dt / len(source_cells)
+        for key in source_cells:
+            water[key] += source_volume
+
+        water_delta = {key: 0.0 for key in cells}
+        sediment_delta = {key: 0.0 for key in cells}
+        transfers = []
+        for key, cell in cells.items():
+            available_water = water[key]
+            if available_water <= 1.0e-12:
+                continue
+            depth_m = available_water / cell_area_m2
+            max_water_depth = max(max_water_depth, depth_m)
+            head = cell["bed"] + depth_m
+            capacities = []
+            steepest_slope = 1.0e-4
+
+            for offset_x, offset_z, distance_m in neighbour_offsets:
+                neighbour = (key[0] + offset_x, key[1] + offset_z)
+                neighbour_head = (
+                    cells[neighbour]["bed"] + water[neighbour] / cell_area_m2
+                    if neighbour in cells else
+                    (float(grid[neighbour[1]][neighbour[0]]) * STUDS_TO_METERS
+                     if 0 <= neighbour[0] < grid_width and 0 <= neighbour[1] < grid_height
+                     else cell["bed"])
                 )
-            else:
-                slope = max(
-                    (grid[cells[index - 1]["z"]][cells[index - 1]["x"]] - bed)
-                    * STUDS_TO_METERS / reach_length_m,
-                    1.0e-4,
+                slope = (head - neighbour_head) / distance_m
+                if slope <= 1.0e-8:
+                    continue
+                steepest_slope = max(steepest_slope, slope)
+                edge_width_m = (dx_m if offset_z else dz_m)
+                if offset_x and offset_z:
+                    edge_width_m = min(dx_m, dz_m) / math.sqrt(2.0)
+                area_m2 = edge_width_m * depth_m
+                wetted_perimeter = edge_width_m + 2.0 * depth_m
+                hydraulic_radius = area_m2 / max(wetted_perimeter, 1.0e-8)
+                capacity = (
+                    (1.0 / roughness) * area_m2 *
+                    (hydraulic_radius ** (2.0 / 3.0)) * math.sqrt(slope) * dt
                 )
-            depth_m = available_water / max(width_m * reach_length_m, 1.0e-8)
-            area_m2 = width_m * depth_m
-            hydraulic_radius = area_m2 / max(width_m + 2.0 * depth_m, 1.0e-8)
-            flow_capacity = (
-                (1.0 / roughness) * area_m2 *
-                (hydraulic_radius ** (2.0 / 3.0)) * math.sqrt(slope)
-            )
-            outflow = min(available_water, flow_capacity * dt)
-            sediment_limit = capacity_factor * outflow * math.sqrt(slope)
-            bed_area = width_m * reach_length_m
-            if available_sediment < sediment_limit and erosion_rate > 0.0:
+                if capacity > 1.0e-12:
+                    capacities.append((neighbour if neighbour in cells else None, capacity, slope))
+
+            # The outlet is an explicit open boundary, allowing the channel to
+            # discharge even when the last grid row has no lower neighbour.
+            if key in outlet_set:
+                area_m2 = width_m * depth_m
+                hydraulic_radius = area_m2 / max(width_m + 2.0 * depth_m, 1.0e-8)
+                capacity = (
+                    (1.0 / roughness) * area_m2 *
+                    (hydraulic_radius ** (2.0 / 3.0)) *
+                    math.sqrt(outlet_slope) * dt
+                )
+                if capacity > 1.0e-12:
+                    capacities.append((None, capacity, outlet_slope))
+
+            total_capacity = sum(item[1] for item in capacities)
+            total_outflow = min(available_water, total_capacity)
+            if total_outflow <= 1.0e-12:
+                continue
+            scale = total_outflow / total_capacity
+            water_delta[key] -= total_outflow
+            local_slope = max([item[2] for item in capacities], default=steepest_slope)
+            sediment_capacity_volume = capacity_factor * total_outflow * math.sqrt(local_slope)
+            available_sediment = sediment[key]
+
+            if available_sediment < sediment_capacity_volume and erosion_rate > 0.0:
                 erosion_volume = min(
-                    sediment_limit - available_sediment,
-                    erosion_rate * dt / 3600.0 * bed_area,
+                    sediment_capacity_volume - available_sediment,
+                    erosion_rate * dt / 3600.0 * cell_area_m2,
                 )
                 if erosion_volume > 0.0:
-                    grid[cell["z"]][cell["x"]] -= (
-                        erosion_volume / bed_area / STUDS_TO_METERS
-                    )
+                    grid[key[1]][key[0]] -= erosion_volume / cell_area_m2 / STUDS_TO_METERS
                     available_sediment += erosion_volume
                     eroded += erosion_volume
-            elif available_sediment > sediment_limit and deposition_rate > 0.0:
+            elif available_sediment > sediment_capacity_volume and deposition_rate > 0.0:
                 deposit_volume = min(
-                    available_sediment - sediment_limit,
-                    deposition_rate * dt / 3600.0 * bed_area,
+                    available_sediment - sediment_capacity_volume,
+                    deposition_rate * dt / 3600.0 * cell_area_m2,
                 )
                 if deposit_volume > 0.0:
-                    grid[cell["z"]][cell["x"]] += (
-                        deposit_volume / bed_area / STUDS_TO_METERS
-                    )
+                    grid[key[1]][key[0]] += deposit_volume / cell_area_m2 / STUDS_TO_METERS
                     available_sediment -= deposit_volume
                     deposited += deposit_volume
-            sediment_out = min(available_sediment, sediment_limit)
-            if available_water > 1.0e-12:
-                sediment_out *= min(1.0, outflow / available_water)
-            sediment_storage[index] = max(0.0, available_sediment - sediment_out)
-            water_storage[index] = max(0.0, available_water - outflow)
-            incoming_water = outflow
-            incoming_sediment = sediment_out
-            if index == count - 1:
-                water_out += outflow
-                sediment_exported += sediment_out
-    water_remaining = sum(water_storage)
-    sediment_remaining = sum(sediment_storage)
+
+            sediment_out = min(available_sediment, sediment_capacity_volume)
+            sediment_out *= min(1.0, total_outflow / max(available_water, 1.0e-12))
+            sediment_delta[key] -= sediment_out
+            for destination, capacity, slope in capacities:
+                transfer_volume = capacity * scale
+                fraction = transfer_volume / total_outflow
+                transfer_sediment = sediment_out * fraction
+                if destination is None:
+                    water_spill += transfer_volume
+                    sediment_exported += transfer_sediment
+                else:
+                    water_delta[destination] += transfer_volume
+                    sediment_delta[destination] += transfer_sediment
+                transfers.append((destination, transfer_volume, transfer_sediment))
+            if key in outlet_set:
+                # The explicit terminal flux is included in the spill counter;
+                # report it separately as downstream outlet discharge.
+                terminal_volume = sum(
+                    item[1] * scale for item in capacities
+                    if item[0] is None
+                )
+                water_downstream += terminal_volume
+
+        for key in cells:
+            water[key] = max(0.0, water[key] + water_delta[key])
+            sediment[key] = max(0.0, sediment[key] + sediment_delta[key])
+
+    water_stored = sum(water.values())
+    sediment_stored = sum(sediment.values())
+    water_out = water_downstream + water_spill
     return {
-        "reach_count": count,
+        "model": "2D depth-averaged shallow-water grid",
+        "active_cell_count": len(cells),
+        "source_cell_count": len(source_cells),
+        "outlet_cell_count": len(outlet_cells),
         "water_in_m3": water_in,
         "water_out_m3": water_out,
-        "water_stored_m3": water_remaining,
+        "water_downstream_m3": water_downstream,
+        "water_lateral_spill_m3": water_spill,
+        "water_stored_m3": water_stored,
+        "max_water_depth_m": max_water_depth,
         "sediment_eroded_m3": eroded,
         "sediment_deposited_m3": deposited,
         "sediment_exported_m3": sediment_exported,
-        "sediment_stored_m3": sediment_remaining,
+        "sediment_stored_m3": sediment_stored,
     }
-
 
 def apply_river_channel(grid, min_x, min_y, spacing_x, spacing_y, points,
                         width, depth, bank_width=0.0):
