@@ -14,6 +14,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     origin_x: FloatProperty(name="Tile Origin X", default=0, min=-131072, max=131072)
     origin_y: FloatProperty(name="Tile Origin Y", default=0, min=-131072, max=131072)
     height: FloatProperty(name="Vertical Range (studs)", default=900, min=1, max=16384)
+    ocean_depth: FloatProperty(name="Ocean Depth (fraction of range)", default=0.15, min=0.0, max=1.0)
     sea_level_y: FloatProperty(name="Sea Level Y (studs)", default=0, min=-16384, max=16384)
     tile_size_studs: IntProperty(name="Maximum Export Tile (studs)", default=12288, min=8, max=16384)
     palette_file: StringProperty(name="Material Palette JSON", subtype="FILE_PATH", default="")
@@ -89,7 +90,7 @@ def _config(s):
         mountain_scale=s.mountain_scale, mountain_ridge_width=s.mountain_ridge_width,
         range_angle=s.range_angle, range_frequency=s.range_frequency, valley_strength=s.valley_strength,
         plateau_strength=s.plateau_strength, terrace_steps=s.terrace_steps,
-        coastal_shelf=s.coastal_shelf, erosion_iterations=s.erosion_iterations,
+        coastal_shelf=s.coastal_shelf, ocean_depth=s.ocean_depth, erosion_iterations=s.erosion_iterations,
         erosion_rain=s.erosion_rain, erosion_capacity=s.erosion_capacity,
         erosion_deposition=s.erosion_deposition, thermal_iterations=s.thermal_iterations,
         thermal_talus=s.thermal_talus, thermal_strength=s.thermal_strength, edge_falloff=s.edge_falloff,
@@ -195,8 +196,8 @@ class RBLX_OT_export_heightmap(bpy.types.Operator):
         if s.thermal_iterations:
             apply_thermal_erosion(grid,s.thermal_iterations,s.thermal_talus,s.thermal_strength)
         try:
-            write_heightmap_png(self.filepath,grid,minimum=s.sea_level_y,maximum=s.sea_level_y+s.height,value_scale=s.height,value_offset=s.sea_level_y)
-            write_heightmap_metadata(self.filepath,grid,s.width,s.depth,s.height,s.seed,s.world_span,s.origin_x,s.origin_y,s.sea_level_y,s.sea_level_y,s.sea_level_y+s.height,value_scale=s.height,value_offset=s.sea_level_y)
+            write_heightmap_png(self.filepath,grid,minimum=s.sea_level_y-s.ocean_depth*s.height,maximum=s.sea_level_y+s.height,value_scale=s.height,value_offset=s.sea_level_y)
+            write_heightmap_metadata(self.filepath,grid,s.width,s.depth,s.height,s.seed,s.world_span,s.origin_x,s.origin_y,s.sea_level_y,s.sea_level_y-s.ocean_depth*s.height,s.sea_level_y+s.height,value_scale=s.height,value_offset=s.sea_level_y)
         except (OSError,ValueError) as exc:
             self.report({"ERROR"},str(exc))
             return {"CANCELLED"}
