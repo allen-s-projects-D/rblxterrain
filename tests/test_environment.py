@@ -4,6 +4,7 @@ import unittest
 
 from rblxterrain.environment import (
     ASSET_CATALOG,
+    _propagate_fire_events,
     asset_catalog_manifest,
     build_environment_manifest,
 )
@@ -240,6 +241,28 @@ class EnvironmentalGenerationTests(unittest.TestCase):
             self.assertIn("soil_nutrient", item["ecology"])
             self.assertIn("water_availability", item["ecology"])
             self.assertIn("drought_stress", item["ecology"])
+
+    def test_fire_spread_propagates_across_multiple_waves_but_stays_bounded(self):
+        def candidate(identifier, x, cell_x, seed, burning=False):
+            return {
+                "id": identifier, "category": "tree", "asset_key": "tree_deciduous",
+                "position": (x, 0.0, 0.0), "_cell_x": cell_x, "_cell_z": 0,
+                "_seed": seed, "_fire_risk": 1.0, "_water_availability": 0.0,
+                "_fire_event": burning, "_fire_spread": False,
+            }
+
+        candidates = [
+            candidate("ignition", 0.0, 0, 42, True),
+            candidate("near", 8.0, 1, 43),
+            candidate("middle", 20.0, 2, 44),
+            candidate("far", 80.0, 3, 45),
+        ]
+        stats = _propagate_fire_events(candidates)
+        self.assertEqual(stats["ignitions"], 1)
+        self.assertEqual(stats["spread"], 2)
+        self.assertTrue(candidates[1]["_fire_event"])
+        self.assertTrue(candidates[2]["_fire_event"])
+        self.assertFalse(candidates[3]["_fire_event"])
 
     def test_soil_fertility_changes_growth_without_changing_candidate_identity(self):
         height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)

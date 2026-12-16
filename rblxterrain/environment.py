@@ -13,6 +13,8 @@ _COLLISION_BUCKET_STUDS = 32.0
 _ECOLOGY_BUCKET_STUDS = 52.0
 _ECOLOGY_INFLUENCE_STUDS = 48.0
 _ECOLOGY_SHADE_RADIUS_STUDS = 52.0
+_FIRE_SPREAD_RADIUS_STUDS = 16.0
+_FIRE_SPREAD_WAVES = 4
 
 ASSET_CATALOG = {
     "tree_deciduous": {"category": "tree", "description": "Temperate broadleaf tree", "collision_radius_studs": 7.0, "maturity_years": 42.0},
@@ -357,6 +359,56 @@ def _generate_seed_dispersal_candidates(
                 return result
     return result
 
+def _propagate_fire_events(candidates):
+    """Propagate deterministic surface fire inside the 64-stud tile interaction halo."""
+    burnables = [item for item in candidates if item["category"] in ("tree", "vegetation")]
+    buckets = _spatial_buckets(burnables, _FIRE_SPREAD_RADIUS_STUDS)
+    frontier = [item for item in burnables if item.get("_fire_event", False)]
+    ignition_count = len(frontier)
+    spread_count = 0
+    for wave in range(_FIRE_SPREAD_WAVES):
+        next_frontier = []
+        for source in frontier:
+            x, _, z = source["position"]
+            bx = math.floor(x / _FIRE_SPREAD_RADIUS_STUDS)
+            bz = math.floor(z / _FIRE_SPREAD_RADIUS_STUDS)
+            source_salt = sum(
+                (index + 1) * ord(character)
+                for index, character in enumerate(source["id"])
+            )
+            for dz in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    for target in buckets.get((bx + dx, bz + dz), ()):
+                        if target is source or target.get("_fire_event", False):
+                            continue
+                        tx, _, tz = target["position"]
+                        distance = math.hypot(x - tx, z - tz)
+                        if distance >= _FIRE_SPREAD_RADIUS_STUDS:
+                            continue
+                        moisture = max(0.0, min(1.0, float(target.get("_water_availability", 0.5))))
+                        dryness = 1.0 - moisture
+                        risk = max(0.0, min(1.0, float(target.get("_fire_risk", 0.3))))
+                        distance_factor = 1.0 - distance / _FIRE_SPREAD_RADIUS_STUDS
+                        probability = min(
+                            0.92,
+                            (0.26 + 0.70 * risk) *
+                            (0.40 + 0.60 * dryness) *
+                            (0.75 + 0.25 * distance_factor),
+                        )
+                        salt = 3301 + wave * 977 + (source_salt % 100003)
+                        if _random01(
+                            target["_cell_x"], target["_cell_z"], target["_seed"], salt
+                        ) < probability:
+                            target["_fire_event"] = True
+                            target["_fire_spread"] = True
+                            next_frontier.append(target)
+                            spread_count += 1
+        frontier = next_frontier
+        if not frontier:
+            break
+    return {"ignitions": ignition_count, "spread": spread_count}
+
+
 def _ecological_snapshot(
     candidates, enabled, simulation_years,
     seasonal_climate_variability=0.35, fire_return_interval_years=60.0,
@@ -373,8 +425,33 @@ def _ecological_snapshot(
                 "seedling": bool(item.get("_seedling", False)),
             }
             item["scale"] = round(item["_base_scale"], 5)
-        return candidates, 0
+        return candidates, 0, {"ignitions": 0, "spread": 0}
 
+    burnables = [item for item in candidates if item["category"] in ("tree", "vegetation")]
+    for item in burnables:
+        age = float(item["_age_years"])
+        fire_risk = max(0.0, min(1.0, float(item.get("_fire_risk", 0.3))))
+        if item["category"] == "tree":
+            fire_probability = (
+                0.0 if fire_return_interval_years <= 0.0 else
+                1.0 - math.exp(
+                    -age * fire_risk * (0.35 + seasonal_climate_variability * 0.65) /
+                    float(fire_return_interval_years)
+                )
+            )
+            ignition_salt = 1801
+        else:
+            fire_probability = (
+                0.0 if fire_return_interval_years <= 0.0 else
+                1.0 - math.exp(-age * fire_risk / float(fire_return_interval_years))
+            )
+            ignition_salt = 2801
+        item["_fire_event"] = (
+            _random01(item["_cell_x"], item["_cell_z"], item["_seed"], ignition_salt)
+            < fire_probability
+        )
+        item["_fire_spread"] = False
+    fire_stats = _propagate_fire_events(burnables)
     trees = [item for item in candidates if item["category"] == "tree"]
     tree_buckets = _spatial_buckets(trees, _ECOLOGY_BUCKET_STUDS)
     surviving_trees, rejected = [], 0
@@ -385,15 +462,7 @@ def _ecological_snapshot(
         moisture, nutrient, moisture_fit, nutrient_fit, drought_stress = _ecological_climate(
             item, seasonal_climate_variability
         )
-        fire_risk = max(0.0, min(1.0, float(item.get("_fire_risk", 0.3))))
-        fire_probability = (
-            0.0 if fire_return_interval_years <= 0.0 else
-            1.0 - math.exp(
-                -float(age) * fire_risk * (0.35 + seasonal_climate_variability * 0.65) /
-                float(fire_return_interval_years)
-            )
-        )
-        fire_event = _random01(item["_cell_x"], item["_cell_z"], item["_seed"], 1801) < fire_probability
+        fire_event = bool(item.get("_fire_event", False))
         fire_tolerance = _ASSET_FIRE_TOLERANCE.get(item["asset_key"], 0.25)
         if fire_event and _random01(item["_cell_x"], item["_cell_z"], item["_seed"], 1802) > fire_tolerance:
             rejected += 1
@@ -455,13 +524,7 @@ def _ecological_snapshot(
         moisture, nutrient, moisture_fit, nutrient_fit, drought_stress = _ecological_climate(
             item, seasonal_climate_variability
         )
-        fire_risk = max(0.0, min(1.0, float(item.get("_fire_risk", 0.3))))
-        fire_probability = (
-            0.0 if fire_return_interval_years <= 0.0 else
-            1.0 - math.exp(-float(item["_age_years"]) * fire_risk /
-                           float(fire_return_interval_years))
-        )
-        fire_event = _random01(item["_cell_x"], item["_cell_z"], item["_seed"], 2801) < fire_probability
+        fire_event = bool(item.get("_fire_event", False))
         fire_tolerance = _ASSET_FIRE_TOLERANCE.get(item["asset_key"], 0.25)
         if fire_event and _random01(item["_cell_x"], item["_cell_z"], item["_seed"], 2802) > fire_tolerance:
             rejected += 1
@@ -496,7 +559,10 @@ def _ecological_snapshot(
                            "seedling": bool(item.get("_seedling", False))}
         item["scale"] = round(item["_base_scale"] * (0.62 + 0.38 * growth), 5)
         output.append(item)
-    return output, rejected
+    for item in candidates:
+        item.pop("_fire_event", None)
+        item.pop("_fire_spread", None)
+    return output, rejected, fire_stats
 
 
 def build_environment_manifest(
@@ -693,7 +759,7 @@ def build_environment_manifest(
         collision_survivors, collision_rejected = _collision_filter(emitted, collision_margin)
     else:
         collision_survivors, collision_rejected = emitted, 0
-    eco_survivors, ecology_rejected = _ecological_snapshot(
+    eco_survivors, ecology_rejected, fire_stats = _ecological_snapshot(
         collision_survivors, bool(ecology_enabled), ecology_years,
         seasonal_climate_variability=seasonal_climate_variability,
         fire_return_interval_years=fire_return_interval_years,
@@ -706,6 +772,7 @@ def build_environment_manifest(
             for key in (
                 "_cell_x", "_cell_z", "_seed", "_base_scale", "_age_years",
                 "_quality", "_soil_nutrient", "_water_availability", "_fire_risk", "_seedling",
+                "_fire_event", "_fire_spread",
             ):
                 item.pop(key, None)
             tile_candidates.append(item)
@@ -739,10 +806,14 @@ def build_environment_manifest(
             "ecology": {
                 "enabled": bool(ecology_enabled),
                 "simulation_years": ecology_years if ecology_enabled else 0,
-                "model": "seeded age cohorts, nutrient/moisture stress, seasonal drought, stochastic fire disturbance, competition, canopy shade and local seed dispersal",
+                "model": "seeded age cohorts, nutrient/moisture stress, seasonal drought, seeded ignition with up to four spatial fire-spread waves, competition, canopy shade and local seed dispersal",
                 "soil_fertility": soil_fertility,
                 "seasonal_climate_variability": seasonal_climate_variability,
                 "fire_return_interval_years": fire_return_interval_years,
+                "fire_ignitions": fire_stats["ignitions"],
+                "fire_spread_events": fire_stats["spread"],
+                "fire_spread_radius_studs": _FIRE_SPREAD_RADIUS_STUDS,
+                "fire_spread_waves": _FIRE_SPREAD_WAVES,
                 "seed_dispersal_enabled": bool(seed_dispersal_enabled),
                 "seed_dispersal_probability": seed_dispersal_probability,
                 "seed_dispersal_distance_studs": seed_dispersal_distance_studs,
