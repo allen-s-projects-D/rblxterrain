@@ -207,3 +207,46 @@ def write_roblox_studio_instructions(path, width_studs, depth_studs, vertical_ra
     ]
     with open(path, "w", encoding="utf-8") as stream:
         stream.write("\\n".join(content) + "\\n")
+
+
+def write_heightmap_raw16(path, grid, minimum=0.0, maximum=1.0, value_scale=1.0, value_offset=0.0):
+    """Write big-endian unsigned 16-bit samples in the same top-down order as Height.png."""
+    if not grid or len(grid) < 2 or len(grid[0]) < 2:
+        raise ValueError("Raw heightmap must be at least 2x2")
+    if maximum <= minimum:
+        raise ValueError("Heightmap maximum must exceed minimum")
+    with open(path, "wb") as stream:
+        for row in reversed(grid):
+            stream.write(_row_gray16(row, minimum, maximum, value_scale, value_offset))
+
+def write_material_raw24_from_fields(path, height_grid, slope_grid, palette):
+    """Write exact RGB triplets for the companion Studio plugin, without PNG decoding."""
+    from .materials import classify_material_name
+    colors = {entry["name"]: bytes(entry["rgb"]) for entry in palette["materials"]}
+    fallback = "Ground" if "Ground" in colors else palette["materials"][0]["name"]
+    height = len(height_grid)
+    width = len(height_grid[0]) if height else 0
+    if width < 2 or height < 2 or len(slope_grid) != height:
+        raise ValueError("Height and slope fields must be matching grids of at least 2x2")
+    with open(path, "wb") as stream:
+        for y in range(height-1, -1, -1):
+            hrow, srow = height_grid[y], slope_grid[y]
+            if hasattr(hrow, "__array__"):
+                import numpy as np
+                h = np.asarray(hrow, dtype=np.float64)
+                slope = np.asarray(srow, dtype=np.float64)
+                rgb = np.empty((width, 3), dtype=np.uint8)
+                rgb[:] = colors["Grass"]
+                rules = palette["rules"]
+                rgb[h <= float(rules.get("sand_below", 0.10))] = colors.get("Sand", colors[fallback])
+                rgb[h >= float(rules.get("rock_height_above", 0.70))] = colors.get("Basalt", colors[fallback])
+                rgb[slope >= float(rules.get("rock_slope_above", 0.56))] = colors.get("Rock", colors[fallback])
+                rgb[h >= float(rules.get("snow_above", 0.84))] = colors.get("Snow", colors[fallback])
+                rgb[h <= float(rules.get("water_below", -1.0))] = colors.get("Water", colors[fallback])
+                stream.write(rgb.tobytes())
+            else:
+                raw = bytearray()
+                for x in range(width):
+                    name = classify_material_name(float(hrow[x]), float(srow[x]), palette["rules"])
+                    raw.extend(colors.get(name, colors[fallback]))
+                stream.write(raw)
