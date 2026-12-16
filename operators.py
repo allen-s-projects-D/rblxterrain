@@ -414,6 +414,15 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
     def execute(self, context):
         s = context.scene.rblx_terrain
         cfg = _config(s)
+        palette = _palette_for_settings(s)
+        source = bpy.data.objects.get(s.output_name)
+        painted_material_grid = None
+        if source and source.type == "MESH":
+            samples_x = int(source.get("rblxterrain_resolution", 0))
+            samples_z = int(source.get("rblxterrain_resolution_z", samples_x))
+            paint_grid = _capture_vertex_paint_grid(source, samples_x, samples_z)
+            if paint_grid is not None:
+                painted_material_grid = paint_color_grid_to_material_names(paint_grid, palette)
         wm = context.window_manager
         wm.progress_begin(0.0, 1.0)
         try:
@@ -421,7 +430,8 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                 wm.progress_update(float(value))
             manifest = export_roblox_tiles(
                 cfg, bpy.path.abspath(self.directory), s.tile_size_studs,
-                s.sea_level_y, s.palette_file or None, update_progress, True
+                s.sea_level_y, (bpy.path.abspath(s.palette_file) if s.palette_file else None),
+                update_progress, True, painted_material_grid
             )
             s.package_directory = self.directory
             self.report({"INFO"}, "Exported %s Roblox terrain tiles to %s" % (
@@ -434,6 +444,53 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
         finally:
             wm.progress_end()
 
+
+
+class RBLX_OT_set_paint_brush(bpy.types.Operator):
+    bl_idname = "rblx_terrain.set_paint_brush"
+    bl_label = "Use Selected Terrain Material"
+    bl_description = "Set the Vertex Paint brush to an exact palette material and activate the terrain paint layer"
+    bl_options = {"REGISTER", "UNDO"}
+    def execute(self, context):
+        s = context.scene.rblx_terrain
+        obj = context.active_object
+        if obj is None or obj.type != "MESH":
+            obj = bpy.data.objects.get(s.output_name)
+        if obj is None or obj.type != "MESH":
+            self.report({"ERROR"}, "Generate terrain before painting")
+            return {"CANCELLED"}
+        attribute = obj.data.attributes.get("RBLX_MaterialPaint")
+        if attribute is None or attribute.domain != "POINT" or attribute.data_type != "FLOAT_COLOR":
+            self.report({"ERROR"}, "Selected mesh has no RBLX material paint layer")
+            return {"CANCELLED"}
+        try:
+            palette = _palette_for_settings(s)
+            entry = next((item for item in palette["materials"] if item["name"] == s.paint_material), None)
+            if entry is None:
+                raise ValueError("Selected material is not present in the active palette")
+            vertex_paint = context.tool_settings.vertex_paint
+            brush = vertex_paint.brush
+            if brush is None:
+                brush = bpy.data.brushes.get("Paint")
+                if brush is None:
+                    raise ValueError("Blender's Vertex Paint brush is unavailable")
+                vertex_paint.brush = brush
+            brush.color = palette_color_linear(entry)
+            brush.blend = "MIX"
+            obj.data.color_attributes.active_color = obj.data.color_attributes.get("RBLX_MaterialPaint")
+            if obj.hide_get():
+                obj.hide_set(False)
+            if context.view_layer.objects.active is not obj:
+                bpy.ops.object.select_all(action="DESELECT")
+                obj.select_set(True)
+                context.view_layer.objects.active = obj
+            if obj.mode != "VERTEX_PAINT":
+                bpy.ops.object.mode_set(mode="VERTEX_PAINT")
+            self.report({"INFO"}, "Vertex Paint uses %s; the paint layer is preserved when regenerating" % entry["name"])
+            return {"FINISHED"}
+        except (ValueError, RuntimeError, AttributeError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
 
 class RBLX_OT_chunk_mesh(bpy.types.Operator):
     bl_idname = "rblx_terrain.chunk_mesh"
@@ -549,4 +606,4 @@ class RBLX_OT_preflight(bpy.types.Operator):
             self.report({"INFO"}, "Roblox mesh preflight passed for %d mesh(es)" % len(objects))
         return {"FINISHED"}
 
-CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_chunk_mesh, RBLX_OT_preflight)
+CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight)
