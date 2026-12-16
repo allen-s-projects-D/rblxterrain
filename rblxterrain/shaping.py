@@ -9,6 +9,7 @@ output, preventing edit seams. Interior overlaps, gaps and oversized mosaics
 are rejected before any source mesh is changed.
 """
 import math
+import bisect
 
 MAX_MOSAIC_SAMPLES = 1500000
 
@@ -228,33 +229,171 @@ def _normalize_polyline(points):
     return normalized
 
 
-def _closest_path_position(x, y, points):
+
+def _path_cumulative_lengths(points):
+    offsets = [0.0]
+    for index in range(len(points) - 1):
+        offsets.append(
+            offsets[-1] + math.hypot(
+                points[index + 1][0] - points[index][0],
+                points[index + 1][1] - points[index][1],
+            )
+        )
+    return offsets
+
+
+def _resample_polyline(points, max_spacing):
+    """Return evenly spaced path samples and their cumulative world stations."""
+    points = _normalize_polyline(points)
+    max_spacing = _finite(max_spacing, "Path sample spacing")
+    if max_spacing <= 0.0:
+        raise ValueError("Path sample spacing must be positive")
+    samples = [points[0]]
+    stations = [0.0]
+    station = 0.0
+    for index in range(len(points) - 1):
+        ax, ay = points[index]
+        bx, by = points[index + 1]
+        length = math.hypot(bx - ax, by - ay)
+        steps = max(1, int(math.ceil(length / max_spacing)))
+        for step in range(1, steps + 1):
+            t = step / steps
+            samples.append((ax + (bx - ax) * t, ay + (by - ay) * t))
+            stations.append(station + length * t)
+        station += length
+    return samples, stations
+
+
+def _closest_path_position(x, y, points, station_offsets=None):
     best_distance_sq = float("inf")
-    best_x = best_y = 0.0
+    best_x = best_y = best_station = 0.0
+    if station_offsets is None:
+        station_offsets = _path_cumulative_lengths(points)
     for index in range(len(points) - 1):
         ax, ay = points[index]
         bx, by = points[index + 1]
         vx, vy = bx - ax, by - ay
         length_sq = vx * vx + vy * vy
+        length = math.sqrt(length_sq)
         t = 0.0 if length_sq <= 1.0e-12 else max(
             0.0, min(1.0, ((x - ax) * vx + (y - ay) * vy) / length_sq)
         )
         px, py = ax + vx * t, ay + vy * t
         distance_sq = (x - px) ** 2 + (y - py) ** 2
         if distance_sq < best_distance_sq:
-            best_distance_sq, best_x, best_y = distance_sq, px, py
-    return math.sqrt(best_distance_sq), best_x, best_y
+            best_distance_sq = distance_sq
+            best_x, best_y = px, py
+            best_station = station_offsets[index] + length * t
+    return math.sqrt(best_distance_sq), best_x, best_y, best_station
+
+
+def _sample_station_profile(stations, elevations, station):
+    if station <= stations[0]:
+        return elevations[0]
+    if station >= stations[-1]:
+        return elevations[-1]
+    index = bisect.bisect_right(stations, station) - 1
+    span = stations[index + 1] - stations[index]
+    t = 0.0 if span <= 1.0e-12 else (station - stations[index]) / span
+    return elevations[index] * (1.0 - t) + elevations[index + 1] * t
+
+
+def design_road_grade_profile(stations, terrain_elevations, max_grade_percent=12.0,
+                              vertical_curve_length=64.0):
+    """Design a terrain-following profile with bounded grades and smoothed vertical curves.
+
+    Both end elevations are fixed as tie-ins. Interior elevations are smoothed
+    over the requested vertical-curve length, then projected onto the maximum
+    longitudinal-grade constraints. The function rejects endpoint pairs that
+    cannot be connected within the configured grade.
+    """
+    if len(stations) != len(terrain_elevations) or len(stations) < 2:
+        raise ValueError("A road profile requires matching station/elevation samples")
+    stations = [_finite(value, "Road station") for value in stations]
+    elevations = [_finite(value, "Road terrain elevation") for value in terrain_elevations]
+    max_grade_percent = _finite(max_grade_percent, "Maximum road grade")
+    vertical_curve_length = _finite(vertical_curve_length, "Vertical curve length")
+    if max_grade_percent <= 0.0 or max_grade_percent > 100.0:
+        raise ValueError("Maximum road grade must be greater than 0 and at most 100 percent")
+    if vertical_curve_length < 0.0:
+        raise ValueError("Vertical curve length cannot be negative")
+    if any(stations[index + 1] <= stations[index] for index in range(len(stations) - 1)):
+        raise ValueError("Road stations must be strictly increasing")
+    total_length = stations[-1] - stations[0]
+    max_grade = max_grade_percent / 100.0
+    endpoint_grade = abs(elevations[-1] - elevations[0]) / total_length
+    if endpoint_grade > max_grade + 1.0e-8:
+        raise ValueError(
+            "Road endpoints require a %.2f%% grade, above the configured %.2f%% maximum; "
+            "adjust the route or increase the grade limit"
+            % (endpoint_grade * 100.0, max_grade_percent)
+        )
+
+    profile = elevations[:]
+    radius = vertical_curve_length * 0.5
+    if radius > 0.0:
+        smoothed = profile[:]
+        for index in range(1, len(profile) - 1):
+            weighted_total = 0.0
+            weight_sum = 0.0
+            for other, other_station in enumerate(stations):
+                distance = abs(other_station - stations[index])
+                if distance > radius:
+                    continue
+                weight = 1.0 - distance / radius
+                weighted_total += elevations[other] * weight
+                weight_sum += weight
+            if weight_sum > 0.0:
+                smoothed[index] = weighted_total / weight_sum
+        profile = smoothed
+
+    profile[0] = elevations[0]
+    profile[-1] = elevations[-1]
+    for _ in range(24):
+        for index in range(1, len(profile) - 1):
+            allowed = max_grade * (stations[index] - stations[index - 1])
+            profile[index] = max(
+                profile[index - 1] - allowed,
+                min(profile[index - 1] + allowed, profile[index]),
+            )
+        for index in range(len(profile) - 2, 0, -1):
+            allowed = max_grade * (stations[index + 1] - stations[index])
+            profile[index] = max(
+                profile[index + 1] - allowed,
+                min(profile[index + 1] + allowed, profile[index]),
+            )
+    for index in range(len(profile) - 1):
+        grade = abs(profile[index + 1] - profile[index]) / (
+            stations[index + 1] - stations[index]
+        )
+        if grade > max_grade + 1.0e-5:
+            raise ValueError("Road grade constraints could not be satisfied for this path")
+    return profile
 
 
 def apply_road_cut_fill(grid, min_x, min_y, spacing_x, spacing_y, points,
-                        width, shoulder=0.0, crown=0.0):
-    """Cut/fill a road corridor to its sampled centerline profile with soft shoulders."""
+                        width, shoulder=0.0, crown=0.0, max_grade_percent=12.0,
+                        vertical_curve_length=64.0):
+    """Cut/fill a corridor to an engineered centerline profile with vertical curves."""
     points = _normalize_polyline(points)
     width = _finite(width, "Road width")
     shoulder = _finite(shoulder, "Road shoulder")
     crown = _finite(crown, "Road crown")
     if width <= 0.0 or shoulder < 0.0:
         raise ValueError("Road width must be positive and shoulder cannot be negative")
+    path_offsets = _path_cumulative_lengths(points)
+    profile_points, profile_stations = _resample_polyline(
+        points, min(spacing_x, spacing_y)
+    )
+    terrain_profile = [
+        sample_height(
+            grid, min_x, min_y, spacing_x, spacing_y, point[0], point[1]
+        )
+        for point in profile_points
+    ]
+    design_profile = design_road_grade_profile(
+        profile_stations, terrain_profile, max_grade_percent, vertical_curve_length
+    )
     half_width = width * 0.5
     margin = half_width + shoulder
     bounds = (
@@ -270,7 +409,9 @@ def apply_road_cut_fill(grid, min_x, min_y, spacing_x, spacing_y, points,
         world_y = min_y + z * spacing_y
         for x in range(x0, x1 + 1):
             world_x = min_x + x * spacing_x
-            distance, path_x, path_y = _closest_path_position(world_x, world_y, points)
+            distance, _, _, station = _closest_path_position(
+                world_x, world_y, points, path_offsets
+            )
             if distance > margin:
                 continue
             if distance <= half_width:
@@ -279,10 +420,8 @@ def apply_road_cut_fill(grid, min_x, min_y, spacing_x, spacing_y, points,
                 influence = 1.0 - _smoothstep(half_width, margin, distance)
             else:
                 continue
-            sample_x = max(min_x, min(min_x + (len(original[0]) - 1) * spacing_x, path_x))
-            sample_y = max(min_y, min(min_y + (len(original) - 1) * spacing_y, path_y))
-            profile_height = sample_height(
-                original, min_x, min_y, spacing_x, spacing_y, sample_x, sample_y
+            profile_height = _sample_station_profile(
+                profile_stations, design_profile, station
             )
             crown_factor = max(0.0, 1.0 - (distance / half_width) ** 2)
             target = profile_height + crown * crown_factor
@@ -294,9 +433,163 @@ def apply_road_cut_fill(grid, min_x, min_y, spacing_x, spacing_y, points,
     return changed
 
 
+STUDS_TO_METERS = 0.28
+
+
+def simulate_river_hydrology(grid, min_x, min_y, spacing_x, spacing_y, points,
+                             width, discharge_m3_s=1.5, roughness=0.035,
+                             time_step_seconds=1.0, simulation_steps=128,
+                             sediment_capacity=0.15,
+                             erosion_rate_m_per_hour=2.0,
+                             deposition_rate_m_per_hour=2.0):
+    """Route water and sediment through a 1D river-reach model on a terrain grid.
+
+    Water storage is conserved between reaches and the downstream outlet. Flow
+    capacity uses the Manning equation in SI units (1 stud = 0.28 m). Sediment
+    is represented as transported solid volume; capacity deficits erode the
+    channel bed and excess load deposits into it.
+    """
+    points = _normalize_polyline(points)
+    width = _finite(width, "River width")
+    discharge = _finite(discharge_m3_s, "River discharge")
+    roughness = _finite(roughness, "Manning roughness")
+    dt = _finite(time_step_seconds, "River time step")
+    capacity_factor = _finite(sediment_capacity, "Sediment transport capacity")
+    erosion_rate = _finite(erosion_rate_m_per_hour, "River erosion rate")
+    deposition_rate = _finite(deposition_rate_m_per_hour, "River deposition rate")
+    if width <= 0.0 or discharge <= 0.0 or dt <= 0.0:
+        raise ValueError("River width, discharge and time step must be positive")
+    if not 0.005 <= roughness <= 0.2:
+        raise ValueError("Manning roughness must be in the range 0.005 to 0.2")
+    if not 0.0 <= capacity_factor <= 2.0 or erosion_rate < 0.0 or deposition_rate < 0.0:
+        raise ValueError("Sediment capacity must be in [0, 2] and erosion/deposition rates cannot be negative")
+    try:
+        steps = int(simulation_steps)
+    except (TypeError, ValueError):
+        raise ValueError("River simulation steps must be a positive integer")
+    if steps < 1 or steps > 4096 or steps != simulation_steps:
+        raise ValueError("River simulation steps must be an integer in [1, 4096]")
+
+    path_samples, _ = _resample_polyline(
+        points, max(0.5 * min(spacing_x, spacing_y), 1.0e-4)
+    )
+    grid_height, grid_width = len(grid), len(grid[0])
+    cells = []
+    for point_x, point_y in path_samples:
+        gx = (point_x - min_x) / spacing_x
+        gy = (point_y - min_y) / spacing_y
+        if (gx < -1.0e-6 or gy < -1.0e-6 or
+                gx > grid_width - 1 + 1.0e-6 or gy > grid_height - 1 + 1.0e-6):
+            raise ValueError("River path falls outside the selected terrain tiles")
+        ix = max(0, min(grid_width - 1, int(round(gx))))
+        iz = max(0, min(grid_height - 1, int(round(gy))))
+        if not cells or (ix, iz) != (cells[-1]["x"], cells[-1]["z"]):
+            cells.append({
+                "x": ix, "z": iz,
+                "world_x": min_x + ix * spacing_x,
+                "world_y": min_y + iz * spacing_y,
+            })
+    if len(cells) < 2:
+        raise ValueError("River path must cross at least two distinct terrain samples")
+
+    if grid[cells[0]["z"]][cells[0]["x"]] < grid[cells[-1]["z"]][cells[-1]["x"]]:
+        cells.reverse()
+    count = len(cells)
+    water_storage = [0.0] * count
+    sediment_storage = [0.0] * count
+    width_m = width * STUDS_TO_METERS
+    water_in = discharge * dt * steps
+    water_out = 0.0
+    eroded = 0.0
+    deposited = 0.0
+    sediment_exported = 0.0
+    for _ in range(steps):
+        incoming_water = discharge * dt
+        incoming_sediment = 0.0
+        for index, cell in enumerate(cells):
+            available_water = water_storage[index] + incoming_water
+            water_storage[index] = available_water
+            available_sediment = sediment_storage[index] + incoming_sediment
+            if index + 1 < count:
+                next_cell = cells[index + 1]
+            else:
+                next_cell = cells[index - 1]
+            dx_m = (next_cell["world_x"] - cell["world_x"]) * STUDS_TO_METERS
+            dy_m = (next_cell["world_y"] - cell["world_y"]) * STUDS_TO_METERS
+            reach_length_m = max(math.hypot(dx_m, dy_m), 1.0e-4)
+            bed = grid[cell["z"]][cell["x"]]
+            next_bed = grid[next_cell["z"]][next_cell["x"]]
+            if index + 1 < count:
+                slope = max(
+                    (bed - next_bed) * STUDS_TO_METERS / reach_length_m, 1.0e-4
+                )
+            else:
+                slope = max(
+                    (grid[cells[index - 1]["z"]][cells[index - 1]["x"]] - bed)
+                    * STUDS_TO_METERS / reach_length_m,
+                    1.0e-4,
+                )
+            depth_m = available_water / max(width_m * reach_length_m, 1.0e-8)
+            area_m2 = width_m * depth_m
+            hydraulic_radius = area_m2 / max(width_m + 2.0 * depth_m, 1.0e-8)
+            flow_capacity = (
+                (1.0 / roughness) * area_m2 *
+                (hydraulic_radius ** (2.0 / 3.0)) * math.sqrt(slope)
+            )
+            outflow = min(available_water, flow_capacity * dt)
+            sediment_limit = capacity_factor * outflow * math.sqrt(slope)
+            bed_area = width_m * reach_length_m
+            if available_sediment < sediment_limit and erosion_rate > 0.0:
+                erosion_volume = min(
+                    sediment_limit - available_sediment,
+                    erosion_rate * dt / 3600.0 * bed_area,
+                )
+                if erosion_volume > 0.0:
+                    grid[cell["z"]][cell["x"]] -= (
+                        erosion_volume / bed_area / STUDS_TO_METERS
+                    )
+                    available_sediment += erosion_volume
+                    eroded += erosion_volume
+            elif available_sediment > sediment_limit and deposition_rate > 0.0:
+                deposit_volume = min(
+                    available_sediment - sediment_limit,
+                    deposition_rate * dt / 3600.0 * bed_area,
+                )
+                if deposit_volume > 0.0:
+                    grid[cell["z"]][cell["x"]] += (
+                        deposit_volume / bed_area / STUDS_TO_METERS
+                    )
+                    available_sediment -= deposit_volume
+                    deposited += deposit_volume
+            sediment_out = min(available_sediment, sediment_limit)
+            if available_water > 1.0e-12:
+                sediment_out *= min(1.0, outflow / available_water)
+            sediment_storage[index] = max(0.0, available_sediment - sediment_out)
+            water_storage[index] = max(0.0, available_water - outflow)
+            incoming_water = outflow
+            incoming_sediment = sediment_out
+            if index == count - 1:
+                water_out += outflow
+                sediment_exported += sediment_out
+                water_storage[index] = 0.0
+                sediment_storage[index] = 0.0
+    water_remaining = sum(water_storage)
+    sediment_remaining = sum(sediment_storage)
+    return {
+        "reach_count": count,
+        "water_in_m3": water_in,
+        "water_out_m3": water_out,
+        "water_stored_m3": water_remaining,
+        "sediment_eroded_m3": eroded,
+        "sediment_deposited_m3": deposited,
+        "sediment_exported_m3": sediment_exported,
+        "sediment_stored_m3": sediment_remaining,
+    }
+
+
 def apply_river_channel(grid, min_x, min_y, spacing_x, spacing_y, points,
                         width, depth, bank_width=0.0):
-    """Carve a connected river bed; the operation only removes terrain material."""
+    """Excavate a channel cross-section before the water/sediment flow simulation."""
     points = _normalize_polyline(points)
     width = _finite(width, "River width")
     depth = _finite(depth, "River depth")
@@ -319,7 +612,7 @@ def apply_river_channel(grid, min_x, min_y, spacing_x, spacing_y, points,
         world_y = min_y + z * spacing_y
         for x in range(x0, x1 + 1):
             world_x = min_x + x * spacing_x
-            distance, path_x, path_y = _closest_path_position(world_x, world_y, points)
+            distance, path_x, path_y, _ = _closest_path_position(world_x, world_y, points)
             if distance > outer_radius:
                 continue
             if distance <= bed_radius:
@@ -340,6 +633,8 @@ def apply_river_channel(grid, min_x, min_y, spacing_x, spacing_y, points,
                 grid[z][x] = new
                 changed += 1
     return changed
+
+
 
 
 def apply_terrain_brush(grid, min_x, min_y, spacing_x, spacing_y, center_x, center_y,
