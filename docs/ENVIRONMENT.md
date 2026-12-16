@@ -30,13 +30,13 @@ Collision radii are conservative authoring estimates, not exact Roblox bounding-
 
 ## Ecological growth snapshot
 
-When enabled, each candidate receives a deterministic age cohort derived from the seed and its world cell. Species-specific maturity curves estimate growth and biomass. Trees compete with nearby trees for growing space; surviving canopies provide distance-weighted shade to ground vegetation. Shade tolerance, environmental suitability and competition affect health, size and deterministic mortality. Rocks are unaffected.
+When enabled, each candidate receives a deterministic age cohort, local soil-nutrient factor and biome-derived water-availability estimate. Species-specific maturity curves estimate growth and biomass. Trees compete with nearby trees for growing space; surviving canopies provide distance-weighted shade to ground vegetation. Species moisture preference, nutrient fit, seasonal drought stress, fire risk/tolerance, shade tolerance and competition affect growth, health, size and deterministic mortality. Rocks remain static and do not undergo growth or mortality. Mature viable trees may create a bounded number of seeded offspring around parent placements; those seedlings are passed through the same terrain-suitability, collision and per-tile budget stages.
 
-This is a reproducible offline landscape-succession forecast, not a continuously running in-experience ecosystem or a calibrated biological forecast. It includes age cohorts, maturity, competition, shade and deterministic mortality but does not attempt to reproduce climate history, detailed soil microbiology, seasonal fire dynamics, species reproduction or field-validated population models.
+The climate and disturbance factors use seeded biome/species heuristics, not measured climate normals or a physically simulated soil-water balance. Fire is a deterministic per-candidate disturbance snapshot derived from age and biome fire risk, not a spatially propagating fire-front simulation. Seed dispersal is a one-generation, local candidate-generation pass; it does not iterate multiple generations or model reproduction biology.
 
 ## Vegetation LOD
 
-The companion marks static environment Models with Model.LevelOfDetail = SLIM and MeshParts with RenderFidelity = Automatic. SLIM requires Workspace.StreamingEnabled in the experience; it generates distance-scaled composite representations for static Models. Roblox's generated SLIM representation does not provide physics, collision detection or raycasting. Do not use it as gameplay collision or a hitbox. Animated or runtime-mutated models should not use static SLIM. MeshPart automatic fidelity uses Roblox's native distance-based render detail.
+Templates without authored custom LOD groups use Roblox Model.LevelOfDetail = SLIM and MeshPart RenderFidelity = Automatic. SLIM requires Workspace.StreamingEnabled in the experience; it generates distance-scaled composite representations for static Models. Roblox's generated SLIM representation does not provide physics, collision detection or raycasting. Do not use it as gameplay collision or a hitbox. Animated or runtime-mutated models should not use static SLIM. MeshPart automatic fidelity uses Roblox's native distance-based render detail.
 
 Templates may provide three direct child Models named `RBLXTerrainLOD0`, `RBLXTerrainLOD1` and `RBLXTerrainLOD2`. The Studio companion validates the chain, installs a client-side camera-distance controller in the existing `StarterPlayerScripts` container and toggles the three groups with hysteresis. Incomplete chains are rejected before placement. Templates without a custom chain use Roblox Model SLIM and MeshPart Automatic fidelity as the fallback. Custom LOD groups remain present in the DataModel; the controller reduces visible render geometry but does not unload the inactive models. Review streaming and visual quality in a published/play-tested experience.
 
@@ -51,7 +51,7 @@ The generator never overwrites any existing Model/BasePart, including reference 
 Each exported tile contains optional Instances.json with:
 
 - Format version 2, tile name/origin/dimensions, catalog keys and world-space placement transforms.
-- Collision radius, ecological age/growth/health/biomass/shade, surface normal, scale, yaw, biome and category.
+- Collision radius, ecological age/growth/health/biomass/shade, soil nutrient, water availability, drought stress, fire-event and seedling flags, surface normal, scale, yaw, biome and category.
 - Per-category output counts and collision/ecology/LOD configuration and rejection statistics.
 
 The package root contains EnvironmentAssets.json, including each key's category, description, approximate collision radius and maturity/shade parameters. Templates are direct children of ServerStorage/RBLXTerrainAssets and must be Model or BasePart with Archivable enabled.

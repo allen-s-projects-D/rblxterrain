@@ -603,6 +603,46 @@ local function prepareFiles(files)
                 not years or years < 0 or years > 300 or years % 1 ~= 0 then
                 error("Instances.json v2 has invalid collision, ecology or LOD settings")
             end
+            local customMedium = lod.custom_medium_distance_studs
+            local customLow = lod.custom_low_distance_studs
+            local customHysteresis = lod.custom_hysteresis_studs
+            local hasCustomThresholds = customMedium ~= nil or customLow ~= nil or customHysteresis ~= nil
+            if hasCustomThresholds then
+                customMedium = tonumber(customMedium)
+                customLow = tonumber(customLow)
+                customHysteresis = tonumber(customHysteresis)
+                local convention = lod.custom_template_lod_convention
+                if not meshIsFinite(customMedium) or customMedium < 50 or
+                    not meshIsFinite(customLow) or customLow <= customMedium + (customHysteresis or 0) * 2 or
+                    customLow > 10000 or not meshIsFinite(customHysteresis) or
+                    customHysteresis < 5 or customHysteresis > 500 or
+                    type(convention) ~= "table" or #convention ~= 3 or
+                    convention[1] ~= "RBLXTerrainLOD0" or
+                    convention[2] ~= "RBLXTerrainLOD1" or
+                    convention[3] ~= "RBLXTerrainLOD2" then
+                    error("Instances.json has invalid custom environment LOD thresholds or template convention")
+                end
+            end
+            local optionalEcologyRanges = {
+                soil_fertility = {0, 1},
+                seasonal_climate_variability = {0, 1},
+                seed_dispersal_probability = {0, 1},
+                seed_dispersal_distance_studs = {8, 64},
+                fire_return_interval_years = {0, 1000},
+            }
+            for field, bounds in pairs(optionalEcologyRanges) do
+                if ecology[field] ~= nil then
+                    local value = tonumber(ecology[field])
+                    if not meshIsFinite(value) or value < bounds[1] or value > bounds[2] then
+                        error("Instances.json has an invalid ecology setting: " .. field)
+                    end
+                end
+            end
+            for _, field in ipairs({"seed_dispersal_enabled"}) do
+                if ecology[field] ~= nil and type(ecology[field]) ~= "boolean" then
+                    error("Instances.json ecology setting must be boolean: " .. field)
+                end
+            end
         end
         local tile = environment.tile
         local tileOriginX = tonumber(metadata.tile_origin_x_studs)
@@ -686,6 +726,23 @@ local function prepareFiles(files)
                     ecology.growth < 0 or ecology.growth > 1 or ecology.health < 0 or ecology.health > 1 or
                     ecology.biomass < 0 or ecology.biomass > 1 or ecology.shade < 0 or ecology.shade > 1 then
                     error("Instances.json contains out-of-range ecology metadata at placement " .. tostring(index))
+                end
+                for field, bounds in pairs({
+                    soil_nutrient = {0, 1},
+                    water_availability = {0, 1},
+                    drought_stress = {0, 1},
+                }) do
+                    if ecology[field] ~= nil then
+                        local value = tonumber(ecology[field])
+                        if not meshIsFinite(value) or value < bounds[1] or value > bounds[2] then
+                            error("Instances.json contains invalid " .. field .. " metadata at placement " .. tostring(index))
+                        end
+                    end
+                end
+                for _, field in ipairs({"fire_event", "seedling"}) do
+                    if ecology[field] ~= nil and type(ecology[field]) ~= "boolean" then
+                        error("Instances.json contains invalid " .. field .. " metadata at placement " .. tostring(index))
+                    end
                 end
             end
         end

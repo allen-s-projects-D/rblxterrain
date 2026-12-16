@@ -17,7 +17,7 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - World-coordinate climate fields classify Grassland, Temperate Forest, Wetland, Desert, Tropical Forest, Alpine, Tundra, Volcanic and Coastal biomes from temperature, moisture, elevation and slope.
 - Biome-driven surface materials and per-biome topsoil, subsoil, fractured-rock and bedrock strata.
 - Deterministic connected cave networks with chambers and cliff-shelf overhang descriptors; the Studio companion writes them as 3D voxel occupancy.
-- Biome- and slope-aware environmental scatter with deterministic collision-footprint exclusion, ecological age/growth cohorts, tree competition, canopy shade and tile-stable interaction halos.
+- Biome- and slope-aware environmental scatter with deterministic collision-footprint exclusion, age cohorts, nutrient/moisture stress, disturbance, canopy competition, bounded seed dispersal and tile-stable interaction halos.
 - Roblox-native vegetation LOD settings and a Studio companion generator for 17 replaceable parametric reference Models; custom developer assets can replace them without changing placement manifests.
 - NumPy-accelerated rectangular heightfield generation when NumPy is available; a pure-Python fallback is retained for portability.
 
@@ -141,7 +141,7 @@ The geometry and package pipeline is implemented, but several behaviors remain p
 - Roblox cooks each MeshPart using approximate collision fidelity; closed mesh boundaries do not guarantee exact triangle-level physics. Collision export supports vertically single-valued surfaces, generated geology and manually authored cave descriptors. Folded or uncovered X/Z projections are rejected; arbitrary freeform underground surfaces should use the native voxel workflow.
 - Memory-optimized client LOD requires all three render tiers to be published and registered as persistent mesh assets. Without that registry, the importer keeps the compatibility mode with all three parts in the DataModel. The client loads an asset on transition; a failed load retains the last working tier.
 - Mesh asset publishing depends on Roblox Studio's current API capability and permissions. External asset uploads cannot be reverted with Studio Undo.
-- Environmental placement still uses deterministic offline ecology approximations and primitive replacement templates. Custom production models remain artist-supplied, and ecology is not a continuously running in-experience climate or soil simulation.
+- Environmental placement still uses deterministic offline ecology approximations and replaceable parametric reference templates. Custom production models remain artist-supplied; climate stress, disturbance and seed dispersal are not a continuously running in-experience climate or soil simulation.
 - The render texture pipeline currently bakes one palette-derived RGBA color atlas per chunk. Dedicated PBR channels, texture painting, multiple material layers and advanced UV unwrapping are not yet included.
 - GitHub tests can validate Python logic, Luau syntax and package construction, but only a real Blender/Roblox Studio session can verify physics cooking, client streaming, mesh asset permissions and large-world performance.
 

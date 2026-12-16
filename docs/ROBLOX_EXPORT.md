@@ -46,7 +46,7 @@ For direct voxel writes with Milestone 3 features, select all six files from the
 
 ## Environment instance manifests
 
-When environmental generation is enabled, every tile contains `Instances.json` and the package root contains `EnvironmentAssets.json`. The per-tile schema is version 1 and records:
+When environmental generation is enabled, every tile contains `Instances.json` and the package root contains `EnvironmentAssets.json`. The current per-tile schema is version 2 (the importer remains compatible with version 1) and records:
 
 - Tile name, world origin and exact width/depth. The Studio companion checks these values against `Height.json` before placement.
 - Required `asset_key` values, category counts, seed, scatter density and spacing, clustering scale, scale range and pre-budget candidate count.
@@ -70,6 +70,8 @@ The direct voxel companion source and build instructions are in `roblox-studio-p
 The separate mesh route exports Blender chunk geometry instead of converting it into a heightmap. Run Create Roblox Mesh Chunks, then Export Roblox Mesh Package. The exporter reads each chunk object's current vertices and paint colors, so edits made to the chunk objects are included. It rejects non-grid topology, unapplied chunk rotation/scale and chunks exceeding 19,998 triangles or 2,048 horizontal studs.
 
 Volumetric collision supports horizontal X/Z sculpting when the projected mesh remains covered and single-valued; the exporter rasterizes the triangles back to a regular collision grid and rejects folds, overlapping projections and holes. Manual cave graphs and chamber markers are also exported as collision voids. Use native voxel Terrain for arbitrary freeform underground topology.
+
+The exporter checks native voxel Geology.json feature counts against Studio limits (96 cave segments, 64 chambers and 48 overhangs per tile) before writing the package. Manual cave features that exceed these limits must be split into separate exports or moved to the mesh collision route.
 
 The package consists of MeshPackage.json, versioned mesh binaries and RGBA texture sidecars. Render mesh binaries use a 20-byte header, 23-byte vertex records (local float32 Roblox XYZ, sRGB uint8 RGB and normalized float32 UVs), and 12-byte triangle records. Collision binaries retain the 15-byte vertex format. Manifest version 3 carries render LODs, texture dimensions/format, effective collision voxel size/depth, per-chunk origins and collision-piece references. Versions 1 and 2 remain supported.
 
