@@ -50,6 +50,8 @@ def encode_mesh_binary(vertices, triangles, colors):
     for triangle in triangles:
         if len(triangle) != 3:
             raise ValueError("Every mesh triangle must have exactly three indices")
+        if any(isinstance(index, bool) or int(index) != index for index in triangle):
+            raise ValueError("Mesh triangle indices must be integers")
         indices = tuple(int(index) for index in triangle)
         if len(set(indices)) != 3:
             raise ValueError("Mesh triangles cannot repeat a vertex index")

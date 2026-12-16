@@ -1002,6 +1002,10 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
             if fallback_entry is None:
                 raise ValueError("The palette does not contain a solid surface color")
             fallback_rgb = tuple(int(channel) for channel in fallback_entry["rgb"])
+            safe_prefix = "".join(
+                character if character.isascii() and (character.isalnum() or character in "_-") else "_"
+                for character in source.name
+            ).strip("_") or "Terrain"
             os.makedirs(self.directory, exist_ok=True)
 
             package_chunks = []
@@ -1084,7 +1088,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                         raise ValueError("%s LOD%d exceeds the %d-triangle limit" % (
                             chunk.name, tier, MAX_MESH_TRIANGLES
                         ))
-                    filename = "%s_Chunk_%04d_LOD%d.meshbin" % (source.name, index, tier)
+                    filename = "%s_Chunk_%04d_LOD%d.meshbin" % (safe_prefix, index, tier)
                     stats = write_mesh_binary(
                         os.path.join(self.directory, filename),
                         selected_positions, lod["triangles"], selected_colors
@@ -1102,7 +1106,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     collision_lod = grid_lod_indices(nx, nz, s.mesh_collision_stride)
                     collision_positions = [local_positions[source_index] for source_index in collision_lod["source_indices"]]
                     collision_colors = [colors[source_index] for source_index in collision_lod["source_indices"]]
-                    filename = "%s_Chunk_%04d_Collision.meshbin" % (source.name, index)
+                    filename = "%s_Chunk_%04d_Collision.meshbin" % (safe_prefix, index)
                     stats = write_mesh_binary(
                         os.path.join(self.directory, filename),
                         collision_positions, collision_lod["triangles"], collision_colors

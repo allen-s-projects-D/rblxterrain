@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: MIT
 import math
-import struct
 import unittest
 
 from rblxterrain.mesh_export import (
@@ -63,8 +62,9 @@ class MeshExportTests(unittest.TestCase):
         self.assertEqual(len(medium["triangles"]), 128)
         self.assertEqual(len(low["triangles"]), 32)
         # Flat X/Z surface: first triangle (a, c, b) has positive Roblox Y.
-        a, c, b = low["triangles"][0]
-        points = [(-1, 0, -1), (1, 0, -1), (1, 0, 1), (-1, 0, 1)]
+        flat = grid_lod_indices(2, 2, 1)
+        a, c, b = flat["triangles"][0]
+        points = [(0, 0, 0), (1, 0, 0), (0, 0, 1), (1, 0, 1)]
         pa, pc, pb = points[a], points[c], points[b]
         u = (pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2])
         v = (pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2])

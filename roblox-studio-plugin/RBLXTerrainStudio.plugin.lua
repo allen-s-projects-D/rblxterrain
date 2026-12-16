@@ -260,6 +260,19 @@ local function prepareMeshPackage(files)
     if type(manifest.render.cast_shadows) ~= "boolean" then
         error("MeshPackage.json has an invalid cast_shadows setting")
     end
+    if manifest.collision.enabled then
+        local stride = tonumber(manifest.collision.stride)
+        local allowedFidelity = {
+            BOX = true,
+            HULL = true,
+            DEFAULT = true,
+            PRECISECONVEXDECOMPOSITION = true,
+        }
+        local fidelity = string.upper(string.gsub(tostring(manifest.collision.fidelity), "[^%w]", ""))
+        if not stride or stride % 1 ~= 0 or stride < 2 or stride > 8 or not allowedFidelity[fidelity] then
+            error("MeshPackage.json has invalid collision stride or fidelity settings")
+        end
+    end
 
     local usedFiles = {}
     local binaryInfo = {}
@@ -307,6 +320,12 @@ local function prepareMeshPackage(files)
             if type(coordinate) ~= "number" or not meshIsFinite(coordinate) then
                 error("Mesh chunk bounds must contain finite coordinates")
             end
+        end
+        if chunk.bounds[1] > chunk.bounds[4] or chunk.bounds[2] > chunk.bounds[5] or
+            chunk.bounds[3] > chunk.bounds[6] or
+            chunk.bounds[4] - chunk.bounds[1] > 2048.1 or
+            chunk.bounds[6] - chunk.bounds[3] > 2048.1 then
+            error("Mesh chunk bounds are inverted or exceed the 2,048-stud horizontal size limit")
         end
         for _, tier in ipairs(requiredTiers) do
             validateFile(chunk.lods[tostring(tier)], "LOD" .. tostring(tier), chunk.id)
