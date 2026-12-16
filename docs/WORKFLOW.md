@@ -2,10 +2,12 @@
 
 ## Suggested regional workflow
 
-Generate separate terrain regions rather than forcing an entire enormous world into one dense mesh. Use shared seeds and overlapping dimensions to keep adjoining regions consistent. For the Japan campaign region, generate the main landmass at low-to-medium preview resolution, establish the large mountain-chain direction first, then increase resolution and erosion only after the macro silhouette is approved.
+Generate separate terrain regions rather than forcing an entire enormous world into one dense mesh. Keep the same seed and world envelope for every tile, and set each tile origin to its world-space center. The procedural engine samples noise in shared world coordinates, so adjoining tile borders produce identical height samples. For the Japan campaign region, generate the main landmass at low-to-medium preview resolution, establish the large mountain-chain direction first, then increase resolution and erosion only after the macro silhouette is approved.
 
 Useful starting points:
+- World envelope: 36864 studs for the current Legends of War master region.
 - World tile: 4096–8192 studs per side.
+- Tile origin: world-space center of each tile; neighboring 4096-stud tiles are offset by 4096 studs.
 - Preview: 129 or 257 samples.
 - Final region: 513 samples; use 1025 only for smaller, focused regions.
 - Seed: 42 as the known baseline seed.
