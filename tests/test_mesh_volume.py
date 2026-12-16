@@ -2,7 +2,7 @@
 import unittest
 from collections import Counter
 
-from rblxterrain.mesh_volume import build_collision_volume
+from rblxterrain.mesh_volume import build_collision_volume, rasterize_displaced_heightfield
 
 
 class MeshVolumeTests(unittest.TestCase):
@@ -16,6 +16,28 @@ class MeshVolumeTests(unittest.TestCase):
                     key = tuple(sorted((tuple(round(v, 5) for v in pa), tuple(round(v, 5) for v in pb))))
                     edges[key] += 1
         return edges
+
+    def test_horizontally_displaced_surface_rasterizes_to_a_heightfield(self):
+        vertices = []
+        for z in range(3):
+            for x in range(3):
+                shift = 0.5 if z == 1 and x == 1 else 0.0
+                vertices.append((x * 5.0 + shift, 10.0 + x * 2.0 + z * 3.0, z * 5.0))
+        grid, width, depth, center_x, center_z = rasterize_displaced_heightfield(vertices, 3, 3)
+        self.assertAlmostEqual(width, 10.0)
+        self.assertAlmostEqual(depth, 10.0)
+        self.assertEqual(len(grid), 3)
+        self.assertTrue(all(len(row) == 3 for row in grid))
+        self.assertTrue(all(value is not None for row in grid for value in row))
+
+    def test_folded_horizontal_surface_is_rejected(self):
+        z_rows = (0.0, 5.0, 0.0)
+        vertices = [
+            (x * 5.0, z * 10.0, z_rows[z])
+            for z in range(3) for x in range(3)
+        ]
+        with self.assertRaises(ValueError):
+            rasterize_displaced_heightfield(vertices, 3, 3)
 
     def test_flat_heightfield_produces_closed_volumetric_shell(self):
         pieces = build_collision_volume(
@@ -77,6 +99,11 @@ class MeshVolumeTests(unittest.TestCase):
         self.assertGreater(len(pieces), 1)
         self.assertTrue(all(len(piece["triangles"]) <= 64 for piece in pieces))
         self.assertTrue(all(len(piece["vertices"]) <= 256 for piece in pieces))
+        for piece in pieces:
+            self.assertTrue(
+                all(count == 2 for count in self._edge_counts([piece]).values()),
+                "Each collision MeshPart must be a closed two-manifold surface",
+            )
 
 
 if __name__ == "__main__":

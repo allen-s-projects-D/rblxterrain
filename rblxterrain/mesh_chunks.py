@@ -4,10 +4,12 @@ import math
 
 MAX_MESH_TRIANGLES = 19998
 MAX_MESH_SIDE_STUDS = 2048.0
+MAX_MESH_CHUNKS = 1000
 
 def plan_grid_chunks(samples_x, samples_z, width_studs, depth_studs,
                      max_triangles=MAX_MESH_TRIANGLES,
-                     max_side_studs=MAX_MESH_SIDE_STUDS):
+                     max_side_studs=MAX_MESH_SIDE_STUDS,
+                     max_chunks=MAX_MESH_CHUNKS):
     """Partition a rectangular regular heightfield into crack-free overlapping vertex patches.
 
     Each patch owns its faces and reuses the exact source boundary samples. Adjacent
@@ -17,7 +19,7 @@ def plan_grid_chunks(samples_x, samples_z, width_studs, depth_studs,
     nx, nz = int(samples_x), int(samples_z)
     if nx < 2 or nz < 2:
         raise ValueError("A chunked heightfield needs at least 2x2 samples")
-    if width_studs <= 0 or depth_studs <= 0 or max_triangles < 2 or max_side_studs <= 0:
+    if width_studs <= 0 or depth_studs <= 0 or max_triangles < 2 or max_side_studs <= 0 or max_chunks < 1:
         raise ValueError("Chunk limits and dimensions must be positive")
     dx = float(width_studs) / (nx - 1)
     dz = float(depth_studs) / (nz - 1)
@@ -31,6 +33,15 @@ def plan_grid_chunks(samples_x, samples_z, width_studs, depth_studs,
             max_cells_z -= 1
         if max_cells_x < 1 or max_cells_z < 1:
             raise ValueError("Triangle budget is too small for a single quad")
+    planned_count = int(math.ceil((nz - 1) / float(max_cells_z))) * int(
+        math.ceil((nx - 1) / float(max_cells_x))
+    )
+    if planned_count > int(max_chunks):
+        raise ValueError(
+            "Terrain requires %d mesh chunks; the supported package limit is %d. "
+            "Increase source spacing or export a smaller region."
+            % (planned_count, int(max_chunks))
+        )
     chunks = []
     z0 = 0
     while z0 < nz - 1:

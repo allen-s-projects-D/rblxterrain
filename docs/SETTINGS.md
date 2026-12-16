@@ -5,7 +5,7 @@
 | Setting | Meaning |
 |---|---|
 | World Width / Depth | The full region or tile extent in Roblox studs. |
-| World Envelope | Shared world span for noise coordinates. Keep this identical for every tile; 36,864 is the Legends of War world. |
+| World Envelope | Shared world span for noise coordinates. Keep this identical for every tile in one continuous world. |
 | Tile Origin X / Y | World-space center. Blender Y is Roblox Z. |
 | Vertical Range | Elevation range above sea level, in studs. |
 | Ocean Depth | Fraction of vertical range used to generate signed bathymetry below sea level. |
@@ -16,7 +16,7 @@
 
 ## Landform profiles
 
-**Legends of War Region** applies a regional multiplier for Custom, Snowy Mountains, Highlands, River Valley, Western Plains, Swamplands, Southern Coast and Volcanic Ranges.
+**Region Profile** applies a regional multiplier for Custom, Snowy Mountains, Highlands, River Valley, Western Plains, Swamplands, Southern Coast and Volcanic Ranges.
 
 **Climate Profile** selects the base climate for Temperate, Alpine, Arid, Tropical or Volcanic conditions. **Temperature Bias** and **Moisture Bias** shift the climate fields for warmer/colder or wetter/drier regional variants. The biome classifier also accounts for world-coordinate latitude, elevation and slope to assign Grassland, Temperate Forest, Wetland, Desert, Tropical Forest, Alpine, Tundra, Volcanic or Coastal cells.
 
@@ -62,7 +62,7 @@ During Roblox export, painted colors are quantized back to exact palette RGB key
 | Ground Vegetation Density | 0.012 | Shrub/fern/reed/grass/plant-clump candidate probability multiplier. |
 | Vegetation Scatter Spacing | 28 studs | World-anchored ground-cover candidate cell size. |
 | Minimum / Maximum Instance Scale | 0.78 / 1.28 | Seeded uniform scale range for each placement. |
-| Maximum Instances per Tile | 12,000 | Deterministic candidate budget; zero disables the budget. |
+| Maximum Instances per Tile | 12,000 | Deterministic hard limit from 1 to 50,000 placements per tile. |
 | Avoid Environment Collisions | On | Removes nearby candidates whose estimated circular footprints overlap. |
 | Collision Clearance | 1 stud | Extra gap between estimated asset footprints. |
 | Simulate Ecological Growth | On | Applies age-cohort growth, competition, canopy shade, health and deterministic mortality. |
@@ -104,7 +104,7 @@ Generated meshes carry `RBLX_Elevation`, `RBLX_BaseElevation`, `RBLX_Slope`, `RB
 
 | Setting | Default | Meaning |
 |---|---:|---|
-| Export three mesh LOD tiers | On | Writes full, half-resolution and quarter-resolution render meshes for every chunk. Studio switches tiers locally using camera distance. |
+| Export three mesh LOD tiers | Off | Opt-in. Writes full, half-resolution and quarter-resolution render meshes only when enabled. Registered persistent assets allow one active render MeshPart per chunk; without published assets, all three are retained and visibility-switched. |
 | LOD High → Medium Distance | 600 studs | Bounding-sphere distance at which the client switches from full to half-resolution, with hysteresis applied. |
 | LOD Medium → Low Distance | 1,600 studs | Bounding-sphere distance at which the client switches from half to quarter-resolution. Must exceed the High → Medium distance. |
 | LOD Distance Hysteresis | 100 studs | Adds/removes a dead band around each threshold to prevent rapid tier toggling. |
@@ -115,6 +115,6 @@ Generated meshes carry `RBLX_Elevation`, `RBLX_BaseElevation`, `RBLX_Slope`, `RB
 | Render Fidelity | Performance | Roblox MeshPart render detail setting. Automatic adds engine-managed distance-based fidelity. |
 | Terrain Meshes Cast Shadows | On | Controls shadow casting on visible render MeshParts. Collision pieces never cast shadows. |
 
-Create chunks before exporting. Studio places every exported render tier, then a generated LocalScript switches the visible tier per chunk at runtime. All render tiers remain as MeshParts in the DataModel; hidden tiers are not unloaded from memory. Version 1 packages remain importable with the legacy package-wide tier selector. Version 2 packages use camera-distance transitions and a multi-piece collision volume.
+Create chunks before exporting. Three-tier render LOD is opt-in. When enabled, registered persistent assets allow the generated LocalScript to load one active tier per chunk; without those assets, the compatibility path retains all three tiers and switches visibility. Imported chunk Models use atomic instance streaming so render geometry and collision proxies stream together when Workspace.StreamingEnabled is enabled. Single-tier packages use Roblox's native SLIM distant representation when supported. Version 1 packages remain importable with the legacy package-wide tier selector; newer packages use camera-distance transitions and multi-piece collision volumes.
 
 The Studio companion can explicitly publish every LOD and collision payload as Roblox Mesh assets. It stores the resulting asset IDs under ReplicatedStorage/RBLXTerrainMeshAssets; save the place to retain that registry. Asset publishing is a separate action from placement and requires Studio asset-publishing API availability and permissions. See docs/MESH_EXPORT.md.

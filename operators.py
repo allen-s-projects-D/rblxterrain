@@ -9,14 +9,19 @@ from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_er
 from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
-from .rblxterrain.mesh_export import grid_lod_indices, write_mesh_binary
-from .rblxterrain.mesh_volume import build_collision_volume
-from .rblxterrain.caves import build_geology_features
-from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS
+from .rblxterrain.mesh_export import (
+    grid_lod_indices, write_mesh_binary, write_texture_rgba,
+    MAX_MESH_PACKAGE_BYTES, MAX_MESH_PACKAGE_TEXTURE_BYTES,
+    validate_mesh_package_budgets,
+)
+from .rblxterrain.mesh_volume import build_collision_volume, rasterize_displaced_heightfield
+from .rblxterrain.pbr import bake_pbr_texture_maps
+from .rblxterrain.caves import build_geology_features, clip_manual_cave_features
+from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MAX_MESH_CHUNKS
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute, create_point_color_attribute, copy_point_attribute
 from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid
 from .rblxterrain.materials import load_palette, classify_material_name, palette_color_linear, paint_color_grid_to_material_names
-from .rblxterrain.biomes import build_biome_fields, paint_colors_from_material_grid
+from .rblxterrain.biomes import build_biome_fields, paint_colors_from_material_grid, BIOME_IDS
 
 _PAINT_ITEM_CACHE = []
 
@@ -109,6 +114,15 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     river_sediment_capacity: FloatProperty(name="Sediment Capacity", default=0.15, min=0.0, max=2.0)
     river_erosion_rate_m_per_hour: FloatProperty(name="Bed Erosion (m/hour)", default=2.0, min=0.0, max=100.0)
     river_deposition_rate_m_per_hour: FloatProperty(name="Sediment Deposition (m/hour)", default=2.0, min=0.0, max=100.0)
+    surface_rainfall_mm_per_hour: FloatProperty(name="Surface Rainfall (mm/hour)", default=25.0, min=0.0, max=500.0)
+    surface_infiltration_mm_per_hour: FloatProperty(name="Soil Infiltration (mm/hour)", default=2.0, min=0.0, max=500.0)
+    surface_hydrology_duration_seconds: FloatProperty(name="Hydrology Duration (seconds)", default=300.0, min=1.0, max=86400.0)
+    surface_hydrology_time_step_seconds: FloatProperty(name="Hydrology Time Step (seconds)", default=15.0, min=0.1, max=600.0)
+    surface_hydrology_roughness: FloatProperty(name="Surface Manning Roughness", default=0.035, min=0.005, max=0.2)
+    surface_hydrology_sediment_capacity: FloatProperty(name="Surface Sediment Capacity", default=0.15, min=0.0, max=2.0)
+    surface_hydrology_erosion_mm_per_hour: FloatProperty(name="Surface Erosion (mm/hour)", default=2.0, min=0.0, max=100.0)
+    surface_hydrology_deposition_mm_per_hour: FloatProperty(name="Surface Deposition (mm/hour)", default=2.0, min=0.0, max=100.0)
+    surface_hydrology_open_boundary: BoolProperty(name="Drain at World Boundary", default=True)
     deform_mode: EnumProperty(name="Brush Mode", items=[
         ("RAISE", "Raise", "Raise terrain"),
         ("LOWER", "Lower", "Lower terrain"),
@@ -149,6 +163,8 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     subsoil_depth_studs: FloatProperty(name="Subsoil Depth (studs)", default=32.0, min=4.0, max=512.0)
     cave_count: IntProperty(name="Cave Networks", default=2, min=0, max=8)
     cave_radius_studs: FloatProperty(name="Cave Radius (studs)", default=12.0, min=4.0, max=64.0)
+    manual_cave_radius_studs: FloatProperty(name="Manual Cave Radius", default=10.0, min=2.0, max=64.0)
+    manual_cave_length_studs: FloatProperty(name="New Cave Segment Length", default=64.0, min=8.0, max=512.0)
     overhang_density: FloatProperty(name="Overhang Density", default=0.22, min=0.0, max=1.0)
     overhang_length_studs: FloatProperty(name="Overhang Length (studs)", default=48.0, min=8.0, max=128.0)
     environment_enabled: BoolProperty(name="Generate Environmental Instances", default=True)
@@ -160,13 +176,24 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     vegetation_spacing_studs: FloatProperty(name="Vegetation Scatter Spacing", default=28.0, min=8.0, max=256.0)
     environment_min_scale: FloatProperty(name="Minimum Instance Scale", default=0.78, min=0.25, max=2.5)
     environment_max_scale: FloatProperty(name="Maximum Instance Scale", default=1.28, min=0.25, max=2.5)
-    environment_max_instances_per_tile: IntProperty(name="Maximum Instances per Tile (0 = unlimited)", default=12000, min=0, max=50000)
+    environment_max_instances_per_tile: IntProperty(name="Maximum Instances per Tile", default=12000, min=1, max=50000)
     environment_collision_enabled: BoolProperty(name="Avoid Environment Collisions", default=True)
     environment_collision_margin_studs: FloatProperty(name="Collision Clearance (studs)", default=1.0, min=0.0, max=8.0)
     environment_ecology_enabled: BoolProperty(name="Simulate Ecological Growth", default=True)
     environment_ecology_years: IntProperty(name="Ecological Age (years)", default=30, min=0, max=300)
-    environment_lod_enabled: BoolProperty(name="Use Roblox Model LOD", default=True)
-    mesh_lod_enabled: BoolProperty(name="Export three mesh LOD tiers", default=True)
+    environment_soil_fertility: FloatProperty(name="Soil Fertility", default=0.68, min=0.0, max=1.0)
+    environment_seasonal_variability: FloatProperty(name="Seasonal Climate Variability", default=0.35, min=0.0, max=1.0)
+    environment_fire_return_interval: FloatProperty(name="Fire Return Interval (years, 0 = disabled)", default=60.0, min=0.0, max=1000.0)
+    environment_seed_dispersal_enabled: BoolProperty(name="Enable Seed Dispersal", default=True)
+    environment_seed_dispersal_probability: FloatProperty(name="Seed Dispersal Probability", default=0.32, min=0.0, max=1.0)
+    environment_seed_dispersal_distance: FloatProperty(name="Seed Dispersal Distance (studs)", default=48.0, min=8.0, max=64.0)
+    environment_seed_dispersal_generations: IntProperty(name="Seed Dispersal Generations", default=3, min=1, max=4)
+    environment_max_seedlings: IntProperty(name="Maximum New Seedlings per Tile", default=5000, min=0, max=10000)
+    environment_lod_enabled: BoolProperty(name="Use Environment LOD", default=False)
+    environment_lod_medium_distance: FloatProperty(name="Environment LOD Medium Distance", default=320.0, min=50.0, max=5000.0)
+    environment_lod_low_distance: FloatProperty(name="Environment LOD Low Distance", default=900.0, min=100.0, max=10000.0)
+    environment_lod_hysteresis: FloatProperty(name="Environment LOD Hysteresis", default=40.0, min=5.0, max=500.0)
+    mesh_lod_enabled: BoolProperty(name="Export three mesh LOD tiers", default=False)
     mesh_collision_enabled: BoolProperty(name="Export watertight volumetric collision", default=True)
     mesh_collision_stride: IntProperty(name="Collision Grid Stride", default=4, min=2, max=8, step=2)
     mesh_collision_voxel_size: IntProperty(name="Collision Volume Voxel Size", default=16, min=8, max=32, step=4)
@@ -191,15 +218,15 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     river_strength: FloatProperty(name="River Carving", default=0.025, min=0, max=0.2)
     river_threshold: FloatProperty(name="Drainage Accumulation Threshold", default=0.002, min=0.0001, max=0.1)
     edge_falloff: FloatProperty(name="Edge Falloff", default=0.10, min=0.01, max=0.8)
-    region_profile: EnumProperty(name="Legends of War Region", items=[
+    region_profile: EnumProperty(name="Region Profile", items=[
         ("CUSTOM","Custom","Use the climate and individual controls without a regional multiplier"),
-        ("SNOWY_MOUNTAINS","Snowy Mountains","High alpine relief and connected mountain chains"),
-        ("HIGHLANDS","Highlands","Rolling elevated terrain with broad shoulders"),
-        ("RIVER_VALLEY","River Valley","Broad lowland basin with stronger drainage"),
-        ("PLAINS","Western Plains","Low-relief grasslands and subdued mountain influence"),
-        ("SWAMPLANDS","Swamplands","Very low relief with soft surface variation"),
-        ("SOUTHERN_COAST","Southern Coast","Coastal shelves, cliffs and rolling coastal uplands"),
-        ("VOLCANIC_RANGES","Volcanic Ranges","Strong rugged relief and pronounced ridgelines")], default="CUSTOM")
+        ("SNOWY_MOUNTAINS","Alpine Mountains","High alpine relief and connected mountain chains"),
+        ("HIGHLANDS","Elevated Highlands","Rolling elevated terrain with broad shoulders"),
+        ("RIVER_VALLEY","River Basin","Broad lowland basin with stronger drainage"),
+        ("PLAINS","Grassland Plains","Low-relief grasslands and subdued mountain influence"),
+        ("SWAMPLANDS","Wetlands","Very low relief with soft surface variation"),
+        ("SOUTHERN_COAST","Coastal Lowlands","Coastal shelves, cliffs and rolling coastal uplands"),
+        ("VOLCANIC_RANGES","Volcanic Terrain","Strong rugged relief and pronounced ridgelines")], default="CUSTOM")
     biome: EnumProperty(name="Climate Profile", items=[
         ("TEMPERATE","Temperate","Balanced hills, forests and mountains"),
         ("ALPINE","Alpine","Sharper high relief and broad mountain systems"),
@@ -207,6 +234,12 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         ("TROPICAL","Tropical","Rolling humid lowlands and rugged uplands"),
         ("VOLCANIC","Volcanic","High-contrast ridges and volcanic massifs")], default="TEMPERATE")
     paint_material: EnumProperty(name="Paint Material", items=_paint_material_enum_items)
+    paint_biome: EnumProperty(name="Paint Biome", items=[
+        (name, name.replace("_", " ").title(), "Paint biome transition: " + name.replace("_", " ").title())
+        for name in BIOME_IDS if name != "COASTAL"
+    ], default="TEMPERATE_FOREST")
+    biome_paint_radius_studs: FloatProperty(name="Biome Brush Radius", default=256.0, min=8.0, max=8192.0)
+    biome_paint_strength: FloatProperty(name="Biome Brush Strength", default=0.65, min=0.05, max=1.0)
     output_name: StringProperty(name="Object Name", default="RBLX_Terrain")
     smooth_shading: BoolProperty(name="Smooth Shading", default=True)
 
@@ -333,6 +366,75 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
             for z in range(samples_z)
         ]
         return result
+
+
+
+
+def _capture_biome_override_grid(source, samples_x, samples_z):
+    """Capture painted biome IDs/strength from master or chunk meshes."""
+    if source is None or source.type != "MESH":
+        return None, None
+    collection = bpy.data.collections.get(source.name + "_RobloxChunks")
+    candidates = list(collection.objects) if collection else [source]
+    ids = [[0 for _ in range(samples_x)] for _ in range(samples_z)]
+    strengths = [[0.0 for _ in range(samples_x)] for _ in range(samples_z)]
+    counts = [[0 for _ in range(samples_x)] for _ in range(samples_z)]
+    for obj in candidates:
+        if obj.type != "MESH":
+            continue
+        id_attr = obj.data.attributes.get("RBLX_BiomeOverride")
+        strength_attr = obj.data.attributes.get("RBLX_BiomeOverrideStrength")
+        if (id_attr is None or id_attr.domain != "POINT" or id_attr.data_type != "INT" or
+                strength_attr is None or strength_attr.domain != "POINT" or strength_attr.data_type != "FLOAT"):
+            continue
+        if obj is source:
+            nx, nz, x_start, z_start = samples_x, samples_z, 0, 0
+        else:
+            nx = int(obj.get("rblxterrain_chunk_samples_x", 0))
+            nz = int(obj.get("rblxterrain_chunk_samples_z", 0))
+            x_start = int(obj.get("rblxterrain_chunk_x_vertex_start", -1))
+            z_start = int(obj.get("rblxterrain_chunk_z_vertex_start", -1))
+        if (nx < 2 or nz < 2 or x_start < 0 or z_start < 0 or
+                x_start + nx > samples_x or z_start + nz > samples_z or
+                len(obj.data.vertices) != nx * nz or
+                len(id_attr.data) != nx * nz or len(strength_attr.data) != nx * nz):
+            continue
+        for local_z in range(nz):
+            for local_x in range(nx):
+                index = local_z * nx + local_x
+                gx, gz = x_start + local_x, z_start + local_z
+                identifier = int(id_attr.data[index].value)
+                strength = float(strength_attr.data[index].value)
+                if identifier < 0 or identifier > max(BIOME_IDS.values()):
+                    raise ValueError("Biome override ID is outside the supported range")
+                if not math.isfinite(strength) or not 0.0 <= strength <= 1.0:
+                    raise ValueError("Biome override strength must be between zero and one")
+                if strength >= strengths[gz][gx]:
+                    ids[gz][gx], strengths[gz][gx] = identifier, strength
+                counts[gz][gx] += 1
+    if not any(value > 0.0 for row in strengths for value in row):
+        return None, None
+    if any(value == 0 for row in counts for value in row):
+        raise ValueError("Biome override coverage is incomplete across master terrain/chunks")
+    return ids, strengths
+
+
+def _resample_biome_grid_nearest(grid, width, height):
+    if grid is None:
+        return None
+    source_h = len(grid)
+    source_w = len(grid[0]) if source_h else 0
+    if source_w < 2 or source_h < 2 or any(len(row) != source_w for row in grid):
+        raise ValueError("Biome override fields must be rectangular grids of at least 2x2")
+    return [
+        [
+            grid[int(round(z * (source_h - 1) / float(height - 1)))][
+                int(round(x * (source_w - 1) / float(width - 1))
+            )]
+            for x in range(width)
+        ]
+        for z in range(height)
+    ]
 
 
 def _capture_sculpt_delta_grid(source, samples_x, samples_z):
@@ -490,6 +592,8 @@ class RBLX_OT_generate(bpy.types.Operator):
         existing = bpy.data.objects.get(s.output_name)
         sculpt_delta = None
         previous_paint_grid = None
+        previous_biome_override_grid = None
+        previous_biome_override_strength_grid = None
         if existing and existing.type == "MESH":
             old_nx = int(existing.get("rblxterrain_resolution", 0))
             old_nz = int(existing.get("rblxterrain_resolution_z", old_nx))
@@ -501,6 +605,9 @@ class RBLX_OT_generate(bpy.types.Operator):
             )
             if compatible_region and old_nx > 1 and old_nz > 1:
                 previous_paint_grid = _capture_vertex_paint_grid(existing, old_nx, old_nz)
+                previous_biome_override_grid, previous_biome_override_strength_grid = (
+                    _capture_biome_override_grid(existing, old_nx, old_nz)
+                )
                 # Prefer edited chunk meshes when the user sculpted after splitting.
                 chunk_collection = bpy.data.collections.get(existing.name + "_RobloxChunks")
                 if chunk_collection:
@@ -665,6 +772,15 @@ class RBLX_OT_generate(bpy.types.Operator):
         create_point_float_attribute(mesh, "RBLX_BiomeId", _flat_numeric(biome_fields["biome_ids"]))
         create_point_float_attribute(mesh, "RBLX_Temperature", _flat_numeric(biome_fields["temperature"]))
         create_point_float_attribute(mesh, "RBLX_Moisture", _flat_numeric(biome_fields["moisture"]))
+        override_ids = _resample_biome_grid_nearest(previous_biome_override_grid, n, n)
+        override_strengths = _resample_biome_grid_nearest(previous_biome_override_strength_grid, n, n)
+        if override_ids is None:
+            override_ids = [[0 for _ in range(n)] for _ in range(n)]
+            override_strengths = [[0.0 for _ in range(n)] for _ in range(n)]
+        id_attribute = mesh.attributes.new("RBLX_BiomeOverride", type="INT", domain="POINT")
+        id_attribute.data.foreach_set("value", [int(value) for row in override_ids for value in row])
+        strength_attribute = mesh.attributes.new("RBLX_BiomeOverrideStrength", type="FLOAT", domain="POINT")
+        strength_attribute.data.foreach_set("value", [float(value) for row in override_strengths for value in row])
         create_point_color_attribute(mesh, "RBLX_MaterialPaint", _flat_rgba(paint_colors))
         mesh.color_attributes.active_color = mesh.color_attributes.get("RBLX_MaterialPaint")
         bpy.ops.object.select_all(action="DESELECT")
@@ -709,6 +825,110 @@ class RBLX_OT_export_heightmap(bpy.types.Operator):
         self.report({"INFO"},"16-bit heightmap exported")
         return {"FINISHED"}
 
+
+
+def _collect_manual_cave_descriptors(scene):
+    """Read tagged Blender curves and chamber markers as Roblox-space descriptors."""
+    from mathutils import Vector
+    segments, chambers = [], []
+    for obj in scene.objects:
+        if obj.get("rblxterrain_manual_cave_graph", False):
+            if obj.type != "CURVE":
+                raise ValueError("%s is marked as a cave graph but is not a curve" % obj.name)
+            if any(abs(float(value) - 1.0) > 1e-4 for value in obj.scale):
+                raise ValueError("%s must have unit scale; edit control points instead" % obj.name)
+            radius = float(obj.get("rblxterrain_manual_cave_radius_studs", 0.0))
+            if not math.isfinite(radius) or radius <= 0:
+                raise ValueError("%s has an invalid cave radius" % obj.name)
+            for spline_index, spline in enumerate(obj.data.splines):
+                if spline.type != "POLY":
+                    raise ValueError("%s requires Poly splines for manual cave export" % obj.name)
+                points = [
+                    obj.matrix_world @ Vector((p.co[0], p.co[1], p.co[2]))
+                    for p in spline.points
+                ]
+                for start, end in zip(points, points[1:]):
+                    segments.append({
+                        "start": [float(start.x), float(start.z), float(start.y)],
+                        "end": [float(end.x), float(end.z), float(end.y)],
+                        "radius": radius,
+                        "network": "manual:%s:%d" % (obj.name, spline_index),
+                    })
+        if obj.get("rblxterrain_manual_cave_chamber", False):
+            center = obj.matrix_world.translation
+            radius = float(obj.get("rblxterrain_manual_cave_chamber_radius_studs", 0.0))
+            if not math.isfinite(radius) or radius <= 0:
+                raise ValueError("%s has an invalid cave chamber radius" % obj.name)
+            chambers.append({
+                "center": [float(center.x), float(center.z), float(center.y)],
+                "radius": radius,
+            })
+    if len(segments) > 4096 or len(chambers) > 512:
+        raise ValueError("Manual cave authoring exceeds 4,096 segments or 512 chambers")
+    return segments, chambers
+
+
+class RBLX_OT_add_manual_cave_graph(bpy.types.Operator):
+    bl_idname = "rblx_terrain.add_manual_cave_graph"
+    bl_label = "Add Editable Cave Graph"
+    bl_description = "Create an editable Poly cave tunnel centered below the 3D cursor"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        settings = context.scene.rblx_terrain
+        cursor = context.scene.cursor.location.copy()
+        half = float(settings.manual_cave_length_studs) * 0.5
+        depth = max(8.0, float(settings.manual_cave_radius_studs) * 2.0)
+        curve = bpy.data.curves.new("ManualCaveGraph", type="CURVE")
+        curve.dimensions = "3D"
+        curve.resolution_u = 1
+        curve.bevel_depth = float(settings.manual_cave_radius_studs)
+        curve.bevel_resolution = 2
+        spline = curve.splines.new("POLY")
+        spline.points.add(2)
+        offsets = (
+            (-half, -half * 0.15, -depth),
+            (0.0, 0.0, -depth * 1.15),
+            (half, half * 0.2, -depth),
+        )
+        for point, offset in zip(spline.points, offsets):
+            point.co = (
+                cursor.x + offset[0], cursor.y + offset[1],
+                cursor.z + offset[2], 1.0
+            )
+        obj = bpy.data.objects.new("ManualCaveGraph", curve)
+        context.collection.objects.link(obj)
+        obj["rblxterrain_manual_cave_graph"] = True
+        obj["rblxterrain_manual_cave_radius_studs"] = float(settings.manual_cave_radius_studs)
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
+        self.report({"INFO"}, "Edit the Poly control points to shape the cave path.")
+        return {"FINISHED"}
+
+
+class RBLX_OT_add_manual_cave_chamber(bpy.types.Operator):
+    bl_idname = "rblx_terrain.add_manual_cave_chamber"
+    bl_label = "Add Cave Chamber"
+    bl_description = "Place a spherical cave chamber marker at the 3D cursor"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        radius = float(context.scene.rblx_terrain.manual_cave_radius_studs) * 1.8
+        obj = bpy.data.objects.new("ManualCaveChamber", None)
+        context.collection.objects.link(obj)
+        obj.empty_display_type = "SPHERE"
+        obj.empty_display_size = radius
+        obj.location = context.scene.cursor.location.copy()
+        obj["rblxterrain_manual_cave_chamber"] = True
+        obj["rblxterrain_manual_cave_chamber_radius_studs"] = radius
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
+        self.report({"INFO"}, "Cave chamber marker created at the 3D cursor.")
+        return {"FINISHED"}
+
+
 class RBLX_OT_export_roblox_package(bpy.types.Operator):
     bl_idname = "rblx_terrain.export_roblox_package"
     bl_label = "Export Roblox Terrain Package"
@@ -731,6 +951,8 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
             source = bpy.data.objects.get(s.output_name)
             painted_material_grid = None
             sculpt_delta_grid = None
+            biome_override_grid = None
+            biome_override_strength_grid = None
             if source is not None:
                 if source.type != "MESH":
                     raise ValueError("The configured RBLX terrain object is not a mesh")
@@ -787,20 +1009,28 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                 if paint_grid is None:
                     raise ValueError("No valid material-paint samples were found; regenerate or repair the terrain/chunks")
                 painted_material_grid = paint_color_grid_to_material_names(paint_grid, palette)
+                biome_override_grid, biome_override_strength_grid = _capture_biome_override_grid(
+                    source, samples_x, samples_z
+                )
 
             wm.progress_begin(0.0, 1.0)
             try:
                 def update_progress(value, message):
                     wm.progress_update(float(value))
+                manual_cave_segments, manual_cave_chambers = _collect_manual_cave_descriptors(context.scene)
                 manifest = export_roblox_tiles(
                     cfg, bpy.path.abspath(self.directory), s.tile_size_studs,
                     s.sea_level_y, (bpy.path.abspath(s.palette_file) if s.palette_file else None),
                     update_progress, True, painted_material_grid,
                     sculpt_delta_grid=sculpt_delta_grid,
+                    biome_override_grid=biome_override_grid,
+                    biome_override_strength_grid=biome_override_strength_grid,
                     biome_temperature_offset=s.biome_temperature_offset,
                     biome_moisture_offset=s.biome_moisture_offset,
                     cave_count=s.cave_count,
                     cave_radius_studs=s.cave_radius_studs,
+                    manual_cave_segments=manual_cave_segments,
+                    manual_cave_chambers=manual_cave_chambers,
                     overhang_density=s.overhang_density,
                     overhang_length_studs=s.overhang_length_studs,
                     topsoil_depth_studs=s.topsoil_depth_studs,
@@ -819,7 +1049,18 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     environment_collision_margin_studs=s.environment_collision_margin_studs,
                     environment_ecology_enabled=s.environment_ecology_enabled,
                     environment_ecology_years=s.environment_ecology_years,
+                    environment_soil_fertility=s.environment_soil_fertility,
+                    environment_seasonal_variability=s.environment_seasonal_variability,
+                    environment_fire_return_interval=s.environment_fire_return_interval,
+                    environment_seed_dispersal_enabled=s.environment_seed_dispersal_enabled,
+                    environment_seed_dispersal_probability=s.environment_seed_dispersal_probability,
+                    environment_seed_dispersal_distance=s.environment_seed_dispersal_distance,
+                    environment_seed_dispersal_generations=s.environment_seed_dispersal_generations,
+                    environment_max_seedlings=s.environment_max_seedlings,
                     environment_lod_enabled=s.environment_lod_enabled,
+                    environment_lod_medium_distance=s.environment_lod_medium_distance,
+                    environment_lod_low_distance=s.environment_lod_low_distance,
+                    environment_lod_hysteresis=s.environment_lod_hysteresis,
                 )
                 s.package_directory = self.directory
                 self.report({"INFO"}, "Exported %s Roblox terrain tiles to %s" % (
@@ -899,7 +1140,7 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
             depth = float(source.get("rblxterrain_depth_studs", 0))
             if nx < 2 or nz < 2 or len(source.data.vertices) != nx * nz:
                 raise ValueError("Active mesh is not a supported generated regular heightfield")
-            chunks = plan_grid_chunks(nx, nz, width, depth)
+            chunks = plan_grid_chunks(nx, nz, width, depth, max_chunks=MAX_MESH_CHUNKS)
             collection_name = source.name + "_RobloxChunks"
             collection = bpy.data.collections.get(collection_name)
             if collection is None:
@@ -928,7 +1169,7 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                 mesh.update()
                 for material in source.data.materials:
                     mesh.materials.append(material)
-                for attr_name in ("RBLX_Elevation", "RBLX_BaseElevation", "RBLX_Slope", "RBLX_MaterialPaint"):
+                for attr_name in ("RBLX_Elevation", "RBLX_BaseElevation", "RBLX_Slope", "RBLX_BiomeOverride", "RBLX_BiomeOverrideStrength", "RBLX_MaterialPaint"):
                     indices = [z * nx + x for z in range(z0, z1 + 1) for x in range(x0, x1 + 1)]
                     copy_point_attribute(source.data, mesh, attr_name, indices)
                 paint_attr = mesh.color_attributes.get("RBLX_MaterialPaint")
@@ -994,6 +1235,9 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
         if not chunks:
             self.report({"ERROR"}, "The Roblox chunk collection contains no mesh objects")
             return {"CANCELLED"}
+        if len(chunks) > MAX_MESH_CHUNKS:
+            self.report({"ERROR"}, "Mesh package exceeds the %d-chunk import limit" % MAX_MESH_CHUNKS)
+            return {"CANCELLED"}
 
         try:
             import json
@@ -1018,6 +1262,9 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
             os.makedirs(self.directory, exist_ok=True)
 
             package_chunks = []
+            total_mesh_payload_bytes = 0
+            total_texture_payload_bytes = 0
+            manual_cave_segments, manual_cave_chambers = _collect_manual_cave_descriptors(context.scene)
             expected_index = 0
             for chunk in chunks:
                 index = int(chunk.get("rblxterrain_chunk_index", -1))
@@ -1057,20 +1304,6 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     world_positions.append((float(world.x), float(world.z), float(world.y)))
                 if not all(math.isfinite(value) for position in world_positions for value in position):
                     raise ValueError("%s contains non-finite world-space vertices" % chunk.name)
-                if s.mesh_collision_enabled:
-                    horizontal_tolerance = 0.05
-                    grid_origin_x = world_positions[0][0]
-                    grid_origin_z = world_positions[0][2]
-                    for vertex_index, position in enumerate(world_positions):
-                        local_x = vertex_index % nx
-                        local_z = vertex_index // nx
-                        expected_x = grid_origin_x + width * local_x / (nx - 1)
-                        expected_z = grid_origin_z + depth * local_z / (nz - 1)
-                        if abs(position[0] - expected_x) > horizontal_tolerance or abs(position[2] - expected_z) > horizontal_tolerance:
-                            raise ValueError(
-                                "%s has horizontal vertex displacement; volumetric collision requires an unchanged regular X/Z grid. Use the native voxel route for non-heightfield caves or overhangs."
-                                % chunk.name
-                            )
                 minima = tuple(min(position[axis] for position in world_positions) for axis in range(3))
                 maxima = tuple(max(position[axis] for position in world_positions) for axis in range(3))
                 origin = tuple((minima[axis] + maxima[axis]) * 0.5 for axis in range(3))
@@ -1083,14 +1316,15 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 if paint is not None and (paint.domain != "POINT" or paint.data_type != "FLOAT_COLOR" or len(paint.data) != len(world_positions)):
                     raise ValueError("%s has an invalid RBLX_MaterialPaint attribute" % chunk.name)
                 colors = []
+                material_names = []
                 for vertex_index in range(len(world_positions)):
                     if paint is None:
-                        rgb = fallback_rgb
+                        material_name = fallback_entry["name"]
                     else:
                         color = paint.data[vertex_index].color
                         material_name = nearest_palette_material_name(color, palette)
-                        rgb = palette_rgb[material_name]
-                    colors.append(rgb)
+                    material_names.append(material_name)
+                    colors.append(palette_rgb[material_name])
 
                 chunk_record = {
                     "id": index,
@@ -1101,12 +1335,66 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     "samples_z": nz,
                     "lods": {},
                 }
+                # UVs share one normalized chunk atlas across all render LODs.
+                # The RGBA sidecar is baked from the material-paint field.
+                texture_filename = "%s_Chunk_%04d_Texture.rgba" % (safe_prefix, index)
+                texture_stats = write_texture_rgba(
+                    os.path.join(self.directory, texture_filename), colors, nx, nz
+                )
+                total_texture_payload_bytes += int(texture_stats["bytes"])
+                validate_mesh_package_budgets(
+                    total_mesh_payload_bytes, total_texture_payload_bytes
+                )
+                chunk_record["texture"] = {
+                    "file": texture_filename,
+                    "width": texture_stats["width"],
+                    "height": texture_stats["height"],
+                    "bytes": texture_stats["bytes"],
+                    "format": "RGBA8",
+                    "origin": "top-left",
+                }
+                pbr_maps = bake_pbr_texture_maps(
+                    material_names, nx, nz, world_positions,
+                    material_overrides={
+                        entry["name"]: entry.get("pbr", {})
+                        for entry in palette["materials"]
+                    },
+                )
+                pbr_records = {}
+                for map_name, (map_payload, map_width, map_height) in pbr_maps.items():
+                    map_filename = "%s_Chunk_%04d_%s.rgba" % (
+                        safe_prefix, index, map_name.title()
+                    )
+                    with open(os.path.join(self.directory, map_filename), "wb") as map_stream:
+                        map_stream.write(map_payload)
+                    total_texture_payload_bytes += len(map_payload)
+                    validate_mesh_package_budgets(
+                        total_mesh_payload_bytes, total_texture_payload_bytes
+                    )
+                    pbr_records[map_name] = {
+                        "file": map_filename,
+                        "width": map_width,
+                        "height": map_height,
+                        "bytes": len(map_payload),
+                        "format": "RGBA8",
+                        "origin": "top-left",
+                    }
+                chunk_record["pbr"] = {
+                    "normal_encoding": "Roblox tangent-space RGB; neutral=(127,127,255)",
+                    "maps": pbr_records,
+                }
+                uv_grid = [
+                    (x / float(nx - 1), 1.0 - z / float(nz - 1))
+                    for z in range(nz) for x in range(nx)
+                ]
+                render_vertex_colors = [(255, 255, 255)] * len(colors)
                 lod_specs = ((0, 1, "High"), (1, 2, "Medium"), (2, 4, "Low"))
                 selected_tiers = lod_specs if s.mesh_lod_enabled else lod_specs[:1]
                 for tier, stride, label in selected_tiers:
                     lod = grid_lod_indices(nx, nz, stride)
                     selected_positions = [local_positions[source_index] for source_index in lod["source_indices"]]
-                    selected_colors = [colors[source_index] for source_index in lod["source_indices"]]
+                    selected_colors = [render_vertex_colors[source_index] for source_index in lod["source_indices"]]
+                    selected_uvs = [uv_grid[source_index] for source_index in lod["source_indices"]]
                     if len(lod["triangles"]) > MAX_MESH_TRIANGLES:
                         raise ValueError("%s LOD%d exceeds the %d-triangle limit" % (
                             chunk.name, tier, MAX_MESH_TRIANGLES
@@ -1114,7 +1402,11 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     filename = "%s_Chunk_%04d_LOD%d.meshbin" % (safe_prefix, index, tier)
                     stats = write_mesh_binary(
                         os.path.join(self.directory, filename),
-                        selected_positions, lod["triangles"], selected_colors
+                        selected_positions, lod["triangles"], selected_colors, uvs=selected_uvs
+                    )
+                    total_mesh_payload_bytes += int(stats["bytes"])
+                    validate_mesh_package_budgets(
+                        total_mesh_payload_bytes, total_texture_payload_bytes
                     )
                     chunk_record["lods"][str(tier)] = {
                         "file": filename,
@@ -1126,16 +1418,16 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     }
 
                 if s.mesh_collision_enabled:
-                    top_grid = [
-                        [world_positions[z * nx + x][1] for x in range(nx)]
-                        for z in range(nz)
-                    ]
+                    top_grid, collision_width, collision_depth, collision_center_x, collision_center_z = (
+                        rasterize_displaced_heightfield(world_positions, nx, nz)
+                    )
+                    collision_origin = (collision_center_x, origin[1], collision_center_z)
                     normalized_grid = [
                         [(value - float(s.sea_level_y)) / max(1e-6, float(s.height)) for value in row]
                         for row in top_grid
                     ]
-                    sample_x = width / (nx - 1)
-                    sample_z = depth / (nz - 1)
+                    sample_x = collision_width / (nx - 1)
+                    sample_z = collision_depth / (nz - 1)
                     collision_voxel_size = min(
                         128.0,
                         max(float(s.mesh_collision_voxel_size), sample_x, sample_z),
@@ -1153,12 +1445,27 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                             row.append(min(1.0, math.atan(math.sqrt(gx * gx + gz * gz)) / (math.pi * 0.5)))
                         slope_grid.append(row)
                     geology = build_geology_features(
-                        normalized_grid, slope_grid, width, depth, origin[0], origin[2],
+                        normalized_grid, slope_grid, collision_width, collision_depth,
+                        collision_origin[0], collision_origin[2],
                         float(s.height), sea_level_y=float(s.sea_level_y), seed=int(s.seed),
                         cave_count=int(s.cave_count), cave_radius_studs=float(s.cave_radius_studs),
                         overhang_density=float(s.overhang_density), overhang_length_studs=float(s.overhang_length_studs), pixel_centers=False,
                     )
                     cave_segments = list(geology.get("cave_segments", []))
+                    manual_segments, manual_chambers = clip_manual_cave_features(
+                        manual_cave_segments, manual_cave_chambers,
+                        collision_origin[0] - collision_width * 0.5,
+                        collision_origin[0] + collision_width * 0.5,
+                        collision_origin[2] - collision_depth * 0.5,
+                        collision_origin[2] + collision_depth * 0.5,
+                    )
+                    cave_segments.extend(manual_segments)
+                    cave_chambers = list(geology.get("cave_chambers", [])) + manual_chambers
+                    if len(manual_segments) > 512 or len(manual_chambers) > 128:
+                        raise ValueError(
+                            "%s has too many authored cave features for one mesh chunk; "
+                            "limit each chunk to 512 segments and 128 chambers." % chunk.name
+                        )
                     # Open one vertical entrance from the surface to the first node of each
                     # network. The same signed-volume extraction carves the entrance and tunnels.
                     first_nodes = {}
@@ -1166,8 +1473,8 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                         network = segment.get("network")
                         if network not in first_nodes:
                             first_nodes[network] = segment["start"]
-                    minimum_x = origin[0] - width * 0.5
-                    minimum_z = origin[2] - depth * 0.5
+                    minimum_x = collision_origin[0] - collision_width * 0.5
+                    minimum_z = collision_origin[2] - collision_depth * 0.5
                     for network, start in first_nodes.items():
                         gx = max(0.0, min(nx - 1.0, (float(start[0]) - minimum_x) / sample_x))
                         gz = max(0.0, min(nz - 1.0, (float(start[2]) - minimum_z) / sample_z))
@@ -1185,11 +1492,11 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                                 "network": network,
                             })
                     volume_pieces = build_collision_volume(
-                        top_grid, width, depth, origin,
+                        top_grid, collision_width, collision_depth, collision_origin,
                         bottom_depth_studs=float(s.mesh_collision_bottom_depth),
                         voxel_size_studs=collision_voxel_size,
                         cave_segments=cave_segments,
-                        cave_chambers=geology.get("cave_chambers", []),
+                        cave_chambers=cave_chambers,
                         overhangs=geology.get("overhangs", []),
                     )
                     collision_records = []
@@ -1199,6 +1506,10 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                             os.path.join(self.directory, filename),
                             piece["vertices"], piece["triangles"], piece["colors"]
                         )
+                        total_mesh_payload_bytes += int(stats["bytes"])
+                        validate_mesh_package_budgets(
+                            total_mesh_payload_bytes, total_texture_payload_bytes
+                        )
                         collision_records.append({
                             "file": filename,
                             "piece_index": piece_index,
@@ -1207,10 +1518,13 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                             "bytes": stats["bytes"],
                         })
                     chunk_record["collision"] = {
+                        "width_studs": collision_width,
+                        "depth_studs": collision_depth,
+                        "origin": list(collision_origin),
                         "stride": int(s.mesh_collision_stride),
                         "voxel_size_studs": collision_voxel_size,
                         "bottom_depth_studs": float(s.mesh_collision_bottom_depth),
-                        "caves_enabled": bool(s.cave_count > 0),
+                        "caves_enabled": bool(s.cave_count > 0 or manual_segments or manual_chambers),
                         "representation": "watertight signed-distance terrain volume with carved cave capsules/chambers and unioned cliff shelves",
                         "piece_count": len(collision_records),
                         "pieces": collision_records,
@@ -1219,15 +1533,18 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
 
             package = {
                 "format": "RBLX Terrain Studio Mesh Chunk Package",
-                "format_version": 2,
+                "format_version": 3,
                 "source_name": source.name,
                 "coordinate_system": "Roblox XYZ studs; Blender X/Z/Y mapped to Roblox X/Y/Z",
                 "binary_format": {
                     "magic": "RBLXMESH",
-                    "version": 1,
+                    "version": 2,
                     "header_bytes": 20,
-                    "vertex_record_bytes": 15,
+                    "render_vertex_record_bytes": 23,
+                    "collision_vertex_record_bytes": 15,
                     "triangle_record_bytes": 12,
+                    "render_uv_encoding": "two little-endian float32 values per vertex, normalized 0..1",
+                    "texture_encoding": "RGBA8 top-down; aligned color, normal, roughness and metalness maps, maximum 256 pixels per side",
                     "position_encoding": "little-endian float32 local XYZ",
                     "color_encoding": "sRGB uint8 RGB per vertex",
                     "triangle_encoding": "little-endian uint32 zero-based indices; front faces point toward positive Roblox Y",
@@ -1235,6 +1552,10 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 "limits": {
                     "maximum_triangles_per_mesh": MAX_MESH_TRIANGLES,
                     "maximum_horizontal_side_studs": MAX_MESH_SIDE_STUDS,
+                    "maximum_chunks": MAX_MESH_CHUNKS,
+                    "maximum_collision_pieces_per_chunk": 128,
+                    "maximum_package_bytes": MAX_MESH_PACKAGE_BYTES,
+                    "maximum_texture_bytes": MAX_MESH_PACKAGE_TEXTURE_BYTES,
                 },
                 "lod": {
                     "enabled": bool(s.mesh_lod_enabled),
@@ -1265,11 +1586,23 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     "cast_shadows": bool(s.mesh_cast_shadows),
                     "streaming_model_lod": "Legacy version-1 imports only; version-2 uses custom client camera-distance LOD",
                 },
+                "material_pipeline": {
+                    "model": "palette-driven procedural PBR",
+                    "maps": ["color", "normal", "roughness", "metalness"],
+                    "normal_space": "Roblox tangent-space, U=+world X and V=-world Z",
+                    "custom_palette_overrides": ["roughness", "metalness", "normal_strength"],
+                },
                 "chunk_count": len(package_chunks),
                 "chunks": package_chunks,
             }
+            manifest_payload = json.dumps(package, indent=2, allow_nan=False)
+            validate_mesh_package_budgets(
+                total_mesh_payload_bytes,
+                total_texture_payload_bytes,
+                len(manifest_payload.encode("utf-8")) + 1,
+            )
             with open(os.path.join(self.directory, "MeshPackage.json"), "w", encoding="utf-8") as stream:
-                json.dump(package, stream, indent=2, allow_nan=False)
+                stream.write(manifest_payload)
                 stream.write("\n")
             self.report({"INFO"}, "Exported %d mesh chunks with %s LOD and %s collision to %s" % (
                 len(package_chunks),
@@ -1281,6 +1614,64 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
         except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
             self.report({"ERROR"}, "Roblox mesh export failed: %s" % exc)
             return {"CANCELLED"}
+
+
+
+
+class RBLX_OT_paint_biome_transition(bpy.types.Operator):
+    bl_idname = "rblx_terrain.paint_biome_transition"
+    bl_label = "Paint Biome Transition"
+    bl_description = "Paint a soft-edged biome override centered at the 3D cursor"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        settings = context.scene.rblx_terrain
+        source = bpy.data.objects.get(settings.output_name)
+        if source is None or source.type != "MESH":
+            self.report({"ERROR"}, "Generate terrain before painting biome transitions")
+            return {"CANCELLED"}
+        collection = bpy.data.collections.get(source.name + "_RobloxChunks")
+        objects = [
+            obj for obj in (collection.objects if collection else [source])
+            if obj.type == "MESH"
+        ]
+        target_id = BIOME_IDS[settings.paint_biome]
+        cursor = context.scene.cursor.location
+        radius, strength = float(settings.biome_paint_radius_studs), float(settings.biome_paint_strength)
+        changed = 0
+        for obj in objects:
+            mesh = obj.data
+            id_attr = mesh.attributes.get("RBLX_BiomeOverride")
+            if id_attr is None:
+                id_attr = mesh.attributes.new("RBLX_BiomeOverride", type="INT", domain="POINT")
+            strength_attr = mesh.attributes.get("RBLX_BiomeOverrideStrength")
+            if strength_attr is None:
+                strength_attr = mesh.attributes.new("RBLX_BiomeOverrideStrength", type="FLOAT", domain="POINT")
+            if (id_attr.domain != "POINT" or id_attr.data_type != "INT" or
+                    strength_attr.domain != "POINT" or strength_attr.data_type != "FLOAT" or
+                    len(id_attr.data) != len(mesh.vertices) or
+                    len(strength_attr.data) != len(mesh.vertices)):
+                self.report({"ERROR"}, "%s has incompatible biome override attributes" % obj.name)
+                return {"CANCELLED"}
+            for index, vertex in enumerate(mesh.vertices):
+                world = obj.matrix_world @ vertex.co
+                distance = math.hypot(float(world.x) - float(cursor.x), float(world.y) - float(cursor.y))
+                if distance > radius:
+                    continue
+                t = max(0.0, 1.0 - distance / radius)
+                stroke = min(1.0, strength * t * t * (3.0 - 2.0 * t))
+                if stroke <= 0.0:
+                    continue
+                old = max(0.0, min(1.0, float(strength_attr.data[index].value)))
+                if stroke >= old:
+                    id_attr.data[index].value = target_id
+                strength_attr.data[index].value = old + (1.0 - old) * stroke
+                changed += 1
+        if changed == 0:
+            self.report({"WARNING"}, "Move the 3D cursor over the terrain and retry")
+            return {"CANCELLED"}
+        self.report({"INFO"}, "Painted %d samples with a deterministic noisy transition edge." % changed)
+        return {"FINISHED"}
 
 
 class RBLX_OT_preflight(bpy.types.Operator):
@@ -1356,4 +1747,4 @@ class RBLX_OT_preflight(bpy.types.Operator):
 from .preview_ops import CLASSES as PREVIEW_CLASSES
 from .shaping_ops import CLASSES as SHAPING_CLASSES
 
-CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight) + PREVIEW_CLASSES + SHAPING_CLASSES
+CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight, RBLX_OT_add_manual_cave_graph, RBLX_OT_add_manual_cave_chamber, RBLX_OT_paint_biome_transition) + PREVIEW_CLASSES + SHAPING_CLASSES

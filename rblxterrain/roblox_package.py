@@ -9,10 +9,14 @@ from .engine import generate_heightfield, apply_hydraulic_erosion, apply_thermal
 from .hydrology import apply_river_carving
 from .materials import load_palette
 from .biomes import build_biome_fields
-from .caves import build_geology_features, add_tile_boundary_cave_connections
+from .caves import (
+    build_geology_features, add_tile_boundary_cave_connections,
+    clip_manual_cave_features, validate_voxel_geology_limits,
+)
 from .strata import build_strata_profiles
 from .environment import (
-    ENVIRONMENT_HALO_PIXELS, build_environment_manifest, asset_catalog_manifest
+    ENVIRONMENT_HALO_PIXELS, MAX_ENVIRONMENT_INSTANCES_PER_TILE,
+    build_environment_manifest, asset_catalog_manifest
 )
 from .export import (
     write_heightmap_png, write_heightmap_png_8bit, write_material_colormap_from_fields,
@@ -255,10 +259,12 @@ def write_orientation_test(output_dir, palette):
 def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_level_y=0.0,
                         palette_path=None, progress=None, include_orientation_test=True,
                         painted_material_grid=None, sculpt_delta_grid=None,
+                        biome_override_grid=None, biome_override_strength_grid=None,
                         biome_temperature_offset=0.0, biome_moisture_offset=0.0,
                         cave_count=2, cave_radius_studs=12.0, overhang_density=0.22,
                         overhang_length_studs=48.0, topsoil_depth_studs=8.0,
                         subsoil_depth_studs=32.0,
+                        manual_cave_segments=None, manual_cave_chambers=None,
                         environment_enabled=True,
                         tree_density=0.12, rock_density=0.055,
                         vegetation_density=0.012,
@@ -269,7 +275,17 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                         environment_collision_enabled=True,
                         environment_collision_margin_studs=1.0,
                         environment_ecology_enabled=True, environment_ecology_years=30,
-                        environment_lod_enabled=True):
+                        environment_soil_fertility=0.68, environment_seasonal_variability=0.35,
+                        environment_fire_return_interval=60.0,
+                        environment_seed_dispersal_enabled=True,
+                        environment_seed_dispersal_probability=0.32,
+                        environment_seed_dispersal_distance=48.0,
+                        environment_seed_dispersal_generations=3,
+                        environment_max_seedlings=5000,
+                        environment_lod_enabled=True,
+                        environment_lod_medium_distance=320.0,
+                        environment_lod_low_distance=900.0,
+                        environment_lod_hysteresis=40.0):
     """Generate a tiled, fixed-scale, 4-stud-per-pixel Roblox import package.
 
     cfg.width/depth describe the full map; cfg.origin_x/origin_y are its world-space
@@ -282,6 +298,11 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         raise ValueError("Vertical terrain range must be a positive finite value")
     if cfg.width > MAX_TILE_STUDS * 256 or cfg.depth > MAX_TILE_STUDS * 256:
         raise ValueError("Requested world exceeds supported tiling bounds")
+    if not 1 <= int(environment_max_instances_per_tile) <= MAX_ENVIRONMENT_INSTANCES_PER_TILE:
+        raise ValueError(
+            "Maximum environment placements per tile must be from 1 to %d"
+            % MAX_ENVIRONMENT_INSTANCES_PER_TILE
+        )
     palette = load_palette(palette_path)
     os.makedirs(output_dir, exist_ok=True)
     world_min_x = cfg.origin_x - cfg.width * 0.5
@@ -373,6 +394,38 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
             slope = _crop_halo(slope_halo, halo_padding_pixels)
             # Compute climate on the same expanded halo used for collision and
             # ecology so neighboring partitions see the same biome fields.
+            tile_biome_override, tile_biome_strength = None, None
+            if biome_override_grid is not None:
+                source_rows = len(biome_override_grid)
+                source_columns = len(biome_override_grid[0]) if source_rows else 0
+                if (source_rows < 2 or source_columns < 2 or
+                        any(len(row) != source_columns for row in biome_override_grid) or
+                        (biome_override_strength_grid is not None and (
+                            len(biome_override_strength_grid) != source_rows or
+                            any(len(row) != source_columns for row in biome_override_strength_grid)
+                        ))):
+                    raise ValueError("Biome override fields must be matching rectangular grids")
+                tile_biome_override, tile_biome_strength = [], []
+                halo_width = tile_width + 2 * halo_margin_studs
+                halo_depth = tile_depth + 2 * halo_margin_studs
+                for sample_z in range(len(halo_grid)):
+                    world_z = center_z - halo_depth * 0.5 + (sample_z + 0.5) * halo_depth / len(halo_grid)
+                    source_z = max(0, min(source_rows - 1, int(round(
+                        (world_z - world_min_z) / float(cfg.depth) * (source_rows - 1)
+                    ))))
+                    id_row, strength_row = [], []
+                    for sample_x in range(len(halo_grid[0])):
+                        world_x = center_x - halo_width * 0.5 + (sample_x + 0.5) * halo_width / len(halo_grid[0])
+                        source_x = max(0, min(source_columns - 1, int(round(
+                            (world_x - world_min_x) / float(cfg.width) * (source_columns - 1)
+                        ))))
+                        id_row.append(int(biome_override_grid[source_z][source_x]))
+                        strength_row.append(
+                            1.0 if biome_override_strength_grid is None
+                            else float(biome_override_strength_grid[source_z][source_x])
+                        )
+                    tile_biome_override.append(id_row)
+                    tile_biome_strength.append(strength_row)
             biome_halo_fields = build_biome_fields(
                 halo_grid, slope_halo, seed=cfg.seed, world_span=cfg.world_span,
                 origin_x=center_x, origin_z=center_z,
@@ -381,6 +434,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 climate_profile=cfg.biome,
                 temperature_offset=biome_temperature_offset,
                 moisture_offset=biome_moisture_offset,
+                biome_override_grid=tile_biome_override,
+                biome_override_strength_grid=tile_biome_strength,
                 pixel_centers=True, palette=palette,
             )
             biome_fields = {
@@ -412,7 +467,18 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                     collision_margin_studs=environment_collision_margin_studs,
                     ecology_enabled=environment_ecology_enabled,
                     ecology_years=environment_ecology_years,
+                    soil_fertility=environment_soil_fertility,
+                    seasonal_climate_variability=environment_seasonal_variability,
+                    fire_return_interval_years=environment_fire_return_interval,
+                    seed_dispersal_enabled=environment_seed_dispersal_enabled,
+                    seed_dispersal_probability=environment_seed_dispersal_probability,
+                    seed_dispersal_distance_studs=environment_seed_dispersal_distance,
+                    seed_dispersal_generations=environment_seed_dispersal_generations,
+                    max_seedlings_per_tile=environment_max_seedlings,
                     lod_enabled=environment_lod_enabled,
+                    lod_medium_distance_studs=environment_lod_medium_distance,
+                    lod_low_distance_studs=environment_lod_low_distance,
+                    lod_hysteresis_studs=environment_lod_hysteresis,
                     interaction_buffer_studs=64.0,
                 )
                 environment["tile"]["name"] = tile_name
@@ -434,6 +500,22 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 connect_south=row > 0, connect_north=row < rows - 1,
                 sample_spacing=STUDS_PER_PIXEL,
             )
+            tile_manual_segments, tile_manual_chambers = clip_manual_cave_features(
+                manual_cave_segments or [], manual_cave_chambers or [],
+                tile_x0, tile_x0 + tile_width, tile_z0, tile_z0 + tile_depth,
+            )
+            if len(tile_manual_segments) > 512 or len(tile_manual_chambers) > 128:
+                raise ValueError(
+                    "%s contains more than 512 manual cave segments or 128 chambers; "
+                    "split the authored graph or export fewer tiles at once." % tile_name
+                )
+            geology["cave_segments"].extend(tile_manual_segments)
+            geology["cave_chambers"].extend(tile_manual_chambers)
+            validate_voxel_geology_limits(geology, tile_name)
+            geology["manual_authoring"] = {
+                "segment_count": len(tile_manual_segments),
+                "chamber_count": len(tile_manual_chambers),
+            }
             geology["biome_id_map"] = {
                 str(value): name for value, name in biome_fields["biome_names"].items()
             }

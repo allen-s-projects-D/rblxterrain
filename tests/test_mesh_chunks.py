@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 import unittest
-from rblxterrain.mesh_chunks import plan_grid_chunks, preflight_mesh_metrics, MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS
+from rblxterrain.mesh_chunks import plan_grid_chunks, preflight_mesh_metrics, MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MAX_MESH_CHUNKS
 
 class MeshChunkTests(unittest.TestCase):
     def test_large_36k_heightfield_is_partitioned_under_studio_mesh_limits(self):
@@ -44,6 +44,14 @@ class MeshChunkTests(unittest.TestCase):
         )
         self.assertTrue(report["valid"])
         self.assertFalse(report["errors"])
+
+    def test_planner_rejects_more_than_supported_chunk_count(self):
+        with self.assertRaisesRegex(ValueError, "supported package limit"):
+            plan_grid_chunks(
+                130, 130, 8192.0, 8192.0,
+                max_side_studs=256.0,
+                max_chunks=4,
+            )
 
 if __name__ == "__main__":
     unittest.main()

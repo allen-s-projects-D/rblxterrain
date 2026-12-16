@@ -137,3 +137,305 @@ def apply_river_carving(grid, strength=0.035, threshold_ratio=0.002, bank_width=
         for x in range(width):
             grid[y][x] = max(0.0, float(grid[y][x]) - carve[y][x])
     return grid
+
+
+
+STUDS_TO_METERS = 0.28
+MAX_SURFACE_HYDROLOGY_STEPS = 2048
+MAX_SURFACE_HYDROLOGY_CELL_STEPS = 4000000
+
+
+def simulate_2d_surface_hydrology(
+    grid,
+    spacing_x_studs,
+    spacing_z_studs,
+    rainfall_mm_per_hour=25.0,
+    infiltration_mm_per_hour=2.0,
+    duration_seconds=300.0,
+    time_step_seconds=15.0,
+    manning_roughness=0.035,
+    sediment_capacity=0.15,
+    erosion_rate_mm_per_hour=2.0,
+    deposition_rate_mm_per_hour=2.0,
+    open_boundary=True,
+    outlet_elevation_studs=None,
+):
+    """Simulate 2D rainfall-runoff, overland flow and sediment exchange.
+
+    The model uses a conservative finite-volume water balance over the complete
+    rectangular heightfield. Surface gradients drive four-neighbour shallow
+    overland flow using the Manning wide-channel approximation. Sediment moves
+    with water fluxes; capacity-limited erosion and deposition modify the bed.
+
+    Elevation and horizontal spacing use Blender/Roblox studs; water depth and
+    sediment solid volume use SI metres and cubic metres. One stud is 0.28 m.
+    This is an explicit authoring-scale surface-flow model, not a full
+    Navier-Stokes solver or a calibrated watershed forecast.
+    """
+    rows = len(grid)
+    columns = len(grid[0]) if rows else 0
+    if rows < 3 or columns < 3 or any(len(row) != columns for row in grid):
+        raise ValueError("2D surface hydrology requires a rectangular heightfield of at least 3 x 3")
+    if rows * columns > MAX_SURFACE_HYDROLOGY_CELL_STEPS:
+        raise ValueError("Heightfield exceeds the 2D hydrology cell budget; select fewer tiles or lower resolution")
+    elevations = [[float(value) for value in row] for row in grid]
+    if not all(math.isfinite(value) for row in elevations for value in row):
+        raise ValueError("2D hydrology heightfield contains non-finite elevations")
+
+    spacing_x = float(spacing_x_studs) * STUDS_TO_METERS
+    spacing_z = float(spacing_z_studs) * STUDS_TO_METERS
+    rainfall = float(rainfall_mm_per_hour)
+    infiltration = float(infiltration_mm_per_hour)
+    duration = float(duration_seconds)
+    maximum_dt = float(time_step_seconds)
+    roughness = float(manning_roughness)
+    capacity_factor = float(sediment_capacity)
+    erosion_rate = float(erosion_rate_mm_per_hour) / 1000.0
+    deposition_rate = float(deposition_rate_mm_per_hour) / 1000.0
+    numeric = (
+        spacing_x, spacing_z, rainfall, infiltration, duration, maximum_dt,
+        roughness, capacity_factor, erosion_rate, deposition_rate,
+    )
+    if not all(math.isfinite(value) for value in numeric):
+        raise ValueError("2D hydrology parameters must be finite")
+    if spacing_x <= 0.0 or spacing_z <= 0.0:
+        raise ValueError("2D hydrology sample spacing must be positive")
+    if rainfall < 0.0 or infiltration < 0.0 or duration <= 0.0 or maximum_dt <= 0.0:
+        raise ValueError("Rainfall and infiltration cannot be negative; duration and time step must be positive")
+    if not 0.005 <= roughness <= 0.2:
+        raise ValueError("Manning roughness must be in the range 0.005 to 0.2")
+    if not 0.0 <= capacity_factor <= 2.0 or erosion_rate < 0.0 or deposition_rate < 0.0:
+        raise ValueError("Sediment capacity must be in [0, 2] and erosion/deposition rates cannot be negative")
+    steps = int(math.ceil(duration / maximum_dt))
+    if steps < 1 or steps > MAX_SURFACE_HYDROLOGY_STEPS:
+        raise ValueError("2D hydrology requires 1 to %d time steps" % MAX_SURFACE_HYDROLOGY_STEPS)
+    if rows * columns * steps > MAX_SURFACE_HYDROLOGY_CELL_STEPS:
+        raise ValueError(
+            "2D hydrology exceeds its %d cell-step budget; increase the time step or reduce duration/resolution"
+            % MAX_SURFACE_HYDROLOGY_CELL_STEPS
+        )
+
+    cell_area = spacing_x * spacing_z
+    cell_width_x = spacing_z
+    cell_width_z = spacing_x
+    water = [[0.0] * columns for _ in range(rows)]
+    sediment = [[0.0] * columns for _ in range(rows)]
+    outlet_level = (
+        min(value for row in elevations for value in row) * STUDS_TO_METERS
+        if outlet_elevation_studs is None
+        else float(outlet_elevation_studs) * STUDS_TO_METERS
+    )
+    if not math.isfinite(outlet_level):
+        raise ValueError("Outlet elevation must be finite")
+
+    rain_rate = rainfall / 1000.0 / 3600.0
+    infiltration_rate = infiltration / 1000.0 / 3600.0
+    total_input = 0.0
+    total_infiltrated = 0.0
+    total_outlet = 0.0
+    total_eroded = 0.0
+    total_deposited = 0.0
+    total_sediment_exported = 0.0
+    maximum_depth = 0.0
+    flowed_cells = set()
+    changed_cells = set()
+    remaining_time = duration
+
+    for _step in range(steps):
+        dt = min(maximum_dt, remaining_time)
+        remaining_time = max(0.0, remaining_time - dt)
+        for z in range(rows):
+            for x in range(columns):
+                added = rain_rate * cell_area * dt
+                water[z][x] += added
+                total_input += added
+                removed = min(water[z][x], infiltration_rate * cell_area * dt)
+                water[z][x] -= removed
+                total_infiltrated += removed
+                maximum_depth = max(maximum_depth, water[z][x] / cell_area)
+
+        surface = [
+            [
+                elevations[z][x] * STUDS_TO_METERS + water[z][x] / cell_area
+                for x in range(columns)
+            ]
+            for z in range(rows)
+        ]
+        fluxes = []
+        fluxes_by_source = {}
+        requested_outflow = [[0.0] * columns for _ in range(rows)]
+        max_local_slope = [[0.0] * columns for _ in range(rows)]
+
+        def add_flux(source_z, source_x, target_z, target_x, edge_length, edge_width, slope):
+            depth = water[source_z][source_x] / cell_area
+            if depth <= 1.0e-8 or slope <= 1.0e-10:
+                return
+            velocity = (1.0 / roughness) * (depth ** (2.0 / 3.0)) * math.sqrt(slope)
+            volume = velocity * depth * edge_width * dt
+            if volume <= 1.0e-14:
+                return
+            fluxes.append((source_z, source_x, target_z, target_x, volume))
+            fluxes_by_source.setdefault((source_z, source_x), []).append(
+                (target_z, target_x, volume)
+            )
+            requested_outflow[source_z][source_x] += volume
+            max_local_slope[source_z][source_x] = max(
+                max_local_slope[source_z][source_x], slope
+            )
+            flowed_cells.add((source_z, source_x))
+
+        # Each internal east/south face is processed once and directed from
+        # higher water surface to lower water surface.
+        for z in range(rows):
+            for x in range(columns):
+                for dz, dx, edge_length, edge_width in (
+                    (0, 1, spacing_x, cell_width_x),
+                    (1, 0, spacing_z, cell_width_z),
+                ):
+                    nz, nx = z + dz, x + dx
+                    if nz >= rows or nx >= columns:
+                        continue
+                    difference = surface[z][x] - surface[nz][nx]
+                    if abs(difference) <= 1.0e-12:
+                        continue
+                    if difference > 0.0:
+                        add_flux(z, x, nz, nx, edge_length, edge_width, difference / edge_length)
+                    else:
+                        add_flux(nz, nx, z, x, edge_length, edge_width, -difference / edge_length)
+
+        # Open borders discharge toward a fixed exterior stage. Closed borders
+        # retain all water and are useful for basin-fill studies.
+        if open_boundary:
+            for z in range(rows):
+                for x in range(columns):
+                    boundary_faces = []
+                    if x == 0:
+                        boundary_faces.append((spacing_x * 0.5, cell_width_x))
+                    if x == columns - 1:
+                        boundary_faces.append((spacing_x * 0.5, cell_width_x))
+                    if z == 0:
+                        boundary_faces.append((spacing_z * 0.5, cell_width_z))
+                    if z == rows - 1:
+                        boundary_faces.append((spacing_z * 0.5, cell_width_z))
+                    for edge_length, edge_width in boundary_faces:
+                        difference = surface[z][x] - outlet_level
+                        if difference > 1.0e-12:
+                            add_flux(z, x, -1, -1, edge_length, edge_width, difference / edge_length)
+
+        # Limit total outgoing face flux per cell to available water. Incoming
+        # flux is intentionally applied next step, keeping the update stable.
+        incoming_water = [[0.0] * columns for _ in range(rows)]
+        outgoing_water = [[0.0] * columns for _ in range(rows)]
+        outlet_step = 0.0
+        for z, x, tz, tx, requested in fluxes:
+            available = water[z][x]
+            total_requested = requested_outflow[z][x]
+            scale = min(1.0, available / total_requested) if total_requested > 0 else 0.0
+            volume = requested * scale
+            outgoing_water[z][x] += volume
+            if tz < 0:
+                outlet_step += volume
+            else:
+                incoming_water[tz][tx] += volume
+        next_water = [[0.0] * columns for _ in range(rows)]
+        for z in range(rows):
+            for x in range(columns):
+                next_water[z][x] = max(
+                    0.0, water[z][x] - outgoing_water[z][x] + incoming_water[z][x]
+                )
+        water = next_water
+        total_outlet += outlet_step
+
+        # Soil is represented as mobile solid volume. Erosion/deposition update
+        # both the terrain elevation and the sediment ledger in the same cell.
+        sediment_after_exchange = [[sediment[z][x] for x in range(columns)] for z in range(rows)]
+        for z in range(rows):
+            for x in range(columns):
+                outflow = outgoing_water[z][x]
+                load = sediment[z][x]
+                slope = max_local_slope[z][x]
+                capacity = capacity_factor * outflow * math.sqrt(max(slope, 0.0))
+                if outflow > 0.0 and load < capacity and erosion_rate > 0.0:
+                    amount = min(
+                        capacity - load,
+                        erosion_rate * dt / 3600.0 * cell_area,
+                    )
+                    if amount > 0.0:
+                        elevations[z][x] -= amount / cell_area / STUDS_TO_METERS
+                        load += amount
+                        total_eroded += amount
+                        changed_cells.add((z, x))
+                elif load > capacity and deposition_rate > 0.0:
+                    amount = min(
+                        load - capacity,
+                        deposition_rate * dt / 3600.0 * cell_area,
+                    )
+                    if amount > 0.0:
+                        elevations[z][x] += amount / cell_area / STUDS_TO_METERS
+                        load -= amount
+                        total_deposited += amount
+                        changed_cells.add((z, x))
+                sediment_after_exchange[z][x] = max(0.0, load)
+
+        next_sediment = [[0.0] * columns for _ in range(rows)]
+        for z in range(rows):
+            for x in range(columns):
+                available_water = water[z][x] + outgoing_water[z][x] - incoming_water[z][x]
+                # Reconstruct the donor's pre-flux water depth. Sediment is
+                # advected in proportion to that donor's outgoing water volume.
+                outgoing = outgoing_water[z][x]
+                if outgoing <= 0.0 or available_water <= 1.0e-14:
+                    next_sediment[z][x] += sediment_after_exchange[z][x]
+                    continue
+                fraction = min(1.0, outgoing / available_water)
+                mobile = sediment_after_exchange[z][x] * fraction
+                next_sediment[z][x] += sediment_after_exchange[z][x] - mobile
+                total_requested = requested_outflow[z][x]
+                if total_requested <= 0.0:
+                    continue
+                scale = min(
+                    1.0,
+                    (water[z][x] + outgoing_water[z][x] - incoming_water[z][x]) /
+                    total_requested
+                )
+                for target_z, target_x, requested in fluxes_by_source.get((z, x), ()):
+                    volume_fraction = requested * scale / outgoing
+                    transported = mobile * volume_fraction
+                    if target_z < 0:
+                        total_sediment_exported += transported
+                    else:
+                        next_sediment[target_z][target_x] += transported
+        sediment = next_sediment
+
+    for z in range(rows):
+        for x in range(columns):
+            grid[z][x] = elevations[z][x]
+    water_stored = sum(sum(row) for row in water)
+    sediment_stored = sum(sum(row) for row in sediment)
+    water_balance = total_input - total_infiltrated - total_outlet - water_stored
+    sediment_balance = total_eroded - total_deposited - total_sediment_exported - sediment_stored
+    tolerance = max(1.0e-8, total_input * 1.0e-8)
+    if abs(water_balance) > tolerance:
+        raise RuntimeError("2D hydrology water balance failed by %.12g m³" % water_balance)
+    sediment_tolerance = max(1.0e-8, total_eroded * 1.0e-8)
+    if abs(sediment_balance) > sediment_tolerance:
+        raise RuntimeError("2D hydrology sediment balance failed by %.12g m³" % sediment_balance)
+    return {
+        "steps": steps,
+        "cell_count": rows * columns,
+        "duration_seconds": duration,
+        "water_input_m3": total_input,
+        "water_infiltrated_m3": total_infiltrated,
+        "water_outlet_m3": total_outlet,
+        "water_stored_m3": water_stored,
+        "water_balance_error_m3": water_balance,
+        "sediment_eroded_m3": total_eroded,
+        "sediment_deposited_m3": total_deposited,
+        "sediment_exported_m3": total_sediment_exported,
+        "sediment_stored_m3": sediment_stored,
+        "sediment_balance_error_m3": sediment_balance,
+        "maximum_water_depth_m": maximum_depth,
+        "flowed_cell_count": len(flowed_cells),
+        "eroded_or_deposited_cell_count": len(changed_cells),
+        "open_boundary": bool(open_boundary),
+    }

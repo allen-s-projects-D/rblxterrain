@@ -135,6 +135,8 @@ def build_biome_fields(
     water_threshold=0.015,
     pixel_centers=False,
     palette=None,
+    biome_override_grid=None,
+    biome_override_strength_grid=None,
 ):
     """Return temperature, moisture, biome IDs/names and surface material keys.
 
@@ -148,6 +150,25 @@ def build_biome_fields(
         raise ValueError("Biome classification needs matching grids of at least 2x2")
     if any(len(row) != columns for row in height_grid) or any(len(row) != columns for row in slope_grid):
         raise ValueError("Biome elevation and slope fields must be rectangular and equal-sized")
+    if biome_override_grid is not None:
+        if (len(biome_override_grid) != rows or
+                any(len(row) != columns for row in biome_override_grid)):
+            raise ValueError("Biome override grids must match the terrain grid dimensions")
+        for row in biome_override_grid:
+            for value in row:
+                numeric = float(value)
+                if (not math.isfinite(numeric) or not numeric.is_integer() or
+                        numeric < 0 or numeric > max(BIOME_NAMES)):
+                    raise ValueError("Biome overrides contain invalid IDs")
+        if biome_override_strength_grid is not None:
+            if (len(biome_override_strength_grid) != rows or
+                    any(len(row) != columns for row in biome_override_strength_grid)):
+                raise ValueError("Biome override strength grids must match the terrain grid dimensions")
+            for row in biome_override_strength_grid:
+                for value in row:
+                    numeric = float(value)
+                    if not math.isfinite(numeric) or not 0.0 <= numeric <= 1.0:
+                        raise ValueError("Biome override strengths must be between zero and one")
     world_span = float(world_span)
     width_studs = float(width_studs if width_studs is not None else world_span)
     depth_studs = float(depth_studs if depth_studs is not None else world_span)
@@ -214,6 +235,31 @@ def build_biome_fields(
         if volcanic_mask:
             ids[heights > float(rules.get("water_below", water_threshold))] = BIOME_IDS["VOLCANIC"]
         ids[heights <= float(rules.get("water_below", water_threshold))] = BIOME_IDS["COASTAL"]
+        if biome_override_grid is not None:
+            overrides = np.asarray(biome_override_grid, dtype=np.int16)
+            strengths = (
+                np.ones((rows, columns), dtype=np.float64)
+                if biome_override_strength_grid is None
+                else np.asarray(biome_override_strength_grid, dtype=np.float64)
+            )
+            if overrides.shape != (rows, columns) or strengths.shape != (rows, columns):
+                raise ValueError("Biome override grids must match the terrain grid dimensions")
+            if (not np.isfinite(strengths).all() or np.any(strengths < 0.0) or
+                    np.any(strengths > 1.0) or np.any(overrides < 0) or
+                    np.any(overrides > max(BIOME_NAMES))):
+                raise ValueError("Biome overrides contain invalid IDs or strengths")
+            transition_noise = np.clip(
+                0.5 + 0.5 * _np_fbm(
+                    x_world[None, :] / 160.0 + 19.1,
+                    z_world[:, None] / 160.0 - 7.3,
+                    int(seed) + 12011, np, 3
+                ), 0.0, 1.0
+            )
+            override_mask = (
+                (overrides > 0) & (strengths >= transition_noise) &
+                (ids != BIOME_IDS["COASTAL"])
+            )
+            ids[override_mask] = overrides[override_mask]
 
         fallback = (
             "Ground" if "Ground" in available else
@@ -273,6 +319,44 @@ def build_biome_fields(
                 biome_id, _, material = _classify_scalar(
                     elevation, slope, temperature, moisture, climate, scalar_rules, available
                 )
+                if biome_override_grid is not None:
+                    if (len(biome_override_grid) != rows or len(biome_override_grid[y]) != columns):
+                        raise ValueError("Biome override grids must match the terrain grid dimensions")
+                    strength = 1.0 if biome_override_strength_grid is None else float(biome_override_strength_grid[y][x])
+                    override_id = int(biome_override_grid[y][x])
+                    if (override_id < 0 or override_id > max(BIOME_NAMES) or
+                            not math.isfinite(strength) or strength < 0.0 or strength > 1.0):
+                        raise ValueError("Biome overrides contain invalid IDs or strengths")
+                    transition_noise = 0.5 + 0.5 * fbm(
+                        world_x / 160.0 + 19.1, world_z / 160.0 - 7.3,
+                        int(seed) + 12011, 3
+                    )
+                    if override_id > 0 and strength >= transition_noise and biome_id != BIOME_IDS["COASTAL"]:
+                        biome_id = override_id
+                        material = {
+                            BIOME_IDS["GRASSLAND"]: "Grass",
+                            BIOME_IDS["TEMPERATE_FOREST"]: "LeafyGrass",
+                            BIOME_IDS["TROPICAL_FOREST"]: "LeafyGrass",
+                            BIOME_IDS["WETLAND"]: "Mud",
+                            BIOME_IDS["DESERT"]: "Sand",
+                            BIOME_IDS["ALPINE"]: "Snow",
+                            BIOME_IDS["TUNDRA"]: "Ground",
+                            BIOME_IDS["VOLCANIC"]: "Basalt",
+                        }.get(override_id, "Ground")
+                        if (
+                            (temperature < 0.18 and elevation > 0.48 and
+                             override_id != BIOME_IDS["VOLCANIC"]) or
+                            (override_id == BIOME_IDS["TUNDRA"] and
+                             (elevation >= 0.56 or temperature < 0.16))
+                        ):
+                            material = "Snow"
+                        if (slope >= float(rules.get("rock_slope_above", 0.56)) and
+                                override_id not in (BIOME_IDS["COASTAL"], BIOME_IDS["VOLCANIC"])):
+                            material = "Rock"
+                        if elevation <= float(rules.get("water_below", water_threshold)):
+                            material = "Water"
+                        if material not in available:
+                            material = "Ground" if "Ground" in available else "Grass"
                 temperature_row.append(temperature)
                 moisture_row.append(moisture)
                 id_row.append(biome_id)

@@ -1,6 +1,6 @@
 # Environmental generation and Roblox asset manifests
 
-Milestone 4.1 expands surface scatter into a deterministic, interaction-aware environmental pipeline. Blender exports placement and ecological metadata; the Roblox Studio companion resolves those records to developer assets or generates a replaceable primitive starter library.
+Environmental scattering uses deterministic world-anchored placement, interaction-aware collision filtering and an offline ecological succession model. Blender exports placement and ecological metadata; the Studio companion resolves those records to developer-authored templates or generates replaceable parametric reference assets.
 
 ## Blender controls
 
@@ -11,59 +11,61 @@ In RBLX Terrain → Environmental Generation, enable Generate Environmental Inst
 | Tree / Rock / Ground Vegetation Density | Candidate probability multiplier, then weighted by biome and slope. |
 | Category Scatter Spacing | World-space candidate lattice spacing for that category. |
 | Minimum / Maximum Instance Scale | Seeded uniform scale range before simulated growth. |
-| Maximum Instances per Tile | Deterministic per-tile output budget; zero disables it. |
+| Maximum Instances per Tile | Hard deterministic per-tile output budget from 1 to 50,000 placements. |
 | Avoid Environment Collisions | Applies deterministic footprint exclusion before output. |
 | Collision Clearance | Extra separation between estimated circular footprints. |
-| Simulate Ecological Growth | Enables deterministic age, maturity, competition, shade and survival calculations. |
+| Simulate Ecological Growth | Enables deterministic age, maturity, soil/moisture suitability, drought/fire disturbance, competition, shade, seed dispersal and survival calculations. |
 | Ecological Age | Maximum age-cohort range in simulated years (0–300). |
-| Use Roblox Model LOD | Requests native Model SLIM and MeshPart automatic render fidelity when placing assets. |
+| Use Environment LOD | Off by default. When enabled, uses custom client-side LOD for templates that provide all three LOD groups; other templates use native Model SLIM and MeshPart automatic fidelity. When disabled, imported clones keep only LOD0 and use native SLIM/Automatic where supported. |
+| Environment LOD Medium / Low Distance | Camera-distance thresholds for switching from LOD0 to LOD1 and LOD1 to LOD2. |
+| Environment LOD Hysteresis | Distance buffer to prevent rapid tier flicker at thresholds. |
 
 Density is not a percent of land area. Candidates must pass biome suitability, surface-slope and above-water checks. Category lattices are anchored to absolute world coordinates and modulated by broad deterministic cluster noise.
 
 ## Collision-aware placement
 
-Every asset catalog entry has an estimated horizontal collision radius. The exporter multiplies this by candidate scale, compares nearby footprints in a spatial hash, and keeps deterministic priority winners when circles overlap plus the configured clearance. The process runs in a 64-stud neighborhood around the tile, then clips accepted results to that tile's half-open bounds. The exporter samples an 80-stud halo (20 terrain pixels) so collision and ecology decisions near tile edges see the same neighbors when the same region is exported using different tile sizes.
+Every asset catalog entry has an estimated local X/Z footprint using half-width and half-depth values. The exporter scales these dimensions, rotates the oriented rectangle by candidate yaw, and uses a four-axis separating-axis test to keep deterministic priority winners when footprints overlap plus the configured clearance. The legacy collision radius is still emitted for downstream compatibility and diagnostics. A dynamic spatial-hash query range is derived from each footprint's diagonal radius, rather than assuming one fixed search radius. The manifest's legacy collision radius and rectangular half-extents are exported at final post-ecology instance scale; overlap rejection itself uses the larger pre-growth dimensions conservatively. The process runs in a 64-stud neighborhood around the tile, then clips accepted results to that tile's half-open bounds. The exporter samples an 80-stud halo (20 terrain pixels) so collision and ecology decisions near tile edges see the same neighbors when the same region is exported using different tile sizes.
 
-Collision radii are conservative authoring estimates, not exact Roblox bounding-box or physics queries. Developers should adjust catalog radii to match custom asset footprints. The filter cannot detect overhang, vertical intersections, underground geometry or arbitrary model-part intersections; those are outside this 2D surface scatter model.
+Exported footprint dimensions are scaled to the final post-ecology instance scale, while overlap filtering uses conservative pre-growth dimensions so size reduction cannot create new overlaps. Footprint dimensions remain conservative asset-catalog estimates, not exact Roblox bounding-box or physics queries. Developers should adjust the half-width/half-depth values to match custom asset templates. The filter now respects yaw and elongated ground footprints, but it cannot detect overhang, vertical intersections, underground geometry or arbitrary model-part intersections; those remain outside this 2D surface scatter model.
 
 ## Ecological growth snapshot
 
-When enabled, each candidate receives a deterministic age cohort derived from the seed and its world cell. Species-specific maturity curves estimate growth and biomass. Trees compete with nearby trees for growing space; surviving canopies provide distance-weighted shade to ground vegetation. Shade tolerance, environmental suitability and competition affect health, size and deterministic mortality. Rocks are unaffected.
+When enabled, each candidate receives a deterministic age cohort, local soil-nutrient factor and biome-derived water-availability estimate. Species-specific maturity curves estimate growth and biomass. Trees compete with nearby trees for growing space; surviving canopies provide distance-weighted shade to ground vegetation. Species moisture preference, nutrient fit, seasonal drought stress, fire risk/tolerance, shade tolerance and competition affect growth, health, size and deterministic mortality. Seeded ignitions can spread through nearby tree and ground-vegetation candidates for up to four waves at a 16-stud radius per wave; the total fire footprint is bounded to the exporter's 64-stud interaction buffer and is stable across adjacent tile exports. Rocks remain static and do not undergo growth or mortality. Mature viable trees and surviving descendant cohorts may create up to four bounded generations of seeded offspring. Each seed lineage remains within the configured total distance of its original source tree. Before a generation can reproduce, its seedlings pass collision exclusion and an ecological survival snapshot that accounts for competition, moisture, nutrient stress and fire disturbance. Every generation is also passed through the final terrain-suitability, collision and per-tile budget stages. Cohort ages reflect the remaining portion of the offline simulation period.
 
-This is a reproducible ecological snapshot at a selected maximum age, not a continuously running live ecosystem or a calibrated biological forecast. It does not simulate climate history, soil nutrients, water tables, fire spread, seasonal cycles, reproduction, seed dispersal or species-specific field research. Change the seed, age or biome profile to produce a different stand.
+The climate and disturbance factors use seeded biome/species heuristics, not measured climate normals or a physically simulated soil-water balance. Fire uses a deterministic ignition pass followed by bounded four-wave neighborhood propagation; it is an offline snapshot, not a continuously evolving fire-front simulation with wind, fuel-moisture transport or combustion physics. Seed dispersal is a bounded multi-generation cohort approximation, not a reproductive-biology model. Each lineage is clipped to the configured source-tree radius (8–64 studs), keeping all generations inside the existing 64-stud interaction halo. This remains a static export snapshot rather than continuous regrowth.
 
 ## Vegetation LOD
 
-The companion marks static environment Models with Model.LevelOfDetail = SLIM and MeshParts with RenderFidelity = Automatic. SLIM requires Workspace.StreamingEnabled in the experience; it generates distance-scaled composite representations for static Models. Roblox's generated SLIM representation does not provide physics, collision detection or raycasting. Do not use it as gameplay collision or a hitbox. Animated or runtime-mutated models should not use static SLIM. MeshPart automatic fidelity uses Roblox's native distance-based render detail.
+Templates without authored custom LOD groups use Roblox Model.LevelOfDetail = SLIM and MeshPart RenderFidelity = Automatic. SLIM requires Workspace.StreamingEnabled in the experience; it generates distance-scaled composite representations for static Models. Roblox's generated SLIM representation does not provide physics, collision detection or raycasting. Do not use it as gameplay collision or a hitbox. Animated or runtime-mutated models should not use static SLIM. MeshPart automatic fidelity uses Roblox's native distance-based render detail.
 
-The Blender package does not generate a custom LOD mesh chain or impostors. LOD creation, streaming behavior and final visual quality are handled by Roblox's engine and should be reviewed in a published/play-tested experience.
+Templates may provide three direct child Models named `RBLXTerrainLOD0`, `RBLXTerrainLOD1` and `RBLXTerrainLOD2`. The Studio companion validates the chain. When **Use Environment LOD** is enabled, it installs a client-side camera-distance controller in the existing `StarterPlayerScripts` container and toggles the three groups with hysteresis. The three groups remain resident while the parent model is streamed in. When custom LOD is disabled, only the highest-detail LOD0 group is retained in the placed clone; LOD1 and LOD2 are destroyed from that clone, while the original template in ServerStorage remains intact. In either mode, imported environment Models use `ModelStreamingMode.Atomic`, allowing the entire model to stream together when instance streaming is enabled. Incomplete custom chains are rejected before placement. Templates without a custom chain use Roblox Model SLIM and MeshPart Automatic fidelity. Review streaming and visual quality in a published/play-tested experience.
 
 ## Automatic starter asset generation
 
-In the Studio companion, click Generate missing starter assets. It creates primitive Model templates for all 17 catalog keys under ServerStorage/RBLXTerrainAssets: five trees, four rocks and eight vegetation clumps. Each model has a ground-contact pivot, basic material/color variation, anchored parts and a collision-radius attribute. The operation is undoable.
+In the Studio companion, click Generate procedural environment assets. It creates parametric reference Model templates for all 17 catalog keys under ServerStorage/RBLXTerrainAssets: five trees, four rocks and eight vegetation clumps. Each model has a ground-contact pivot, material/color variation, anchored parts, a collision-radius attribute and three custom LOD groups. The operation is undoable.
 
-The generator never overwrites a child that already uses the requested key, so custom Models/BaseParts are preserved. These are functional placeholders for layout and pipeline testing, not final production art. They do not include authored MeshParts, texture maps, SurfaceAppearance, custom silhouettes, optimized collision meshes or artist-authored LODs. Replace generated models with custom direct-child Models/BaseParts when those assets are ready. Keep local +Y as up and the pivot at the ground contact point.
+The generator never overwrites any existing Model/BasePart, including reference models created by earlier versions. Older templates without the custom LOD groups continue to use the native SLIM/Automatic fallback. To regenerate a reference key with the current three-tier layout, explicitly rename or remove that key's prior generated template first. Generated reference assets are not artist-authored production art: replace their geometry with custom meshes, authored textures or a more detailed LOD chain when needed. Keep local +Y as up and the pivot at the ground contact point. Custom LOD templates must contain the three named child Models; each group must contain at least one BasePart.
 
 ## Package and asset contract
 
 Each exported tile contains optional Instances.json with:
 
 - Format version 2, tile name/origin/dimensions, catalog keys and world-space placement transforms.
-- Collision radius, ecological age/growth/health/biomass/shade, surface normal, scale, yaw, biome and category.
-- Per-category output counts and collision/ecology/LOD configuration and rejection statistics.
+- Collision radius, ecological age/growth/health/biomass/shade, soil nutrient, water availability, drought stress, fire-event and seedling flags, surface normal, scale, yaw, biome and category.
+- Per-category output counts and collision/ecology/LOD configuration, seedling generation/survival counts, fire ignition/spread counts, spread radius/wave limit and rejection statistics.
 
 The package root contains EnvironmentAssets.json, including each key's category, description, approximate collision radius and maturity/shade parameters. Templates are direct children of ServerStorage/RBLXTerrainAssets and must be Model or BasePart with Archivable enabled.
 
 ## Place instances in Studio
 
 1. Export with Generate Environmental Instances enabled.
-2. In Studio, use Generate missing starter assets for temporary primitive assets, or provide your own direct-child Models/BaseParts named by EnvironmentAssets.json.
+2. In Studio, use Generate procedural environment assets for parametric reference templates, or provide your own direct-child Models/BaseParts named by EnvironmentAssets.json.
 3. Select the six terrain files from one tile folder: Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json. Also select that same folder's Instances.json.
 4. Click Place environment instances. The companion validates the manifest and all referenced templates before modifying Workspace.
-5. Review Workspace/RBLX_Environment/<tile name>. Each tile is a separate undoable operation. Re-import replaces only a folder previously marked as plugin-generated.
+5. Review Workspace/RBLX_Environment/<tile name>. Each tile is a separate undoable operation. With custom LOD enabled, move the camera past the configured thresholds and verify local tier switching and hysteresis. With it disabled, verify each placed custom template keeps only LOD0 while its source template remains unchanged in ServerStorage. Imported Models use atomic streaming; verify the entire model streams in and out together when Workspace.StreamingEnabled is enabled. The controller requires the pre-existing StarterPlayer/StarterPlayerScripts container. Re-import replaces only a folder previously marked as plugin-generated.
 
 The placement stage can run separately from voxel Terrain writing. The native Heightmap/Colormap importer does not read the instance manifest.
 
 ## Remaining limitations
 
-This is a surface-based, static-world workflow. Collision uses configurable estimated circular radii; ecology is an offline snapshot approximation; LOD depends on Roblox streaming and its SLIM service; starter geometry is deliberately primitive. It is not a real-time ecological simulation, a full 3D collision solver, an automatic mesh/texture authoring tool or a substitute for manual Studio acceptance testing. High instance counts can still exceed practical memory/render budgets after collision filtering; use grouped vegetation clumps, moderate densities and manageable tile sizes.
+This is a surface-based static-world scatter workflow. Collision avoidance uses yaw-aware estimated rectangular footprints, not exact 3D model or Roblox physics queries; vertical intersections, overhangs and underground geometry are not tested. Ecological growth, climate stress, bounded fire spread and multi-generation seed dispersal are offline approximations rather than a live ecological simulation. Custom environmental LOD toggles supplied LOD groups but retains them in memory; reference templates are replaceable parametric geometry rather than final studio art. Roblox SLIM/Automatic remains the fallback for templates without custom LOD. Real-time ecosystem behavior and 3D model/physics collision are outside the package-generation model.

@@ -10,6 +10,7 @@ import math
 MAX_VOLUME_TRIANGLES = 19998
 MAX_VOLUME_VERTICES = 30000
 MAX_VOLUME_GRID_POINTS = 1500000
+MAX_COLLISION_PIECES_PER_CHUNK = 128
 
 _CUBE_CORNERS = (
     (0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1),
@@ -32,6 +33,87 @@ def _height_sample(grid, fx, fz):
     top = float(grid[z0][x0]) * (1.0 - tx) + float(grid[z0][x1]) * tx
     bottom = float(grid[z1][x0]) * (1.0 - tx) + float(grid[z1][x1]) * tx
     return top * (1.0 - tz) + bottom * tz
+
+
+
+
+def rasterize_displaced_heightfield(world_vertices, samples_x, samples_z,
+                                    coverage_tolerance=1e-5,
+                                    maximum_triangle_tests=25000000):
+    """Rasterize a horizontally sculpted, single-valued regular-topology mesh.
+
+    Each source quad is split into two triangles in X/Z. The triangles are
+    sampled onto a regular grid spanning the projected mesh bounds. Overlapping
+    triangles that produce materially different heights are rejected as folds;
+    uncovered samples are rejected as holes. Returns (grid, width, depth,
+    center_x, center_z).
+    """
+    nx, nz = int(samples_x), int(samples_z)
+    if nx < 2 or nz < 2 or len(world_vertices) != nx * nz:
+        raise ValueError("Displaced heightfield rasterization requires matching regular-grid vertices")
+    if not all(math.isfinite(float(component)) for position in world_vertices for component in position):
+        raise ValueError("Displaced heightfield contains non-finite positions")
+    minimum_x = min(float(position[0]) for position in world_vertices)
+    maximum_x = max(float(position[0]) for position in world_vertices)
+    minimum_z = min(float(position[2]) for position in world_vertices)
+    maximum_z = max(float(position[2]) for position in world_vertices)
+    width, depth = maximum_x - minimum_x, maximum_z - minimum_z
+    if width <= 1e-5 or depth <= 1e-5:
+        raise ValueError("Displaced heightfield has a degenerate horizontal extent")
+    spacing_x, spacing_z = width / (nx - 1), depth / (nz - 1)
+    grid = [[None] * nx for _ in range(nz)]
+    triangle_tests = 0
+
+    def rasterize_triangle(i0, i1, i2):
+        nonlocal triangle_tests
+        a, b, c = world_vertices[i0], world_vertices[i1], world_vertices[i2]
+        ax, az, ay = float(a[0]), float(a[2]), float(a[1])
+        bx, bz, by = float(b[0]), float(b[2]), float(b[1])
+        cx, cz, cy = float(c[0]), float(c[2]), float(c[1])
+        denominator = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+        if abs(denominator) <= 1e-10:
+            return
+        lower_x = max(0, int(math.floor((min(ax, bx, cx) - minimum_x) / spacing_x)))
+        upper_x = min(nx - 1, int(math.ceil((max(ax, bx, cx) - minimum_x) / spacing_x)))
+        lower_z = max(0, int(math.floor((min(az, bz, cz) - minimum_z) / spacing_z)))
+        upper_z = min(nz - 1, int(math.ceil((max(az, bz, cz) - minimum_z) / spacing_z)))
+        triangle_tests += max(0, upper_x - lower_x + 1) * max(0, upper_z - lower_z + 1)
+        if triangle_tests > int(maximum_triangle_tests):
+            raise ValueError("Horizontal sculpt rasterization exceeds its bounded sample budget")
+        for iz in range(lower_z, upper_z + 1):
+            z = minimum_z + iz * spacing_z
+            for ix in range(lower_x, upper_x + 1):
+                x = minimum_x + ix * spacing_x
+                w0 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / denominator
+                w1 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / denominator
+                w2 = 1.0 - w0 - w1
+                if min(w0, w1, w2) < -coverage_tolerance:
+                    continue
+                height = w0 * ay + w1 * by + w2 * cy
+                previous = grid[iz][ix]
+                if previous is not None and abs(previous - height) > 0.25:
+                    raise ValueError(
+                        "Horizontal sculpting creates overlapping or folded surfaces; "
+                        "collision requires one height per X/Z location"
+                    )
+                grid[iz][ix] = height if previous is None else (previous + height) * 0.5
+
+    for z in range(nz - 1):
+        for x in range(nx - 1):
+            a = z * nx + x
+            b = a + 1
+            d = a + nx
+            c = d + 1
+            rasterize_triangle(a, b, c)
+            rasterize_triangle(a, c, d)
+
+    missing = sum(value is None for row in grid for value in row)
+    if missing:
+        raise ValueError(
+            "Horizontal sculpting leaves %d samples outside the projected surface; "
+            "keep the outer boundary covered and avoid folds or holes" % missing
+        )
+    return grid, width, depth, (minimum_x + maximum_x) * 0.5, (minimum_z + maximum_z) * 0.5
 
 
 def _build_signed_field(top_grid, width, depth, origin, bottom_depth, voxel_size,
@@ -201,9 +283,13 @@ def _build_signed_field(top_grid, width, depth, origin, bottom_depth, voxel_size
         return field, x_values, y_values, z_values
 
 
-def _extract_surface(field, x_values, y_values, z_values, origin,
-                     max_triangles=MAX_VOLUME_TRIANGLES,
-                     max_vertices=MAX_VOLUME_VERTICES):
+class _MeshPieceLimitError(RuntimeError):
+    """Raised when one spatially connected surface patch exceeds mesh limits."""
+
+
+def _extract_surface_single(field, x_values, y_values, z_values, origin,
+                            max_triangles=MAX_VOLUME_TRIANGLES,
+                            max_vertices=MAX_VOLUME_VERTICES):
     ny, nz, nx = field.shape if hasattr(field, "shape") else (
         len(field), len(field[0]), len(field[0][0])
     )
@@ -240,6 +326,8 @@ def _extract_surface(field, x_values, y_values, z_values, origin,
         cached = vertex_cache.get(key)
         if cached is not None:
             return cached
+        if len(vertices) >= int(max_vertices):
+            raise _MeshPieceLimitError("Collision surface exceeds the vertex limit")
         index = len(vertices)
         vertices.append(point)
         vertex_cache[key] = index
@@ -299,6 +387,8 @@ def _extract_surface(field, x_values, y_values, z_values, origin,
                 )
                 if sum(normal[i] * direction[i] for i in range(3)) < 0.0:
                     indices[1], indices[2] = indices[2], indices[1]
+                if len(triangles) >= int(max_triangles):
+                    raise _MeshPieceLimitError("Collision surface exceeds the triangle limit")
                 triangles.append(tuple(indices))
 
             if len(inside) == 1:
@@ -318,39 +408,108 @@ def _extract_surface(field, x_values, y_values, z_values, origin,
                 emit_triangle([ac, bd, bc])
 
     if not triangles:
-        raise ValueError("Volumetric collision extraction produced no surface triangles")
+        return None
+    return {
+        "vertices": vertices,
+        "triangles": triangles,
+        "colors": [(128, 128, 128)] * len(vertices),
+    }
 
+
+def _crop_volume_field(field, bounds):
+    y0, y1, z0, z1, x0, x1 = bounds
+    if hasattr(field, "shape"):
+        return field[y0:y1 + 1, z0:z1 + 1, x0:x1 + 1].copy()
+    return [
+        [row[x0:x1 + 1] for row in plane[z0:z1 + 1]]
+        for plane in field[y0:y1 + 1]
+    ]
+
+
+def _close_partition_boundary(field):
+    """Force a non-positive boundary so marching tetrahedra emits watertight caps."""
+    ny, nz, nx = field.shape if hasattr(field, "shape") else (
+        len(field), len(field[0]), len(field[0][0])
+    )
+    if hasattr(field, "shape"):
+        import numpy as np
+        field[0, :, :] = np.minimum(field[0, :, :], 0.0)
+        field[-1, :, :] = np.minimum(field[-1, :, :], 0.0)
+        field[:, 0, :] = np.minimum(field[:, 0, :], 0.0)
+        field[:, -1, :] = np.minimum(field[:, -1, :], 0.0)
+        field[:, :, 0] = np.minimum(field[:, :, 0], 0.0)
+        field[:, :, -1] = np.minimum(field[:, :, -1], 0.0)
+        return field
+    for iz in range(nz):
+        for ix in range(nx):
+            field[0][iz][ix] = min(float(field[0][iz][ix]), 0.0)
+            field[ny - 1][iz][ix] = min(float(field[ny - 1][iz][ix]), 0.0)
+    for iy in range(ny):
+        for ix in range(nx):
+            field[iy][0][ix] = min(float(field[iy][0][ix]), 0.0)
+            field[iy][nz - 1][ix] = min(float(field[iy][nz - 1][ix]), 0.0)
+        for iz in range(nz):
+            field[iy][iz][0] = min(float(field[iy][iz][0]), 0.0)
+            field[iy][iz][nx - 1] = min(float(field[iy][iz][nx - 1]), 0.0)
+    return field
+
+
+def _extract_surface(field, x_values, y_values, z_values, origin,
+                     max_triangles=MAX_VOLUME_TRIANGLES,
+                     max_vertices=MAX_VOLUME_VERTICES,
+                     max_pieces=MAX_COLLISION_PIECES_PER_CHUNK):
+    """Extract individually closed pieces by clipping the signed field at split planes."""
+    ny, nz, nx = field.shape if hasattr(field, "shape") else (
+        len(field), len(field[0]), len(field[0][0])
+    )
+    initial = (0, ny - 1, 0, nz - 1, 0, nx - 1)
     pieces = []
-    piece_map = {}
-    piece_vertices = []
-    piece_triangles = []
 
-    def flush_piece():
-        if piece_triangles:
-            pieces.append({
-                "vertices": piece_vertices[:],
-                "triangles": piece_triangles[:],
-                "colors": [(128, 128, 128)] * len(piece_vertices),
-            })
+    def recurse(bounds, depth=0):
+        if depth > 32:
+            raise ValueError("Collision volume partitioning exceeded its recursion safety limit")
+        subfield = _close_partition_boundary(_crop_volume_field(field, bounds))
+        y0, y1, z0, z1, x0, x1 = bounds
+        sub_x = x_values[x0:x1 + 1]
+        sub_y = y_values[y0:y1 + 1]
+        sub_z = z_values[z0:z1 + 1]
+        try:
+            piece = _extract_surface_single(
+                subfield, sub_x, sub_y, sub_z, origin,
+                max_triangles=max_triangles, max_vertices=max_vertices,
+            )
+        except _MeshPieceLimitError:
+            spans = [
+                (abs(float(sub_y[-1]) - float(sub_y[0])), 0, y0, y1),
+                (abs(float(sub_z[-1]) - float(sub_z[0])), 1, z0, z1),
+                (abs(float(sub_x[-1]) - float(sub_x[0])), 2, x0, x1),
+            ]
+            _, axis, lower, upper = max(spans, key=lambda item: item[0])
+            if upper - lower < 2:
+                raise ValueError(
+                    "A collision surface cannot fit within the per-mesh vertex/triangle limits, "
+                    "even after spatial subdivision"
+                )
+            middle = (lower + upper) // 2
+            left, right = list(bounds), list(bounds)
+            start_slot, end_slot = ((0, 1), (2, 3), (4, 5))[axis]
+            left[end_slot] = middle
+            right[start_slot] = middle
+            recurse(tuple(left), depth + 1)
+            recurse(tuple(right), depth + 1)
+            return
+        if piece is not None:
+            pieces.append(piece)
+            if len(pieces) > int(max_pieces):
+                raise ValueError(
+                    "Collision volume requires more than %d independently closed pieces per chunk; "
+                    "increase the collision voxel size or reduce bottom depth"
+                    % int(max_pieces)
+                )
 
-    for triangle in triangles:
-        required = sum(1 for index in triangle if index not in piece_map)
-        if piece_triangles and (
-            len(piece_triangles) >= int(max_triangles) or
-            len(piece_vertices) + required > int(max_vertices)
-        ):
-            flush_piece()
-            piece_map, piece_vertices, piece_triangles = {}, [], []
-        local_triangle = []
-        for index in triangle:
-            local_index = piece_map.get(index)
-            if local_index is None:
-                local_index = len(piece_vertices)
-                piece_map[index] = local_index
-                piece_vertices.append(vertices[index])
-            local_triangle.append(local_index)
-        piece_triangles.append(tuple(local_triangle))
-    flush_piece()
+    recurse(initial)
+    if not pieces:
+        raise ValueError("Volumetric collision extraction produced no surface triangles")
     return pieces
 
 
@@ -358,7 +517,8 @@ def build_collision_volume(top_grid, width_studs, depth_studs, origin,
                            bottom_depth_studs=256.0, voxel_size_studs=16.0,
                            cave_segments=None, cave_chambers=None, overhangs=None,
                            max_triangles=MAX_VOLUME_TRIANGLES,
-                           max_vertices=MAX_VOLUME_VERTICES):
+                           max_vertices=MAX_VOLUME_VERTICES,
+                           max_pieces=MAX_COLLISION_PIECES_PER_CHUNK):
     """Extract a closed solid heightfield volume with optional carved cave paths.
 
     top_grid is ordered Z rows by X columns and stores Roblox world-Y elevations.
@@ -403,4 +563,5 @@ def build_collision_volume(top_grid, width_studs, depth_studs, origin,
     return _extract_surface(
         field, x_values, y_values, z_values, origin,
         max_triangles=max_triangles, max_vertices=max_vertices,
+        max_pieces=max_pieces,
     )

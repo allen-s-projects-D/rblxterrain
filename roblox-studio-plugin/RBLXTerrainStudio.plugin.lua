@@ -13,6 +13,16 @@ local StudioService = game:GetService("StudioService")
 local ServerStorage = game:GetService("ServerStorage")
 local Terrain = workspace.Terrain
 
+-- These limits are shared with the Blender package exporter.
+local MAX_ENVIRONMENT_INSTANCES_PER_TILE = 50000
+local MAX_MESH_CHUNKS = 1000
+local MAX_COLLISION_PIECES_PER_CHUNK = 128
+local MAX_VOXEL_CAVE_SEGMENTS = 96
+local MAX_VOXEL_CAVE_CHAMBERS = 64
+local MAX_VOXEL_OVERHANGS = 48
+local MAX_MESH_PACKAGE_BYTES = 128 * 1024 * 1024
+local MAX_MESH_PACKAGE_TEXTURE_BYTES = 64 * 1024 * 1024
+
 local toolbar = plugin:CreateToolbar("RBLX Terrain")
 local toggleButton = toolbar:CreateButton(
     "RBLXTerrainStudio",
@@ -117,7 +127,7 @@ local function makeInput(labelText, defaultText, order)
 end
 
 local helpLabel = makeLabel(
-    "Load the six terrain files from one tile: Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json. Optionally include Instances.json for environment placement. Generate missing primitive starter assets or supply custom templates in ServerStorage/RBLXTerrainAssets.",
+    "Load one tile's terrain package: Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json. Optionally include Instances.json for environment placement. Generate parametric reference templates or supply authored production Models/BaseParts in ServerStorage/RBLXTerrainAssets.",
     124,
     1
 )
@@ -130,9 +140,9 @@ local cancelButton = makeButton("Cancel current import", 7)
 cancelButton.BackgroundColor3 = Color3.fromRGB(115, 66, 58)
 local environmentButton = makeButton("3. Place environment instances", 8)
 environmentButton.Active = false
-local generateAssetsButton = makeButton("4. Generate missing starter assets", 9)
+local generateAssetsButton = makeButton("4. Generate procedural environment assets", 9)
 local meshHelpLabel = makeLabel(
-    "Mesh route: create Blender chunks, export MeshPackage.json and every referenced .meshbin file, then select them here. Studio plugins can normally generate these meshes in edit mode; Team Create or in-experience use may require Allow Mesh & Image APIs.",
+    "Mesh route: create Blender chunks, export MeshPackage.json and every referenced .meshbin and .rgba file, then select them here. Studio plugins can normally generate these meshes in edit mode; Team Create or in-experience use may require Allow Mesh & Image APIs.",
     92,
     10
 )
@@ -149,7 +159,7 @@ local assetCreatorIdInput = makeInput("Creator ID (blank = logged-in user)", "",
 local publishMeshButton = makeButton("7. Publish/update persistent mesh assets", 20)
 publishMeshButton.Active = false
 local meshAssetHelpLabel = makeLabel(
-    "Publishing uploads mesh assets to Roblox. It is a separate explicit action; Studio asset publishing permissions and beta availability apply.",
+    "Publishing uploads mesh and image assets to Roblox. It is a separate explicit action and requires the locally loaded plugin to have asset-creation permission for the selected creator.",
     64,
     21
 )
@@ -204,18 +214,19 @@ local function meshBinaryInfo(bytes, label)
     local version = buffer.readu32(data, 8)
     local vertexCount = buffer.readu32(data, 12)
     local triangleCount = buffer.readu32(data, 16)
-    if magic ~= "RBLXMESH" or version ~= 1 then
+    if magic ~= "RBLXMESH" or (version ~= 1 and version ~= 2) then
         error(label .. " has an unsupported binary signature or version")
     end
+    local vertexStride = version == 2 and 23 or 15
     if vertexCount < 3 or vertexCount > 30000 or triangleCount < 1 or triangleCount > 19998 then
         error(label .. " exceeds the mesh vertex or triangle safety limit")
     end
-    local expectedBytes = 20 + vertexCount * 15 + triangleCount * 12
+    local expectedBytes = 20 + vertexCount * vertexStride + triangleCount * 12
     if #bytes ~= expectedBytes then
         error(label .. " byte length does not match the header counts")
     end
     for index = 0, vertexCount - 1 do
-        local offset = 20 + index * 15
+        local offset = 20 + index * vertexStride
         local x = buffer.readf32(data, offset)
         local y = buffer.readf32(data, offset + 4)
         local z = buffer.readf32(data, offset + 8)
@@ -223,8 +234,15 @@ local function meshBinaryInfo(bytes, label)
             math.abs(x) > 32768 or math.abs(y) > 32768 or math.abs(z) > 32768 then
             error(label .. " contains a non-finite or out-of-range vertex")
         end
+        if version == 2 then
+            local u = buffer.readf32(data, offset + 15)
+            local v = buffer.readf32(data, offset + 19)
+            if not meshIsFinite(u) or not meshIsFinite(v) or u < 0 or u > 1 or v < 0 or v > 1 then
+                error(label .. " contains invalid normalized UV coordinates")
+            end
+        end
     end
-    local triangleOffset = 20 + vertexCount * 15
+    local triangleOffset = 20 + vertexCount * vertexStride
     for index = 0, triangleCount - 1 do
         local offset = triangleOffset + index * 12
         local a = buffer.readu32(data, offset)
@@ -236,6 +254,8 @@ local function meshBinaryInfo(bytes, label)
         end
     end
     return {
+        version = version,
+        vertex_stride = vertexStride,
         vertex_count = vertexCount,
         triangle_count = triangleCount,
         byte_count = expectedBytes,
@@ -244,20 +264,33 @@ end
 
 local function prepareMeshPackage(files)
     local byName = {}
+    local totalPackageBytes = 0
+    local totalTextureBytes = 0
     for _, file in ipairs(files) do
         if file:IsA("File") then
             if byName[file.Name] then
                 error("Duplicate mesh package file name: " .. file.Name)
             end
-            byName[file.Name] = file:GetBinaryContents()
+            local contents = file:GetBinaryContents()
+            totalPackageBytes += #contents
+            if totalPackageBytes > MAX_MESH_PACKAGE_BYTES then
+                error("Selected mesh package exceeds the 128 MiB package payload budget; export fewer chunks per package.")
+            end
+            if string.lower(file.Name):match("%.rgba$") then
+                totalTextureBytes += #contents
+                if totalTextureBytes > MAX_MESH_PACKAGE_TEXTURE_BYTES then
+                    error("Selected RGBA texture sidecars exceed the 64 MiB texture budget; reduce texture resolution or split the package.")
+                end
+            end
+            byName[file.Name] = contents
         end
     end
     local manifest = decodeJson(byName["MeshPackage.json"], "MeshPackage.json")
     if type(manifest) ~= "table" or
         manifest.format ~= "RBLX Terrain Studio Mesh Chunk Package" or
-        (manifest.format_version ~= 1 and manifest.format_version ~= 2) or
+        (manifest.format_version ~= 1 and manifest.format_version ~= 2 and manifest.format_version ~= 3) or
         type(manifest.source_name) ~= "string" or manifest.source_name == "" or
-        type(manifest.chunks) ~= "table" or #manifest.chunks < 1 or #manifest.chunks > 1000 or
+        type(manifest.chunks) ~= "table" or #manifest.chunks < 1 or #manifest.chunks > MAX_MESH_CHUNKS or
         manifest.chunk_count ~= #manifest.chunks or
         type(manifest.lod) ~= "table" or type(manifest.lod.enabled) ~= "boolean" or
         type(manifest.collision) ~= "table" or type(manifest.collision.enabled) ~= "boolean" or
@@ -311,6 +344,8 @@ local function prepareMeshPackage(files)
 
     local usedFiles = {}
     local binaryInfo = {}
+    local textureInfo = {}
+    local pbrTextureInfo = {}
     local seenIds = {}
     local requiredTiers = manifest.lod.enabled and {0, 1, 2} or {0}
     local function validateFile(entry, fileKind, chunkId)
@@ -332,6 +367,13 @@ local function prepareMeshPackage(files)
         local info = meshBinaryInfo(bytes, entry.file)
         if info.vertex_count ~= entry.vertex_count or info.triangle_count ~= entry.triangle_count then
             error(entry.file .. " counts do not match MeshPackage.json")
+        end
+        if manifest.format_version >= 3 then
+            local expectedVersion = fileKind:match("^LOD") and 2 or 1
+            if info.version ~= expectedVersion then
+                error(entry.file .. " uses binary version " .. tostring(info.version) ..
+                    " but " .. fileKind .. " requires version " .. tostring(expectedVersion))
+            end
         end
         binaryInfo[entry.file] = {bytes = bytes, info = info}
     end
@@ -365,6 +407,61 @@ local function prepareMeshPackage(files)
         for _, tier in ipairs(requiredTiers) do
             validateFile(chunk.lods[tostring(tier)], "LOD" .. tostring(tier), chunk.id)
         end
+        if manifest.format_version >= 3 then
+            local texture = chunk.texture
+            if type(texture) ~= "table" or type(texture.file) ~= "string" or texture.file == "" or
+                string.find(texture.file, "[/\\]") or texture.file == "." or texture.file == ".." or
+                usedFiles[texture.file] then
+                error("Mesh chunk " .. tostring(chunk.id) .. " has an invalid or duplicate texture file")
+            end
+            local textureWidth, textureHeight = tonumber(texture.width), tonumber(texture.height)
+            local textureBytes = byName[texture.file]
+            if not textureWidth or not textureHeight or textureWidth % 1 ~= 0 or textureHeight % 1 ~= 0 or
+                textureWidth < 2 or textureHeight < 2 or textureWidth > 256 or textureHeight > 256 or
+                texture.format ~= "RGBA8" or texture.origin ~= "top-left" or
+                type(textureBytes) ~= "string" or #textureBytes ~= textureWidth * textureHeight * 4 or
+                tonumber(texture.bytes) ~= #textureBytes then
+                error("Mesh chunk " .. tostring(chunk.id) .. " has an invalid RGBA8 texture sidecar")
+            end
+            usedFiles[texture.file] = true
+            textureInfo[chunk.id] = {
+                bytes = textureBytes,
+                width = textureWidth,
+                height = textureHeight,
+                file = texture.file,
+            }
+            if chunk.pbr ~= nil then
+                if type(chunk.pbr) ~= "table" or type(chunk.pbr.maps) ~= "table" or
+                    chunk.pbr.normal_encoding ~= "Roblox tangent-space RGB; neutral=(127,127,255)" then
+                    error("Mesh chunk " .. tostring(chunk.id) .. " has invalid PBR map metadata")
+                end
+                local maps = {}
+                for _, mapName in ipairs({"normal", "roughness", "metalness"}) do
+                    local map = chunk.pbr.maps[mapName]
+                    if type(map) ~= "table" or type(map.file) ~= "string" or map.file == "" or
+                        string.find(map.file, "[/\\]") or map.file == "." or map.file == ".." or
+                        usedFiles[map.file] then
+                        error("Mesh chunk " .. tostring(chunk.id) .. " has an invalid " .. mapName .. " map file")
+                    end
+                    local mapWidth, mapHeight = tonumber(map.width), tonumber(map.height)
+                    local mapBytes = byName[map.file]
+                    if mapWidth ~= textureWidth or mapHeight ~= textureHeight or
+                        map.format ~= "RGBA8" or map.origin ~= "top-left" or
+                        type(mapBytes) ~= "string" or #mapBytes ~= mapWidth * mapHeight * 4 or
+                        tonumber(map.bytes) ~= #mapBytes then
+                        error("Mesh chunk " .. tostring(chunk.id) .. " has an invalid or unaligned " .. mapName .. " PBR sidecar")
+                    end
+                    usedFiles[map.file] = true
+                    maps[mapName] = {
+                        bytes = mapBytes,
+                        width = mapWidth,
+                        height = mapHeight,
+                        file = map.file,
+                    }
+                end
+                pbrTextureInfo[chunk.id] = maps
+            end
+        end
         if manifest.collision.enabled then
             if manifest.format_version >= 2 then
                 if type(chunk.collision) ~= "table" then
@@ -373,7 +470,7 @@ local function prepareMeshPackage(files)
                 local chunkVoxelSize = tonumber(chunk.collision.voxel_size_studs)
                 if not meshIsFinite(chunkVoxelSize) or chunkVoxelSize < 4 or chunkVoxelSize > 128 or
                     type(chunk.collision.pieces) ~= "table" or #chunk.collision.pieces < 1 or
-                    #chunk.collision.pieces > 128 or chunk.collision.piece_count ~= #chunk.collision.pieces then
+                    #chunk.collision.pieces > MAX_COLLISION_PIECES_PER_CHUNK or chunk.collision.piece_count ~= #chunk.collision.pieces then
                     error("Mesh chunk " .. tostring(chunk.id) .. " has invalid volumetric collision settings or pieces")
                 end
                 for pieceIndex, piece in ipairs(chunk.collision.pieces) do
@@ -387,6 +484,8 @@ local function prepareMeshPackage(files)
     return {
         manifest = manifest,
         binaries = binaryInfo,
+        textures = textureInfo,
+        pbr_textures = pbrTextureInfo,
         package_name = string.gsub(manifest.source_name, "[^%w_%-]", "_"),
     }
 end
@@ -492,7 +591,9 @@ local function prepareFiles(files)
             type(geology.overhangs) ~= "table" then
             error("Geology.json has an unsupported or incomplete feature schema")
         end
-        if #geology.cave_segments > 96 or #geology.cave_chambers > 64 or #geology.overhangs > 48 then
+        if #geology.cave_segments > MAX_VOXEL_CAVE_SEGMENTS or
+            #geology.cave_chambers > MAX_VOXEL_CAVE_CHAMBERS or
+            #geology.overhangs > MAX_VOXEL_OVERHANGS then
             error("Geology.json exceeds the supported cave or overhang feature limits")
         end
         for index = 1, #biomeBytes do
@@ -520,7 +621,7 @@ local function prepareFiles(files)
             type(environment.asset_library.asset_keys) ~= "table" then
             error("Instances.json has an unsupported or incomplete environment schema")
         end
-        if #environment.instances > 50000 then
+        if #environment.instances > MAX_ENVIRONMENT_INSTANCES_PER_TILE then
             error("Instances.json exceeds the Studio companion limit of 50,000 placements per tile")
         end
         if environmentVersion == 2 then
@@ -534,6 +635,47 @@ local function prepareFiles(files)
                 type(lod.enabled) ~= "boolean" or not margin or margin < 0 or margin > 8 or
                 not years or years < 0 or years > 300 or years % 1 ~= 0 then
                 error("Instances.json v2 has invalid collision, ecology or LOD settings")
+            end
+            local customMedium = lod.custom_medium_distance_studs
+            local customLow = lod.custom_low_distance_studs
+            local customHysteresis = lod.custom_hysteresis_studs
+            local hasCustomThresholds = customMedium ~= nil or customLow ~= nil or customHysteresis ~= nil
+            if hasCustomThresholds then
+                customMedium = tonumber(customMedium)
+                customLow = tonumber(customLow)
+                customHysteresis = tonumber(customHysteresis)
+                local convention = lod.custom_template_lod_convention
+                if not meshIsFinite(customMedium) or customMedium < 50 or
+                    not meshIsFinite(customLow) or customLow <= customMedium + (customHysteresis or 0) * 2 or
+                    customLow > 10000 or not meshIsFinite(customHysteresis) or
+                    customHysteresis < 5 or customHysteresis > 500 or
+                    type(convention) ~= "table" or #convention ~= 3 or
+                    convention[1] ~= "RBLXTerrainLOD0" or
+                    convention[2] ~= "RBLXTerrainLOD1" or
+                    convention[3] ~= "RBLXTerrainLOD2" then
+                    error("Instances.json has invalid custom environment LOD thresholds or template convention")
+                end
+            end
+            local optionalEcologyRanges = {
+                soil_fertility = {0, 1},
+                seasonal_climate_variability = {0, 1},
+                seed_dispersal_probability = {0, 1},
+                seed_dispersal_distance_studs = {8, 64},
+                seed_dispersal_generations = {1, 4},
+                fire_return_interval_years = {0, 1000},
+            }
+            for field, bounds in pairs(optionalEcologyRanges) do
+                if ecology[field] ~= nil then
+                    local value = tonumber(ecology[field])
+                    if not meshIsFinite(value) or value < bounds[1] or value > bounds[2] then
+                        error("Instances.json has an invalid ecology setting: " .. field)
+                    end
+                end
+            end
+            for _, field in ipairs({"seed_dispersal_enabled"}) do
+                if ecology[field] ~= nil and type(ecology[field]) ~= "boolean" then
+                    error("Instances.json ecology setting must be boolean: " .. field)
+                end
             end
         end
         local tile = environment.tile
@@ -618,6 +760,23 @@ local function prepareFiles(files)
                     ecology.growth < 0 or ecology.growth > 1 or ecology.health < 0 or ecology.health > 1 or
                     ecology.biomass < 0 or ecology.biomass > 1 or ecology.shade < 0 or ecology.shade > 1 then
                     error("Instances.json contains out-of-range ecology metadata at placement " .. tostring(index))
+                end
+                for field, bounds in pairs({
+                    soil_nutrient = {0, 1},
+                    water_availability = {0, 1},
+                    drought_stress = {0, 1},
+                }) do
+                    if ecology[field] ~= nil then
+                        local value = tonumber(ecology[field])
+                        if not meshIsFinite(value) or value < bounds[1] or value > bounds[2] then
+                            error("Instances.json contains invalid " .. field .. " metadata at placement " .. tostring(index))
+                        end
+                    end
+                end
+                for _, field in ipairs({"fire_event", "seedling"}) do
+                    if ecology[field] ~= nil and type(ecology[field]) ~= "boolean" then
+                        error("Instances.json contains invalid " .. field .. " metadata at placement " .. tostring(index))
+                    end
                 end
             end
         end
@@ -1417,6 +1576,142 @@ local function anchorEnvironmentParts(instance)
     end
 end
 
+
+local CLIENT_ENVIRONMENT_LOD_CONTROLLER_SOURCE = [==[
+local CollectionService = game:GetService("CollectionService")
+local TAG = "RBLXTerrainEnvironmentLODGroup"
+local states = {}
+local function collectParts(group)
+    local parts = {}
+    if group:IsA("BasePart") then table.insert(parts, group) end
+    for _, descendant in ipairs(group:GetDescendants()) do
+        if descendant:IsA("BasePart") then table.insert(parts, descendant) end
+    end
+    return parts
+end
+local function setTier(state, tier)
+    for index, parts in ipairs(state.parts) do
+        local visible = (index - 1) == tier
+        for _, part in ipairs(parts) do
+            if part and part.Parent then part.LocalTransparencyModifier = visible and 0 or 1 end
+        end
+    end
+    state.tier = tier
+end
+local function attach(model)
+    if states[model] or not model:IsA("Model") then return end
+    local groups = {
+        model:FindFirstChild("RBLXTerrainLOD0"),
+        model:FindFirstChild("RBLXTerrainLOD1"),
+        model:FindFirstChild("RBLXTerrainLOD2"),
+    }
+    if not groups[1] or not groups[2] or not groups[3] then return end
+    local parts = {collectParts(groups[1]), collectParts(groups[2]), collectParts(groups[3])}
+    if #parts[1] == 0 or #parts[2] == 0 or #parts[3] == 0 then return end
+    local boundsCFrame, boundsSize = model:GetBoundingBox()
+    states[model] = {
+        parts = parts, center = boundsCFrame.Position, radius = boundsSize.Magnitude * 0.5,
+        medium = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODMedium")) or 320,
+        low = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODLow")) or 900,
+        hysteresis = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODHysteresis")) or 40,
+        tier = -1,
+    }
+    setTier(states[model], 0)
+end
+local function detach(model)
+    local state = states[model]
+    if not state then return end
+    for _, groupParts in ipairs(state.parts) do
+        for _, part in ipairs(groupParts) do
+            if part and part.Parent then part.LocalTransparencyModifier = 0 end
+        end
+    end
+    states[model] = nil
+end
+for _, model in ipairs(CollectionService:GetTagged(TAG)) do task.spawn(attach, model) end
+CollectionService:GetInstanceAddedSignal(TAG):Connect(function(model) task.spawn(attach, model) end)
+CollectionService:GetInstanceRemovedSignal(TAG):Connect(detach)
+while true do
+    local camera = workspace.CurrentCamera
+    if camera then
+        local position = camera.CFrame.Position
+        for model, state in pairs(states) do
+            if not model.Parent then
+                states[model] = nil
+            else
+                local distance = math.max(0, (position - state.center).Magnitude - state.radius)
+                local tier = state.tier
+                if tier == 0 then
+                    if distance > state.low + state.hysteresis then tier = 2
+                    elseif distance > state.medium + state.hysteresis then tier = 1 end
+                elseif tier == 1 then
+                    if distance < state.medium - state.hysteresis then tier = 0
+                    elseif distance > state.low + state.hysteresis then tier = 2 end
+                elseif tier == 2 then
+                    if distance < state.medium - state.hysteresis then tier = 0
+                    elseif distance < state.low - state.hysteresis then tier = 1 end
+                end
+                if tier ~= state.tier then setTier(state, tier) end
+            end
+        end
+    end
+    task.wait(0.2)
+end
+]==]
+
+local function ensureEnvironmentLodController()
+    local scripts = StarterPlayer:FindFirstChildOfClass("StarterPlayerScripts")
+    if not scripts then
+        error("StarterPlayer has no StarterPlayerScripts container. Add StarterPlayerScripts under StarterPlayer in Explorer and retry environment placement.")
+    end
+    local existing = scripts:FindFirstChild("RBLXTerrainEnvironmentLODController")
+    if existing and (
+        not existing:IsA("LocalScript") or existing:GetAttribute("RBLXTerrainGenerated") ~= true
+    ) then
+        error("StarterPlayerScripts.RBLXTerrainEnvironmentLODController already exists and is not managed by the terrain plugin.")
+    end
+    local controller = existing
+    if not controller then
+        controller = Instance.new("LocalScript")
+        controller.Name = "RBLXTerrainEnvironmentLODController"
+        controller:SetAttribute("RBLXTerrainGenerated", true)
+        controller.Parent = scripts
+        environmentWriteCount += 1
+    end
+    controller.Source = CLIENT_ENVIRONMENT_LOD_CONTROLLER_SOURCE
+    return controller
+end
+
+local function collectEnvironmentLodParts(group)
+    local parts = {}
+    if group:IsA("BasePart") then table.insert(parts, group) end
+    for _, descendant in ipairs(group:GetDescendants()) do
+        if descendant:IsA("BasePart") then table.insert(parts, descendant) end
+    end
+    return parts
+end
+
+local function getCustomEnvironmentLodGroups(template)
+    if not template:IsA("Model") then return false end
+    local names = {"RBLXTerrainLOD0", "RBLXTerrainLOD1", "RBLXTerrainLOD2"}
+    local found = 0
+    for _, name in ipairs(names) do if template:FindFirstChild(name) then found += 1 end end
+    if found == 0 then return false end
+    if found ~= 3 then
+        error(template:GetFullName() .. " has an incomplete custom LOD chain. Add all three child Models RBLXTerrainLOD0/1/2 or remove the partial chain.")
+    end
+    for _, name in ipairs(names) do
+        local group = template:FindFirstChild(name)
+        if not group:IsA("Model") and not group:IsA("BasePart") then
+            error(template:GetFullName() .. "/" .. name .. " must be a Model or BasePart.")
+        end
+        if #collectEnvironmentLodParts(group) == 0 then
+            error(template:GetFullName() .. "/" .. name .. " has no renderable BaseParts.")
+        end
+    end
+    return true
+end
+
 local function placeEnvironmentInstances(data)
     local manifest = data.environment
     if not manifest then
@@ -1433,6 +1728,8 @@ local function placeEnvironmentInstances(data)
     end
 
     local templates = {}
+    local templateCustomLod = {}
+    local hasCustomEnvironmentLod = false
     for _, assetKey in ipairs(manifest.asset_library.asset_keys) do
         local template = assetFolder:FindFirstChild(assetKey)
         if not template then
@@ -1445,6 +1742,13 @@ local function placeEnvironmentInstances(data)
             error("Environment template " .. assetKey .. " must have Archivable enabled")
         end
         templates[assetKey] = template
+        local hasCustomLod = getCustomEnvironmentLodGroups(template)
+        templateCustomLod[assetKey] = hasCustomLod
+        hasCustomEnvironmentLod = hasCustomEnvironmentLod or hasCustomLod
+    end
+    local environmentLod = manifest.generation.lod or {}
+    if environmentLod.enabled and hasCustomEnvironmentLod then
+        ensureEnvironmentLodController()
     end
 
     local tileName = manifest.tile.name
@@ -1505,15 +1809,23 @@ local function placeEnvironmentInstances(data)
         local target = environmentPlacementCFrame(placement)
         if clone:IsA("Model") then
             clone:ScaleTo(scale)
-            local lod = manifest.generation.lod
-            if lod then
-                local requestedLod = lod.enabled
-                    and Enum.ModelLevelOfDetail.SLIM
-                    or Enum.ModelLevelOfDetail.Disabled
-                pcall(function()
-                    clone.LevelOfDetail = requestedLod
-                end)
+            local hasCustomLod = templateCustomLod[placement.asset_key]
+            local customLodEnabled = environmentLod.enabled and hasCustomLod
+            if hasCustomLod and not customLodEnabled then
+                -- Keep only the highest-quality group when custom LOD is disabled.
+                -- The source template in ServerStorage remains unchanged.
+                for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
+                    local inactive = clone:FindFirstChild(name)
+                    if inactive then inactive:Destroy() end
+                end
             end
+            local requestedLod = customLodEnabled
+                and Enum.ModelLevelOfDetail.Disabled
+                or Enum.ModelLevelOfDetail.SLIM
+            pcall(function()
+                clone.LevelOfDetail = requestedLod
+                clone.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+            end)
         else
             clone.Size = clone.Size * scale
         end
@@ -1535,12 +1847,40 @@ local function placeEnvironmentInstances(data)
         clone:SetAttribute("RBLXTerrainCategory", placement.category)
         clone:SetAttribute("RBLXTerrainBiome", tostring(placement.biome or "UNKNOWN"))
         clone:SetAttribute("RBLXTerrainPlacementId", placement.id)
+        if clone:IsA("Model") and templateCustomLod[placement.asset_key] and environmentLod.enabled then
+            clone:SetAttribute("RBLXTerrainEnvironmentLODMedium",
+                tonumber(environmentLod.custom_medium_distance_studs) or 320)
+            clone:SetAttribute("RBLXTerrainEnvironmentLODLow",
+                tonumber(environmentLod.custom_low_distance_studs) or 900)
+            clone:SetAttribute("RBLXTerrainEnvironmentLODHysteresis",
+                tonumber(environmentLod.custom_hysteresis_studs) or 40)
+            for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
+                local group = clone:FindFirstChild(name)
+                for _, part in ipairs(collectEnvironmentLodParts(group)) do
+                    part.CanCollide = false
+                    part.CanTouch = false
+                    part.CanQuery = false
+                end
+            end
+            CollectionService:AddTag(clone, "RBLXTerrainEnvironmentLODGroup")
+        end
         if placement.ecology then
             clone:SetAttribute("RBLXTerrainAgeYears", placement.ecology.age_years)
             clone:SetAttribute("RBLXTerrainGrowth", placement.ecology.growth)
             clone:SetAttribute("RBLXTerrainHealth", placement.ecology.health)
             clone:SetAttribute("RBLXTerrainBiomass", placement.ecology.biomass)
             clone:SetAttribute("RBLXTerrainShade", placement.ecology.shade)
+            if placement.ecology.soil_nutrient ~= nil then
+                clone:SetAttribute("RBLXTerrainSoilNutrient", placement.ecology.soil_nutrient)
+            end
+            if placement.ecology.water_availability ~= nil then
+                clone:SetAttribute("RBLXTerrainWaterAvailability", placement.ecology.water_availability)
+            end
+            if placement.ecology.drought_stress ~= nil then
+                clone:SetAttribute("RBLXTerrainDroughtStress", placement.ecology.drought_stress)
+            end
+            clone:SetAttribute("RBLXTerrainFireEvent", placement.ecology.fire_event == true)
+            clone:SetAttribute("RBLXTerrainSeedling", placement.ecology.seedling == true)
         end
         if placement.collision_radius_studs then
             clone:SetAttribute("RBLXTerrainCollisionRadiusStuds", placement.collision_radius_studs)
@@ -1569,6 +1909,26 @@ end
 
 
 local retainedEditableMeshes = {}
+local retainedEditableImages = {}
+
+local function createEditableImageFromTexture(texture, retain)
+    local size = Vector2.new(texture.width, texture.height)
+    local editableImage = AssetService:CreateEditableImage({Size = size})
+    if not editableImage then
+        error("Studio could not allocate an EditableImage; reduce the number or resolution of texture atlases.")
+    end
+    local ok, err = pcall(function()
+        editableImage:WritePixelsBuffer(Vector2.zero, size, buffer.fromstring(texture.bytes))
+    end)
+    if not ok then
+        pcall(function() editableImage:Destroy() end)
+        error("Editable terrain texture creation failed: " .. tostring(err))
+    end
+    if retain ~= false then
+        table.insert(retainedEditableImages, editableImage)
+    end
+    return editableImage
+end
 
 local function createEditableMeshFromBinary(bytes)
     local editableMesh = nil
@@ -1578,21 +1938,30 @@ local function createEditableMeshFromBinary(bytes)
             error("Studio could not allocate an EditableMesh. Increase the collision voxel size or reduce chunk density.")
         end
         local data = buffer.fromstring(bytes)
+        local binaryVersion = buffer.readu32(data, 8)
+        local vertexStride = binaryVersion == 2 and 23 or 15
         local vertexCount = buffer.readu32(data, 12)
         local triangleCount = buffer.readu32(data, 16)
         local positions = table.create(vertexCount)
+        local uvValues = binaryVersion == 2 and table.create(vertexCount) or nil
         local uniqueColors = {}
         local colorAlphas = {}
         local colorLookup = {}
         local vertexColorLookup = table.create(vertexCount)
 
         for index = 0, vertexCount - 1 do
-            local offset = 20 + index * 15
+            local offset = 20 + index * vertexStride
             positions[index + 1] = Vector3.new(
                 buffer.readf32(data, offset),
                 buffer.readf32(data, offset + 4),
                 buffer.readf32(data, offset + 8)
             )
+            if uvValues then
+                uvValues[index + 1] = Vector2.new(
+                    buffer.readf32(data, offset + 15),
+                    buffer.readf32(data, offset + 19)
+                )
+            end
             local red = buffer.readu8(data, offset + 12)
             local green = buffer.readu8(data, offset + 13)
             local blue = buffer.readu8(data, offset + 14)
@@ -1609,11 +1978,12 @@ local function createEditableMeshFromBinary(bytes)
 
         local vertexIds = editableMesh:BatchAdd(Enum.MeshAttribute.Vertex, positions)
         local colorIds = editableMesh:BatchAdd(Enum.MeshAttribute.Color, uniqueColors, colorAlphas)
+        local uvIds = uvValues and editableMesh:BatchAdd(Enum.MeshAttribute.UV, uvValues) or nil
         local faces = table.create(triangleCount)
         local cornerVertexIds = table.create(triangleCount * 3)
         local cornerFaceIds = table.create(triangleCount * 3)
         local cornerColorIds = table.create(triangleCount * 3)
-        local triangleOffset = 20 + vertexCount * 15
+        local triangleOffset = 20 + vertexCount * vertexStride
 
         for index = 0, triangleCount - 1 do
             local offset = triangleOffset + index * 12
@@ -1630,6 +2000,9 @@ local function createEditableMeshFromBinary(bytes)
             local a = buffer.readu32(data, offset) + 1
             local b = buffer.readu32(data, offset + 4) + 1
             local c = buffer.readu32(data, offset + 8) + 1
+            if uvIds then
+                editableMesh:SetFaceUVs(faceIds[index], {uvIds[a], uvIds[b], uvIds[c]})
+            end
             cornerIndex += 1
             cornerVertexIds[cornerIndex] = vertexIds[a]
             cornerFaceIds[cornerIndex] = faceIds[index]
@@ -1753,8 +2126,14 @@ local function storeMeshAssetRegistryId(data, key, assetId, version)
 end
 
 local function meshAssetKey(chunkId, kind, tier)
+    if kind == "Texture" then
+        return string.format("Chunk_%04d_Texture", chunkId)
+    end
     if kind == "LOD" then
         return string.format("Chunk_%04d_LOD%d", chunkId, tier)
+    end
+    if kind == "Normal" or kind == "Roughness" or kind == "Metalness" then
+        return string.format("Chunk_%04d_%s", chunkId, kind)
     end
     return string.format("Chunk_%04d_Collision_%03d", chunkId, tier)
 end
@@ -1819,7 +2198,7 @@ local function publishMeshPackage(data)
         pcall(function() editableMesh:Destroy() end)
         if not ok then
             error("Roblox mesh asset publish failed for " .. key .. ": " .. tostring(result) ..
-                ". Check locally-loaded plugin status, Studio asset publishing beta and AssetCreateUpdate access.")
+                ". Check the locally loaded plugin's asset-creation permission and creator access.")
         end
         if result ~= successResult then
             error("Roblox rejected mesh asset " .. key .. ": " .. tostring(result) .. " / " .. tostring(value))
@@ -1827,6 +2206,46 @@ local function publishMeshPackage(data)
         local assetId = existingId or value
         if not assetId then
             error("Roblox reported a successful mesh publish without returning an asset ID for " .. key)
+        end
+        storeMeshAssetRegistryId(data, key, assetId, existingId and value or 1)
+        if existingId then updated += 1 else published += 1 end
+    end
+
+    local function publishImage(texture, key, assetName, description)
+        local editableImage = createEditableImageFromTexture(texture, false)
+        local existingId = meshAssetRegistryId(data, key)
+        local existingNumericId = existingId and tonumber(existingId) or nil
+        if existingId and (
+            not meshIsFinite(existingNumericId) or existingNumericId <= 0 or existingNumericId % 1 ~= 0
+        ) then
+            editableImage:Destroy()
+            error("Persistent image asset registry contains an invalid ID for " .. key)
+        end
+        local requestParameters = {
+            Name = string.sub(assetName, 1, 50),
+            Description = description,
+            CreatorType = creatorType,
+        }
+        if creatorId then requestParameters.CreatorId = creatorId end
+        local ok, result, value = pcall(function()
+            if existingId then
+                return AssetService:CreateAssetVersionAsync(
+                    editableImage, Enum.AssetType.Image, existingNumericId, requestParameters
+                )
+            end
+            return AssetService:CreateAssetAsync(editableImage, Enum.AssetType.Image, requestParameters)
+        end)
+        pcall(function() editableImage:Destroy() end)
+        if not ok then
+            error("PBR/color image publishing failed for " .. key .. ": " .. tostring(result) ..
+                ". Check the plugin's asset-creation permission and creator access.")
+        end
+        if result ~= successResult then
+            error("Roblox rejected image asset " .. key .. ": " .. tostring(result) .. " / " .. tostring(value))
+        end
+        local assetId = existingId or value
+        if not assetId then
+            error("Roblox reported a successful image upload without returning an asset ID for " .. key)
         end
         storeMeshAssetRegistryId(data, key, assetId, existingId and value or 1)
         if existingId then updated += 1 else published += 1 end
@@ -1840,6 +2259,30 @@ local function publishMeshPackage(data)
             publishOne(data.binaries[entry.file].bytes, key,
                 string.format("%s %s Chunk %04d LOD %d", prefix, data.manifest.source_name, chunk.id, tier))
             task.wait()
+        end
+        local texture = data.textures[chunk.id]
+        if texture then
+            if stopIfCancelled() then return false end
+            publishImage(
+                texture, meshAssetKey(chunk.id, "Texture", 0),
+                string.format("%s %s Chunk %04d Color", prefix, data.manifest.source_name, chunk.id),
+                "Generated terrain color atlas for " .. data.manifest.source_name
+            )
+            task.wait()
+        end
+        local pbrMaps = data.pbr_textures[chunk.id]
+        if pbrMaps then
+            for _, mapName in ipairs({"normal", "roughness", "metalness"}) do
+                if stopIfCancelled() then return false end
+                local registryType = string.upper(string.sub(mapName, 1, 1)) .. string.sub(mapName, 2)
+                publishImage(
+                    pbrMaps[mapName],
+                    meshAssetKey(chunk.id, registryType, 0),
+                    string.format("%s %s Chunk %04d %s", prefix, data.manifest.source_name, chunk.id, registryType),
+                    "Generated terrain " .. mapName .. " PBR map for " .. data.manifest.source_name
+                )
+                task.wait()
+            end
         end
         if data.manifest.collision.enabled then
             local pieces = data.manifest.format_version >= 2
@@ -1862,10 +2305,11 @@ end
 
 local CLIENT_LOD_CONTROLLER_SOURCE = [==[
 local CollectionService = game:GetService("CollectionService")
+local AssetService = game:GetService("AssetService")
 local TAG = "RBLXTerrainMeshLODGroup"
 local states = {}
 
-local function setTier(state, tier)
+local function setVisibleTier(state, tier)
     for index, part in ipairs(state.parts) do
         if part and part.Parent then
             part.LocalTransparencyModifier = ((index - 1) == tier) and 0 or 1
@@ -1874,18 +2318,167 @@ local function setTier(state, tier)
     state.tier = tier
 end
 
+local function destroyPbrImages(state)
+    if not state.pbrImages then return end
+    for _, editableImage in pairs(state.pbrImages) do
+        pcall(function() editableImage:Destroy() end)
+    end
+    state.pbrImages = nil
+end
+
+local function loadPbrImages(state)
+    if state.pbrImages then return state.pbrImages end
+    local imageAssets = {
+        color = state.textureAssetId,
+        normal = state.pbrAssetIds.normal,
+        roughness = state.pbrAssetIds.roughness,
+        metalness = state.pbrAssetIds.metalness,
+    }
+    local images = {}
+    for mapName, assetId in pairs(imageAssets) do
+        local ok, editableImage = pcall(function()
+            return AssetService:CreateEditableImageAsync(Content.fromAssetId(assetId))
+        end)
+        if not ok or not editableImage then
+            for _, createdImage in pairs(images) do
+                pcall(function() createdImage:Destroy() end)
+            end
+            error("Could not load the published " .. mapName .. " image asset " ..
+                tostring(assetId) .. ": " .. tostring(editableImage))
+        end
+        images[mapName] = editableImage
+    end
+    state.pbrImages = images
+    return images
+end
+
+local function applyStateAppearance(part, state)
+    if state.pbrAssetIds and state.textureAssetId and not state.pbrLoadFailed then
+        local appearance = nil
+        -- Newer Studio builds can opt into mixed Content/asset-ID maps. Try
+        -- that efficient path first, then fall back to the stable EditableImage
+        -- contract so the controller does not require a Studio beta feature.
+        if state.pbrAssetAppearanceSupported ~= false then
+            local directOk, directAppearance = pcall(function()
+                return AssetService:CreateSurfaceAppearanceAsync({
+                    ColorMap = Content.fromAssetId(state.textureAssetId),
+                    NormalMap = Content.fromAssetId(state.pbrAssetIds.normal),
+                    RoughnessMap = Content.fromAssetId(state.pbrAssetIds.roughness),
+                    MetalnessMap = Content.fromAssetId(state.pbrAssetIds.metalness),
+                })
+            end)
+            if directOk and directAppearance then
+                state.pbrAssetAppearanceSupported = true
+                appearance = directAppearance
+            else
+                state.pbrAssetAppearanceSupported = false
+            end
+        end
+        if not appearance then
+            local editableOk, editableAppearance = pcall(function()
+                local images = loadPbrImages(state)
+                return AssetService:CreateSurfaceAppearanceAsync({
+                    ColorMap = Content.fromObject(images.color),
+                    NormalMap = Content.fromObject(images.normal),
+                    RoughnessMap = Content.fromObject(images.roughness),
+                    MetalnessMap = Content.fromObject(images.metalness),
+                })
+            end)
+            if editableOk then
+                appearance = editableAppearance
+            else
+                state.pbrLoadFailed = true
+                warn("RBLX Terrain PBR images could not be loaded; using the color atlas. " .. tostring(editableAppearance))
+            end
+        end
+        if appearance then
+            appearance.Name = "RBLXTerrainPBR"
+            appearance.Parent = part
+            return
+        end
+    end
+    if state.textureAssetId then
+        part.TextureContent = Content.fromAssetId(state.textureAssetId)
+    end
+end
+
+local function setLazyTier(state, tier)
+    if state.tier == tier then return end
+    local assetId = state.assetIds[tier]
+    if not assetId then return end
+    local ok, newPart = pcall(function()
+        return AssetService:CreateMeshPartAsync(Content.fromAssetId(assetId), {
+            CollisionFidelity = Enum.CollisionFidelity.Box,
+            RenderFidelity = state.renderFidelity,
+        })
+    end)
+    if not ok or not newPart then
+        warn("RBLX Terrain LOD asset could not be loaded; retaining the current detail level. " .. tostring(newPart))
+        return
+    end
+    newPart.Name = "RenderLOD" .. tostring(tier)
+    newPart.Anchored = true
+    newPart.CanCollide = false
+    newPart.CanTouch = false
+    newPart.CanQuery = state.canQuery
+    newPart.CastShadow = state.castShadow
+    newPart.CFrame = state.cframe
+    applyStateAppearance(newPart, state)
+    newPart:SetAttribute("RBLXTerrainGenerated", true)
+    newPart:SetAttribute("RBLXTerrainLODTier", tier)
+    newPart.Parent = state.model
+    local previous = state.currentPart
+    state.currentPart = newPart
+    state.tier = tier
+    if previous and previous ~= newPart and previous.Parent then
+        previous:Destroy()
+    end
+end
+
+local function setTier(state, tier)
+    if state.lazy then
+        setLazyTier(state, tier)
+    else
+        setVisibleTier(state, tier)
+    end
+end
+
 local function attach(model)
     if states[model] then return end
-    local parts = {
-        model:WaitForChild("RenderLOD0", 30),
-        model:WaitForChild("RenderLOD1", 30),
-        model:WaitForChild("RenderLOD2", 30),
-    }
-    if not model.Parent or not parts[1] or not parts[2] or not parts[3] then return end
+    local lazy = model:GetAttribute("RBLXTerrainMeshLazyLOD") == true
+    local firstPart = model:WaitForChild("RenderLOD0", 30)
+    if not model.Parent or not firstPart then return end
+    local parts = nil
+    if not lazy then
+        parts = {
+            firstPart,
+            model:WaitForChild("RenderLOD1", 30),
+            model:WaitForChild("RenderLOD2", 30),
+        }
+        if not parts[2] or not parts[3] then return end
+    end
     local center = model:GetAttribute("RBLXTerrainLODCenter")
     if typeof(center) ~= "Vector3" then return end
-    states[model] = {
+    local state = {
+        model = model,
+        lazy = lazy,
         parts = parts,
+        currentPart = firstPart,
+        cframe = firstPart.CFrame,
+        castShadow = firstPart.CastShadow,
+        canQuery = model:GetAttribute("RBLXTerrainLODCanQuery") == true,
+        renderFidelity = firstPart.RenderFidelity,
+        textureAssetId = tonumber(model:GetAttribute("RBLXTerrainLODTextureAsset")),
+        pbrAssetIds = {
+            normal = tonumber(model:GetAttribute("RBLXTerrainLODNormalAsset")),
+            roughness = tonumber(model:GetAttribute("RBLXTerrainLODRoughnessAsset")),
+            metalness = tonumber(model:GetAttribute("RBLXTerrainLODMetalnessAsset")),
+        },
+        assetIds = {
+            [0] = tonumber(model:GetAttribute("RBLXTerrainLODAsset0")),
+            [1] = tonumber(model:GetAttribute("RBLXTerrainLODAsset1")),
+            [2] = tonumber(model:GetAttribute("RBLXTerrainLODAsset2")),
+        },
         center = center,
         radius = math.max(0, tonumber(model:GetAttribute("RBLXTerrainLODBoundsRadius")) or 0),
         medium = tonumber(model:GetAttribute("RBLXTerrainLODMidDistance")) or 600,
@@ -1893,17 +2486,34 @@ local function attach(model)
         hysteresis = math.max(0, tonumber(model:GetAttribute("RBLXTerrainLODHysteresis")) or 100),
         tier = -1,
     }
-    setTier(states[model], 0)
+    if state.pbrAssetIds.normal == nil or state.pbrAssetIds.roughness == nil or
+        state.pbrAssetIds.metalness == nil then
+        state.pbrAssetIds = nil
+    end
+    if lazy and (
+        not state.assetIds[0] or not state.assetIds[1] or not state.assetIds[2] or
+        (model:GetAttribute("RBLXTerrainLODHasPBR") == true and not state.pbrAssetIds)
+    ) then
+        state.lazy = false
+        state.parts = {
+            firstPart,
+            model:WaitForChild("RenderLOD1", 30),
+            model:WaitForChild("RenderLOD2", 30),
+        }
+        if not state.parts[2] or not state.parts[3] then return end
+    end
+    states[model] = state
+    if state.lazy then
+        state.tier = 0
+    else
+        setVisibleTier(state, 0)
+    end
 end
 
 local function detach(model)
     local state = states[model]
     if state then
-        for _, part in ipairs(state.parts) do
-            if part and part.Parent then
-                part.LocalTransparencyModifier = 0
-            end
-        end
+        destroyPbrImages(state)
         states[model] = nil
     end
 end
@@ -1922,6 +2532,7 @@ while true do
         local cameraPosition = camera.CFrame.Position
         for model, state in pairs(states) do
             if not model.Parent then
+                destroyPbrImages(state)
                 states[model] = nil
             else
                 local distance = math.max(0, (cameraPosition - state.center).Magnitude - state.radius)
@@ -1981,6 +2592,35 @@ end
 
 local function meshPackageCFrame(origin)
     return CFrame.new(origin[1], origin[2], origin[3])
+end
+
+local function applyPackageAppearance(part, colorAssetId, pbrAssetIds, localTextureImage)
+    if pbrAssetIds and colorAssetId then
+        local appearance = Instance.new("SurfaceAppearance")
+        local ok, failure = pcall(function()
+            -- Studio plugins can write these PluginSecurity Content properties.
+            -- This creates a place-persistent reference to the published maps.
+            appearance.ColorMapContent = Content.fromAssetId(colorAssetId)
+            appearance.NormalMapContent = Content.fromAssetId(pbrAssetIds.normal)
+            appearance.RoughnessMapContent = Content.fromAssetId(pbrAssetIds.roughness)
+            appearance.MetalnessMapContent = Content.fromAssetId(pbrAssetIds.metalness)
+        end)
+        if ok then
+            appearance.Name = "RBLXTerrainPBR"
+            appearance.Parent = part
+            return true
+        end
+        pcall(function() appearance:Destroy() end)
+        setStatus("PBR content properties could not be assigned; using the color atlas. " .. tostring(failure))
+    end
+    if colorAssetId then
+        part.TextureContent = Content.fromAssetId(colorAssetId)
+        return false
+    end
+    if localTextureImage then
+        part.TextureContent = Content.fromObject(localTextureImage)
+    end
+    return false
 end
 
 local function placeMeshPackage(data)
@@ -2083,12 +2723,61 @@ local function placeMeshPackage(data)
         chunkModel.Name = string.format("Chunk_%04d", chunk.id)
         chunkModel:SetAttribute("RBLXTerrainGenerated", true)
         chunkModel:SetAttribute("RBLXTerrainChunkId", chunk.id)
+        pcall(function()
+            -- Stream render tiers and collision proxies as one unit.
+            chunkModel.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+        end)
         chunkModel.Parent = packageFolder
         meshWriteCount += 1
 
         local tiers = {}
+        local lazyAssetLod = isDynamicPackage
+        local renderAssetIds = {}
+        local textureAssetId = nil
+        if data.textures[chunk.id] then
+            local registeredTexture = meshAssetRegistryId(data, meshAssetKey(chunk.id, "Texture", 0))
+            textureAssetId = tonumber(registeredTexture)
+            if not textureAssetId or textureAssetId <= 0 or textureAssetId % 1 ~= 0 then
+                textureAssetId = nil
+            end
+        end
+        local pbrAssetIds = nil
+        local pbrTextures = data.pbr_textures[chunk.id]
+        if pbrTextures and textureAssetId then
+            local candidateIds = {}
+            local allMapsPublished = true
+            for _, mapName in ipairs({"normal", "roughness", "metalness"}) do
+                local registryType = string.upper(string.sub(mapName, 1, 1)) .. string.sub(mapName, 2)
+                local id = tonumber(meshAssetRegistryId(data, meshAssetKey(chunk.id, registryType, 0)))
+                if not id or id <= 0 or id % 1 ~= 0 then
+                    allMapsPublished = false
+                    break
+                end
+                candidateIds[mapName] = id
+            end
+            if allMapsPublished then
+                pbrAssetIds = candidateIds
+            end
+        end
+        if lazyAssetLod then
+            for tier = 0, 2 do
+                local assetId = meshAssetRegistryId(data, meshAssetKey(chunk.id, "LOD", tier))
+                local numericId = tonumber(assetId)
+                if not numericId or numericId <= 0 or numericId % 1 ~= 0 then
+                    lazyAssetLod = false
+                    break
+                end
+                renderAssetIds[tier] = numericId
+            end
+            if lazyAssetLod and data.textures[chunk.id] and not textureAssetId then
+                lazyAssetLod = false
+            end
+            if lazyAssetLod and pbrTextures and not pbrAssetIds then
+                lazyAssetLod = false
+            end
+        end
         if isDynamicPackage then
-            tiers = {0, 1, 2}
+            tiers = lazyAssetLod and {0} or {0, 1, 2}
             local switching = manifest.lod.distance_switching
             local bounds = chunk.bounds
             local center = Vector3.new(
@@ -2106,6 +2795,22 @@ local function placeMeshPackage(data)
             chunkModel:SetAttribute("RBLXTerrainLODMidDistance", tonumber(switching.medium_distance_studs))
             chunkModel:SetAttribute("RBLXTerrainLODLowDistance", tonumber(switching.low_distance_studs))
             chunkModel:SetAttribute("RBLXTerrainLODHysteresis", tonumber(switching.hysteresis_studs))
+            chunkModel:SetAttribute("RBLXTerrainMeshLazyLOD", lazyAssetLod)
+            chunkModel:SetAttribute("RBLXTerrainLODCanQuery", not useCollision)
+            if lazyAssetLod then
+                if textureAssetId then
+                    chunkModel:SetAttribute("RBLXTerrainLODTextureAsset", textureAssetId)
+                end
+                if pbrAssetIds then
+                    chunkModel:SetAttribute("RBLXTerrainLODHasPBR", true)
+                    chunkModel:SetAttribute("RBLXTerrainLODNormalAsset", pbrAssetIds.normal)
+                    chunkModel:SetAttribute("RBLXTerrainLODRoughnessAsset", pbrAssetIds.roughness)
+                    chunkModel:SetAttribute("RBLXTerrainLODMetalnessAsset", pbrAssetIds.metalness)
+                end
+                chunkModel:SetAttribute("RBLXTerrainLODAsset0", renderAssetIds[0])
+                chunkModel:SetAttribute("RBLXTerrainLODAsset1", renderAssetIds[1])
+                chunkModel:SetAttribute("RBLXTerrainLODAsset2", renderAssetIds[2])
+            end
             CollectionService:AddTag(chunkModel, "RBLXTerrainMeshLODGroup")
         elseif manifest.lod.enabled then
             tiers = {requestedTier}
@@ -2113,6 +2818,10 @@ local function placeMeshPackage(data)
             tiers = {0}
         end
 
+        local localTextureImage = nil
+        if data.textures[chunk.id] and not textureAssetId then
+            localTextureImage = createEditableImageFromTexture(data.textures[chunk.id])
+        end
         for _, tier in ipairs(tiers) do
             local lodEntry = chunk.lods[tostring(tier)]
             local partName = isDynamicPackage and ("RenderLOD" .. tostring(tier)) or
@@ -2126,6 +2835,10 @@ local function placeMeshPackage(data)
             renderPart.CanQuery = not useCollision
             renderPart.CastShadow = manifest.render.cast_shadows
             renderPart.CFrame = meshPackageCFrame(chunk.origin)
+            local texture = data.textures[chunk.id]
+            if texture then
+                applyPackageAppearance(renderPart, textureAssetId, pbrAssetIds, localTextureImage)
+            end
             renderPart:SetAttribute("RBLXTerrainGenerated", true)
             renderPart:SetAttribute("RBLXTerrainChunkId", chunk.id)
             renderPart:SetAttribute("RBLXTerrainLODTier", tier)
@@ -2153,7 +2866,9 @@ local function placeMeshPackage(data)
                 collisionPart.CanQuery = true
                 collisionPart.Transparency = 1
                 collisionPart.CastShadow = false
-                collisionPart.CFrame = meshPackageCFrame(chunk.origin)
+                local collisionOrigin = chunk.collision.origin
+                collisionPart.CFrame = collisionOrigin and meshPackageCFrame(collisionOrigin)
+                    or meshPackageCFrame(chunk.origin)
                 collisionPart:SetAttribute("RBLXTerrainGenerated", true)
                 collisionPart:SetAttribute("RBLXTerrainCollisionProxy", true)
                 collisionPart:SetAttribute("RBLXTerrainCollisionPiece", stableIndex)
@@ -2163,15 +2878,13 @@ local function placeMeshPackage(data)
             end
         end
 
-        if manifest.format_version == 1 and manifest.lod.enabled and workspace.StreamingEnabled then
-            pcall(function()
-                chunkModel.LevelOfDetail = Enum.ModelLevelOfDetail.SLIM
-            end)
-        else
-            pcall(function()
-                chunkModel.LevelOfDetail = Enum.ModelLevelOfDetail.Disabled
-            end)
-        end
+        pcall(function()
+            -- Single-tier and legacy chunks use Roblox's distant composite.
+            -- Dynamic v2/v3 chunks use the explicit camera-distance controller.
+            chunkModel.LevelOfDetail = isDynamicPackage
+                and Enum.ModelLevelOfDetail.Disabled
+                or Enum.ModelLevelOfDetail.SLIM
+        end)
         chunkModel:SetAttribute("RBLXTerrainLODTier", isDynamicPackage and -1 or tiers[1])
         placedChunks += 1
         if placedChunks % batchSize == 0 then
@@ -2242,7 +2955,9 @@ local function buildStarterAsset(assetKey, preset)
     model.Archivable = true
     model:SetAttribute("RBLXTerrainGeneratedAsset", true)
     model:SetAttribute("RBLXTerrainAssetKey", assetKey)
-    model:SetAttribute("RBLXTerrainAssetVersion", 1)
+    model:SetAttribute("RBLXTerrainAssetVersion", 2)
+    model:SetAttribute("RBLXTerrainAssetStyle", "ParametricReference")
+    model:SetAttribute("RBLXTerrainLODPolicy", "RobloxSLIM")
     model:SetAttribute("RBLXTerrainCollisionRadiusStuds", preset.radius)
     local pivot = addStarterPart(model, "GroundPivot", Vector3.new(0.2,0.2,0.2),
         CFrame.new(), Color3.new(1,1,1), Enum.Material.SmoothPlastic,
@@ -2250,85 +2965,235 @@ local function buildStarterAsset(assetKey, preset)
     pivot.Transparency = 1
     model.PrimaryPart = pivot
 
+    local function shade(factor)
+        local target = factor >= 0
+            and Color3.fromRGB(190, 205, 150)
+            or Color3.fromRGB(30, 44, 28)
+        return preset.color:Lerp(target, math.min(0.24, math.abs(factor)))
+    end
+    local function leaf(name, position, size, yaw, pitch)
+        return addStarterPart(
+            model, name, size,
+            CFrame.new(position) * CFrame.Angles(pitch or 0, yaw or 0, 0),
+            shade((#name % 5 - 2) * 0.045),
+            Enum.Material.Grass, Enum.PartType.Ball, false
+        )
+    end
+    local function trunkSegment(name, width, height, y, lean, tint)
+        return addStarterPart(
+            model, name, Vector3.new(width, height, width),
+            CFrame.new(0, y, 0) * CFrame.Angles(0, 0, lean or 0),
+            Color3.fromRGB(103 + tint, 76 + tint, 51 + tint),
+            Enum.Material.Wood, Enum.PartType.Block, true
+        )
+    end
+    local function branch(name, angle, y, length, rise, thickness)
+        local middle = Vector3.new(
+            math.cos(angle) * length * 0.5, y + rise * 0.5,
+            math.sin(angle) * length * 0.5
+        )
+        local part = addStarterPart(
+            model, name, Vector3.new(thickness, length, thickness),
+            CFrame.new(middle) * CFrame.Angles(
+                -math.sin(angle) * 0.28, 0,
+                math.cos(angle) * 0.28
+            ),
+            Color3.fromRGB(111, 81, 54), Enum.Material.Wood,
+            Enum.PartType.Block, false
+        )
+        return part
+    end
+
     if preset.kind == "tree" or preset.kind == "pine" or preset.kind == "tropical" or
         preset.kind == "willow" or preset.kind == "dead" then
         local height = preset.height
-        addStarterPart(model, "Trunk", Vector3.new(1.2,height,1.2),
-            CFrame.new(0,height*0.5,0), Color3.fromRGB(103,76,51),
-            Enum.Material.Wood, Enum.PartType.Block, true)
+        local segmentHeight = height / 4
+        for segment = 1, 4 do
+            local width = 1.8 - segment * 0.22
+            trunkSegment(
+                "TrunkSegment" .. tostring(segment), width, segmentHeight + 0.25,
+                segmentHeight * (segment - 0.5),
+                (segment % 2 == 0 and 1 or -1) * 0.018, (segment - 2) * 2
+            )
+        end
         if preset.kind == "pine" then
-            for tier = 1, 4 do
-                local y = height * (0.30 + tier * 0.15)
-                local width = 11 * (1 - tier * 0.17)
-                addLeaf(model, "NeedleCanopy" .. tostring(tier), Vector3.new(0,y,0),
-                    Vector3.new(width,height*0.32,width), preset.color)
+            for tier = 1, 5 do
+                local y = height * (0.26 + tier * 0.135)
+                local radius = 6.1 * (1 - tier * 0.145)
+                leaf("NeedleCore" .. tier, Vector3.new(0, y, 0),
+                    Vector3.new(radius * 1.5, height * 0.23, radius * 1.5),
+                    tier * 0.17, 0)
+                for index = 1, 7 do
+                    local angle = (index - 1) * math.pi * 2 / 7 + tier * 0.21
+                    leaf("NeedleCluster" .. tier .. "_" .. index,
+                        Vector3.new(math.cos(angle) * radius * 0.56, y - height * 0.025,
+                            math.sin(angle) * radius * 0.56),
+                        Vector3.new(radius * 0.85, height * 0.19, radius * 0.85),
+                        angle, 0)
+                end
             end
         elseif preset.kind == "tropical" then
-            addLeaf(model, "CrownCenter", Vector3.new(0,height*0.84,0), Vector3.new(13,6,12), preset.color)
-            for index = 1, 5 do
-                local angle = index * math.pi * 2 / 5
-                addLeaf(model, "Crown" .. tostring(index),
-                    Vector3.new(math.cos(angle)*5,height*0.78,math.sin(angle)*5),
-                    Vector3.new(8,5,8), preset.color)
+            leaf("PalmCrownHeart", Vector3.new(0,height*0.91,0), Vector3.new(3.2,3.2,3.2), 0, 0)
+            for frond = 1, 9 do
+                local angle = (frond - 1) * math.pi * 2 / 9
+                local length = 7.0 + (frond % 3) * 0.8
+                for segment = 1, 3 do
+                    local t = segment / 3
+                    local distance = length * t * 0.5
+                    local y = height * 0.88 - t * (2.0 + (frond % 2))
+                    leaf("PalmFrond" .. frond .. "_" .. segment,
+                        Vector3.new(math.cos(angle) * distance, y, math.sin(angle) * distance),
+                        Vector3.new(4.4 * (1 - t * 0.34), 0.85, 2.0 * (1 - t * 0.2)),
+                        angle, 0.18 * t)
+                end
             end
         elseif preset.kind == "willow" then
-            addLeaf(model, "CrownCenter", Vector3.new(0,height*0.82,0), Vector3.new(11,5,10), preset.color)
-            for index = 1, 6 do
-                local angle = index * math.pi / 3
-                addLeaf(model, "DroopingCanopy" .. tostring(index),
-                    Vector3.new(math.cos(angle)*5,height*0.61,math.sin(angle)*5),
-                    Vector3.new(5,10,5), preset.color)
+            leaf("WillowCrownCore", Vector3.new(0,height*0.84,0), Vector3.new(8,5,8), 0, 0)
+            for branchIndex = 1, 12 do
+                local angle = (branchIndex - 1) * math.pi / 6
+                local radius = 5.5 + (branchIndex % 3) * 0.45
+                for segment = 1, 3 do
+                    local t = segment / 3
+                    leaf("WillowTendril" .. branchIndex .. "_" .. segment,
+                        Vector3.new(math.cos(angle) * radius, height * (0.76 - t * 0.31),
+                            math.sin(angle) * radius),
+                        Vector3.new(2.3, 4.0 + t * 1.7, 2.1),
+                        angle, 0.12 * t)
+                end
             end
         elseif preset.kind == "dead" then
-            for index = 1, 4 do
-                local sign = index % 2 == 0 and 1 or -1
-                addStarterPart(model, "DeadBranch" .. tostring(index), Vector3.new(0.55,8,0.55),
-                    CFrame.new(sign*2.8,height*(0.48+index*0.09),0) * CFrame.Angles(0,0,sign*0.46),
-                    Color3.fromRGB(88,69,51), Enum.Material.Wood, Enum.PartType.Block, true)
+            for index = 1, 7 do
+                local angle = (index - 1) * math.pi * 2 / 7
+                branch("DeadBranch" .. index, angle,
+                    height * (0.44 + (index % 3) * 0.09),
+                    5.0 + (index % 3), 2.5 + (index % 2) * 1.6, 0.55)
+            end
+            for index = 1, 3 do
+                addStarterPart(model, "BrokenCrown" .. index,
+                    Vector3.new(0.45, 4.0 + index, 0.45),
+                    CFrame.new((index - 2) * 1.2, height * 0.87, 0)
+                        * CFrame.Angles(0, 0, (index - 2) * 0.24),
+                    Color3.fromRGB(91, 68, 49), Enum.Material.Wood,
+                    Enum.PartType.Block, false)
             end
         else
-            addLeaf(model, "CanopyCenter", Vector3.new(0,height*0.83,0), Vector3.new(10,9,10), preset.color)
-            addLeaf(model, "CanopyLeft", Vector3.new(-4.2,height*0.74,0.5), Vector3.new(7,7,7), preset.color)
-            addLeaf(model, "CanopyRight", Vector3.new(4,height*0.76,-0.3), Vector3.new(7,7,7), preset.color)
+            for branchIndex = 1, 7 do
+                local angle = (branchIndex - 1) * math.pi * 2 / 7
+                branch("CrownBranch" .. branchIndex, angle,
+                    height * (0.62 + (branchIndex % 3) * 0.055),
+                    4.2 + (branchIndex % 3) * 0.55, 1.8, 0.55)
+            end
+            leaf("BroadleafCrownCore", Vector3.new(0,height*0.84,0),
+                Vector3.new(8.5,8.5,8.5), 0, 0)
+            for index = 1, 18 do
+                local angle = (index - 1) * math.pi * (3 - math.sqrt(5))
+                local radial = 3.0 + (index % 4) * 0.82
+                local vertical = height * (0.75 + (index % 5) * 0.035)
+                leaf("BroadleafCluster" .. index,
+                    Vector3.new(math.cos(angle) * radial, vertical, math.sin(angle) * radial),
+                    Vector3.new(4.2 + (index % 3) * 0.8,
+                        4.0 + (index % 4) * 0.6, 4.2 + (index % 2) * 0.6),
+                    angle, 0.06 * (index % 3))
+            end
         end
     elseif preset.kind == "rock" or preset.kind == "scree" then
         local size = preset.kind == "scree" and 3.4 or 7.5
-        for index = 1, 4 do
-            local angle = index * math.pi * 0.5
-            local offset = preset.kind == "scree" and 1.3 or 1.5
+        for index = 1, 7 do
+            local angle = (index - 1) * math.pi * 2 / 7
+            local offset = preset.kind == "scree" and 1.6 or 1.8
+            local massSize = size * (0.58 + (index % 4) * 0.13)
             addStarterPart(model, "RockMass" .. tostring(index),
-                Vector3.new(size*(0.8+index*0.07),size*(0.65+index*0.04),size*(0.75+index*0.05)),
-                CFrame.new(math.cos(angle)*offset,size*0.38,math.sin(angle)*offset)
-                    * CFrame.Angles(index*0.17,angle,index*0.11),
-                preset.color, Enum.Material.Rock, Enum.PartType.Ball, true)
+                Vector3.new(massSize, massSize * (0.58 + (index % 3) * 0.08), massSize * 0.84),
+                CFrame.new(math.cos(angle) * offset, size * (0.28 + (index % 3) * 0.055),
+                    math.sin(angle) * offset)
+                    * CFrame.Angles(index * 0.13, angle, index * 0.09),
+                preset.color, Enum.Material.Rock,
+                index % 2 == 0 and Enum.PartType.Wedge or Enum.PartType.Ball, true)
         end
+        addStarterPart(model, "RockCrest", Vector3.new(size * 0.72, size * 0.45, size * 0.72),
+            CFrame.new(0, size * 0.72, 0) * CFrame.Angles(0.2, 0.4, -0.12),
+            shade(-0.08), Enum.Material.Rock, Enum.PartType.Wedge, true)
     elseif preset.kind == "cactus" then
-        addStarterPart(model, "CactusBody", Vector3.new(1.4,7,1.4),
-            CFrame.new(0,3.5,0), preset.color, Enum.Material.Grass, Enum.PartType.Block, true)
-        addStarterPart(model, "CactusArmLeft", Vector3.new(0.8,2.4,0.8),
-            CFrame.new(-1.1,3.4,0), preset.color, Enum.Material.Grass, Enum.PartType.Block, false)
-        addStarterPart(model, "CactusArmRight", Vector3.new(0.8,2.6,0.8),
-            CFrame.new(1.1,4.3,0), preset.color, Enum.Material.Grass, Enum.PartType.Block, false)
+        addStarterPart(model, "CactusBody", Vector3.new(1.8,8.5,1.8),
+            CFrame.new(0,4.25,0), preset.color, Enum.Material.Grass, Enum.PartType.Cylinder, true)
+        for index = 1, 2 do
+            local x = index == 1 and -1.25 or 1.25
+            local y = index == 1 and 3.5 or 4.5
+            local sign = index == 1 and -1 or 1
+            addStarterPart(model, "CactusArmStem" .. index, Vector3.new(0.8,3.2,0.8),
+                CFrame.new(x,y,0) * CFrame.Angles(0,0,sign * 0.14),
+                preset.color, Enum.Material.Grass, Enum.PartType.Cylinder, false)
+            addStarterPart(model, "CactusArmTip" .. index, Vector3.new(0.8,2.1,0.8),
+                CFrame.new(x + sign*0.6,y + 1.6,0) * CFrame.Angles(0,0,-sign*0.08),
+                preset.color, Enum.Material.Grass, Enum.PartType.Cylinder, false)
+        end
     else
-        local count = preset.kind == "reeds" and 8
-            or ((preset.kind == "grass" or preset.kind == "fern") and 7 or 5)
+        local count = preset.kind == "reeds" and 13
+            or ((preset.kind == "grass" or preset.kind == "fern") and 12 or 10)
         for index = 1, count do
-            local angle = index * math.pi * (3 - math.sqrt(5))
-            local radius = preset.radius * 0.72
-            local height = preset.kind == "reeds" and (4 + index % 4) or (2.2 + index % 3 * 0.45)
+            local angle = (index - 1) * math.pi * (3 - math.sqrt(5))
+            local radius = preset.radius * (0.35 + (index % 4) * 0.19)
+            local height = preset.kind == "reeds" and (4.5 + index % 5) or (2.4 + index % 4 * 0.48)
             local x, z = math.cos(angle)*radius, math.sin(angle)*radius
             if preset.kind == "grass" or preset.kind == "reeds" then
-                addStarterPart(model, "Blade" .. tostring(index), Vector3.new(0.22,height,0.22),
-                    CFrame.new(x,height*0.5,z), preset.color, Enum.Material.Grass, Enum.PartType.Block, false)
+                addStarterPart(model, "Blade" .. tostring(index),
+                    Vector3.new(0.24,height,0.24),
+                    CFrame.new(x,height*0.5,z) * CFrame.Angles(0,angle,math.cos(angle)*0.12),
+                    shade((index % 4 - 2) * 0.04), Enum.Material.Grass, Enum.PartType.Block, false)
+            elseif preset.kind == "fern" then
+                for frond = 1, 3 do
+                    leaf("Fern" .. index .. "_" .. frond,
+                        Vector3.new(x * frond * 0.36, height * frond * 0.36,
+                            z * frond * 0.36),
+                        Vector3.new(2.8,0.65,1.1), angle, 0.12 * frond)
+                end
             else
-                addLeaf(model, "LeafClump" .. tostring(index), Vector3.new(x,height*0.4,z),
-                    Vector3.new(2.8,1.8,2.8), preset.color)
+                leaf("LeafClump" .. tostring(index), Vector3.new(x,height*0.4,z),
+                    Vector3.new(2.8 + (index % 3) * 0.5,2.0,2.8), angle, 0.0)
             end
         end
     end
+    model:SetAttribute("RBLXTerrainPartCount", #model:GetDescendants())
+    local lod0 = Instance.new("Model")
+    lod0.Name = "RBLXTerrainLOD0"
+    for _, child in ipairs(model:GetChildren()) do
+        if child ~= pivot then child.Parent = lod0 end
+    end
+    lod0.Parent = model
+    local lod1 = Instance.new("Model")
+    lod1.Name = "RBLXTerrainLOD1"
+    lod1.Parent = model
+    local lod2 = Instance.new("Model")
+    lod2.Name = "RBLXTerrainLOD2"
+    lod2.Parent = model
+    local height = preset.height or 8
+    if preset.kind == "tree" or preset.kind == "pine" or preset.kind == "tropical" or
+        preset.kind == "willow" or preset.kind == "dead" then
+        addStarterPart(lod1, "Trunk", Vector3.new(1.1,height,1.1),
+            CFrame.new(0,height*0.5,0), Color3.fromRGB(103,76,51),
+            Enum.Material.Wood, Enum.PartType.Block, true)
+        addLeaf(lod1, "Canopy", Vector3.new(0,height*0.78,0),
+            Vector3.new(preset.radius*2.1,height*0.48,preset.radius*2.1), preset.color)
+        addStarterPart(lod2, "Trunk", Vector3.new(1.4,height*0.75,1.4),
+            CFrame.new(0,height*0.375,0), Color3.fromRGB(103,76,51),
+            Enum.Material.Wood, Enum.PartType.Block, false)
+        addLeaf(lod2, "Canopy", Vector3.new(0,height*0.79,0),
+            Vector3.new(preset.radius*2.4,height*0.42,preset.radius*2.4), preset.color)
+    elseif preset.kind == "rock" or preset.kind == "scree" then
+        local size = preset.kind == "scree" and 3.4 or 7.5
+        addStarterPart(lod1, "Rock", Vector3.new(size*1.8,size*1.15,size*1.55),
+            CFrame.new(0,size*0.52,0), preset.color, Enum.Material.Rock, Enum.PartType.Ball, false)
+        addStarterPart(lod2, "Rock", Vector3.new(size*2.0,size*0.85,size*1.7),
+            CFrame.new(0,size*0.42,0), preset.color, Enum.Material.Rock, Enum.PartType.Ball, false)
+    else
+        local size = math.max(1.5, preset.radius * (preset.kind == "grass" and 1.1 or 1.5))
+        addLeaf(lod1, "Foliage", Vector3.new(0,size*0.5,0),
+            Vector3.new(size*1.5,size,size*1.5), preset.color)
+        addLeaf(lod2, "Foliage", Vector3.new(0,size*0.38,0),
+            Vector3.new(size*1.8,size*0.72,size*1.8), preset.color)
+    end
     return model
 end
-
 local function generateMissingStarterAssets()
     if importing then
         return
@@ -2340,7 +3205,7 @@ local function generateMissingStarterAssets()
     end
     local recording = ChangeHistoryService:TryBeginRecording(
         "RBLXTerrainEnvironmentAssetGeneration",
-        "Generate RBLX Terrain Starter Environment Assets"
+        "Generate RBLX Terrain Parametric Environment Templates"
     )
     if not recording then
         setStatus("Could not start an Undo recording. No starter assets were generated.")
@@ -2355,7 +3220,8 @@ local function generateMissingStarterAssets()
             writes += 1
         end
         for assetKey, preset in pairs(STARTER_ASSET_PRESETS) do
-            if assetFolder:FindFirstChild(assetKey) then
+            local existing = assetFolder:FindFirstChild(assetKey)
+            if existing then
                 skipped += 1
             else
                 local model = buildStarterAsset(assetKey, preset)
@@ -2378,7 +3244,7 @@ local function generateMissingStarterAssets()
             ". One Studio Undo reverts partial changes.")
     else
         setStatus(string.format(
-            "Generated %d starter Models; preserved %d existing templates. Replace the primitive placeholders with custom meshes and textures when ready.",
+            "Generated %d parametric reference Models; preserved %d existing templates. Replace any reference template with a project-authored Model or MeshPart to supply final art.",
             created, skipped
         ))
     end
@@ -2441,7 +3307,7 @@ selectMeshButton.Activated:Connect(function()
         return
     end
     local ok, files = pcall(function()
-        return StudioService:PromptImportFilesAsync({"meshbin", "json"})
+        return StudioService:PromptImportFilesAsync({"meshbin", "json", "rgba"})
     end)
     if not ok then
         setStatus("Mesh package file import failed: " .. tostring(files))
@@ -2476,7 +3342,7 @@ placeMeshButton.Activated:Connect(function()
         return
     end
     if not importedMesh then
-        setStatus("Select MeshPackage.json and all referenced .meshbin files first.")
+        setStatus("Select MeshPackage.json, all referenced .meshbin files and all referenced .rgba texture sidecars first.")
         return
     end
     importing = true
@@ -2535,7 +3401,7 @@ end)
 publishMeshButton.Activated:Connect(function()
     if importing then return end
     if not importedMesh then
-        setStatus("Select a valid MeshPackage.json and all referenced .meshbin files first.")
+        setStatus("Select a valid MeshPackage.json, all referenced .meshbin files and all referenced .rgba texture sidecars first.")
         return
     end
     importing = true

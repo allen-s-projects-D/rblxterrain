@@ -2,12 +2,17 @@
 import math
 import unittest
 
+from rblxterrain.pbr import bake_pbr_texture_maps
+from rblxterrain.materials import validate_palette
 from rblxterrain.mesh_export import (
     MESH_HEADER,
     MESH_MAGIC,
     decode_mesh_binary,
     encode_mesh_binary,
     grid_lod_indices,
+    MAX_MESH_PACKAGE_BYTES,
+    MAX_MESH_PACKAGE_TEXTURE_BYTES,
+    validate_mesh_package_budgets,
 )
 
 
@@ -26,6 +31,18 @@ class MeshExportTests(unittest.TestCase):
         self.assertEqual(result["colors"], self.colors)
         self.assertEqual(result["triangles"], self.triangles)
         self.assertEqual(len(payload), MESH_HEADER.size + 4 * 15 + 2 * 12)
+
+    def test_uv_binary_round_trip_preserves_normalized_coordinates(self):
+        uvs = [(0, 1), (1, 1), (0, 0), (1, 0)]
+        payload = encode_mesh_binary(self.vertices, self.triangles, self.colors, uvs=uvs)
+        result = decode_mesh_binary(payload)
+        self.assertEqual(result["version"], 2)
+        self.assertEqual(result["uvs"], [tuple(map(float, uv)) for uv in uvs])
+        self.assertEqual(len(payload), MESH_HEADER.size + 4 * 23 + 2 * 12)
+
+    def test_uv_binary_rejects_out_of_range_coordinates(self):
+        with self.assertRaisesRegex(ValueError, "normalized 0..1"):
+            encode_mesh_binary(self.vertices, self.triangles, self.colors, uvs=[(0, 0), (1, 0), (1.1, 0), (0, 1)])
 
     def test_binary_rejects_non_finite_vertices(self):
         with self.assertRaisesRegex(ValueError, "non-finite"):
@@ -46,6 +63,86 @@ class MeshExportTests(unittest.TestCase):
             decode_mesh_binary(b"BADMAGIC" + payload[8:])
         with self.assertRaisesRegex(ValueError, "byte length"):
             decode_mesh_binary(payload[:-1])
+
+    def test_package_payload_budgets_accept_boundary_and_reject_overflow(self):
+        result = validate_mesh_package_budgets(
+            MAX_MESH_PACKAGE_BYTES - 1024, 512, 512
+        )
+        self.assertEqual(result["total_bytes"], MAX_MESH_PACKAGE_BYTES)
+        with self.assertRaisesRegex(ValueError, "package payload"):
+            validate_mesh_package_budgets(
+                MAX_MESH_PACKAGE_BYTES - 100, 50, 100
+            )
+        with self.assertRaisesRegex(ValueError, "RGBA textures"):
+            validate_mesh_package_budgets(
+                0, MAX_MESH_PACKAGE_TEXTURE_BYTES + 1, 0
+            )
+        with self.assertRaisesRegex(ValueError, "cannot be negative"):
+            validate_mesh_package_budgets(-1, 0, 0)
+
+    def test_texture_rgba_is_bounded_and_top_down(self):
+        from rblxterrain.mesh_export import encode_texture_rgba
+        colors = [(x * 10, z * 20, 30) for z in range(3) for x in range(4)]
+        payload, width, height = encode_texture_rgba(colors, 4, 3, max_dimension=3)
+        self.assertEqual((width, height), (3, 3))
+        self.assertEqual(len(payload), width * height * 4)
+        self.assertEqual(tuple(payload[:4]), (0, 0, 30, 255))
+        self.assertEqual(tuple(payload[-4:]), (30, 40, 30, 255))
+
+    def test_palette_preserves_validated_pbr_overrides(self):
+        palette = validate_palette({
+            "materials": [{
+                "name": "CustomStone",
+                "rgb": [12, 34, 56],
+                "pbr": {"roughness": 0.37, "metalness": 0.12, "normal_strength": 0.8},
+            }]
+        })
+        self.assertEqual(palette["materials"][0]["pbr"], {
+            "roughness": 0.37, "metalness": 0.12, "normal_strength": 0.8,
+        })
+
+    def test_palette_rejects_invalid_or_unknown_pbr_values(self):
+        for pbr in ({"roughness": 1.1}, {"metalness": -0.1},
+                    {"normal_strength": float("nan")}, {"specular": 0.5}):
+            with self.subTest(pbr=pbr):
+                with self.assertRaises(ValueError):
+                    validate_palette({
+                        "materials": [{"name": "CustomStone", "rgb": [12, 34, 56], "pbr": pbr}]
+                    })
+
+    def test_pbr_baker_emits_aligned_deterministic_maps_with_palette_overrides(self):
+        names = ["Grass", "Rock", "Rock", "Grass"]
+        positions = [
+            (0.0, 10.0, 0.0), (4.0, 10.0, 0.0),
+            (0.0, 10.0, 4.0), (4.0, 10.0, 4.0),
+        ]
+        overrides = {"Rock": {"roughness": 0.42, "metalness": 0.2, "normal_strength": 0.9}}
+        first = bake_pbr_texture_maps(names, 2, 2, positions, overrides)
+        self.assertEqual(first, bake_pbr_texture_maps(names, 2, 2, positions, overrides))
+        self.assertEqual(set(first), {"normal", "roughness", "metalness"})
+        for payload, width, height in first.values():
+            self.assertEqual((width, height), (2, 2))
+            self.assertEqual(len(payload), 16)
+        roughness, _, _ = first["roughness"]
+        metalness, _, _ = first["metalness"]
+        self.assertEqual(roughness[4:8], bytes((107, 107, 107, 255)))
+        self.assertEqual(metalness[4:8], bytes((51, 51, 51, 255)))
+        normal, _, _ = first["normal"]
+        self.assertTrue(any(normal[i:i + 3] != bytes((127, 127, 255))
+                            for i in range(0, len(normal), 4)))
+        flat_normal, _, _ = bake_pbr_texture_maps(
+            ["Air"] * 4, 2, 2, positions
+        )["normal"]
+        self.assertEqual(flat_normal[:4], bytes((127, 127, 255, 255)))
+
+    def test_pbr_baker_rejects_invalid_world_coordinates_and_dimensions(self):
+        with self.assertRaisesRegex(ValueError, "matching material"):
+            bake_pbr_texture_maps(["Grass"], 2, 2, [(0, 0, 0)] * 4)
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            bake_pbr_texture_maps(
+                ["Grass"] * 4, 2, 2,
+                [(0, 0, 0), (1, 0, 0), (0, 0, 1), (float("inf"), 0, 1)],
+            )
 
     def test_lod_preserves_both_grid_edges_for_non_divisible_strides(self):
         lod = grid_lod_indices(8, 7, 4)

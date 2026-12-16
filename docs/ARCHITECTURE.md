@@ -9,6 +9,7 @@ RBLX Terrain Studio separates the procedural field, Blender authoring, Roblox pa
 - `rblxterrain/hydrology.py`: Priority-Flood depression routing, multiple-flow-direction runoff accumulation and widened drainage carving.
 - `rblxterrain/overrides.py`: resampling of persistent sculpt and material-paint edit fields.
 - `rblxterrain/materials.py`: editable stock/custom material palette, exact RGB validation and Blender-linear/sRGB conversion.
+- `rblxterrain/pbr.py`: deterministic palette-driven tangent-space normal, roughness and metalness map baking for mesh chunks.
 - `rblxterrain/biomes.py`: world-coordinate temperature/moisture fields, deterministic nine-biome classification, palette mapping and Blender color conversion.
 - `rblxterrain/strata.py`: validated per-biome topsoil, subsoil, fractured-rock and bedrock profiles.
 - `rblxterrain/caves.py`: deterministic cave tunnel graphs, junction chambers and cliff-shelf overhang descriptors.
@@ -32,7 +33,7 @@ Material painting is stored in the point-domain color attribute `RBLX_MaterialPa
 
 ## World coordinates
 
-The master Legends of War world envelope is 36,864 studs. The same seed and envelope must be used for every tile. Tile origins are world-space centers. The world minimum X/Z bounds must align to the 4-stud voxel grid. Procedural noise is evaluated using world coordinates, so samples that represent the same world coordinate are deterministic across separate generation calls. Export erosion is computed once over a shared coarse world field, then sampled consistently into all tiles. A one-cell halo around every tile produces identical edge gradients for automatic material classification.
+The configured world envelope is the shared scale for a continuous tiled world. The same seed and envelope must be used for every tile. Tile origins are world-space centers. The world minimum X/Z bounds must align to the 4-stud voxel grid. Procedural noise is evaluated using world coordinates, so samples that represent the same world coordinate are deterministic across separate generation calls. Export erosion is computed once over a shared coarse world field, then sampled consistently into all tiles. A one-cell halo around every tile produces identical edge gradients for automatic material classification.
 
 Blender coordinates map to Roblox as follows:
 

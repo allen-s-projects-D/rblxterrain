@@ -33,7 +33,7 @@ def validate_palette(data):
             raise ValueError("Duplicate RGB key: " + name)
         seen_names.add(name)
         seen_colors.add(color)
-        normalized.append({
+        normalized_item = {
             "name": name,
             "enum": str(item.get("enum", item.get("base_material", name))),
             "rgb": color,
@@ -41,7 +41,11 @@ def validate_palette(data):
             "base_material": item.get("base_material", item.get("enum", name)),
             "material_variant": item.get("material_variant", ""),
             "custom": bool(custom or item.get("custom", False))
-        })
+        }
+        if "pbr" in item:
+            from .pbr import validate_pbr_settings
+            normalized_item["pbr"] = validate_pbr_settings(item.get("pbr"))
+        normalized.append(normalized_item)
 
     for item in data["materials"]:
         add_material(item, False)
