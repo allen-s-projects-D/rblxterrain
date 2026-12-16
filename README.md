@@ -1,59 +1,107 @@
 # RBLX Terrain Studio
 
-A procedural terrain-generation Blender add-on built for Roblox world production and Legends of War.
+A procedural Blender terrain authoring and Roblox interchange extension for **Legends of War**.
 
-## Status
+Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and newer**, with no upper version cap. The 3.6 line is intentionally unsupported because its LTS support ended in June 2025.
 
-Initial development release with a working procedural core, Blender sidebar, mesh generation, erosion and hydrology passes, and Roblox-oriented heightmap export. It is self-contained and does not depend on paid add-ons, external applications, NumPy, or network access.
+## Feature set
 
-## Included systems
+### Procedural terrain
 
-- Fractal macro, mid-scale and fine surface noise with domain warping.
-- Continent masks, coastal shelves, configurable edge falloff and land coverage.
-- Directional ridged mountain systems, ridge sharpness, valley definition and plateau/terrace controls.
-- Hydraulic droplet erosion, D8 flow accumulation with river carving, and thermal talus relaxation.
-- Climate profiles plus Legends of War region profiles: Snowy Mountains, Highlands, River Valley, Western Plains, Swamplands, Southern Coast, and Volcanic Ranges.
-- World-coordinate tiling: use the same seed and world envelope, then set each tile's world-space center to obtain matching shared-edge samples.
-- Mesh vertex attributes for elevation and normalized slope.
-- 16-bit grayscale PNG heightmaps with JSON sidecars containing Roblox stud dimensions, vertical scale, seed, and tile placement.
+- Deterministic, seeded fractal noise layers with domain warping.
+- Large landmass shaping, coast shelves, island falloff and signed below-sea-level bathymetry.
+- Directional mountain chains, ridges, broad shoulders, valley separation, hills, plateaus and terraces.
+- Region profiles for Snowy Mountains, Highlands, River Valley, Western Plains, Swamplands, Southern Coast and Volcanic Ranges.
+- Climate profiles for Temperate, Alpine, Arid, Tropical and Volcanic terrain.
+- Hydraulic droplet erosion, D8 flow accumulation / river carving and thermal slope relaxation.
+- NumPy-accelerated rectangular heightfield generation when NumPy is available; a pure-Python fallback is retained for portability.
 
-## Compatibility
+### Non-destructive editing
 
-- Blender 5.3.1 is the primary target.
-- The add-on code is intentionally written against stable Blender APIs and avoids 5.x-only calls.
-- The source package also supports legacy add-on installation in Blender 3.6+; the Extension manifest targets Blender 4.2+.
+- Generated meshes include elevation, base elevation, slope and material-paint attributes.
+- Sculpt offsets are stored relative to the unsculpted procedural base and reapplied on regeneration.
+- Material paint is stored separately, survives regeneration and is carried into mesh chunks.
+- The material paint layer can be painted using Blender Vertex Paint Mode with a palette-driven brush.
+- Regeneration preservation requires the regular grid topology. Do not enable Dyntopo or remesh the generated source before regeneration; those operations change vertex topology.
 
-## Install
+### Roblox Terrain pipeline
 
-For Blender 4.2+ use **Edit → Preferences → Get Extensions → Install from Disk** and select the built ZIP from `dist/`.
+- Production heightmaps use **one pixel per 4 × 4-stud Terrain voxel**.
+- Tiles never exceed **4096 × 4096 pixels**. Large regions are split into balanced tiles.
+- Every tile includes a 16-bit grayscale PNG, exact RGB colormap PNG, raw binary handoff files, JSON metadata, palette snapshot and exact Studio selection instructions.
+- Height values use one fixed shared world range across tiles. No independent tile normalization.
+- An orientation fixture contains an L-shaped landmark to detect mirrored or rotated image mapping.
+- The editable stock palette contains Roblox's standard material RGB keys. Expanded Terrain custom slot definitions can be added in the JSON palette (indices 2–63).
+- Optional Roblox Studio companion plugin writes native 4-stud voxels, applies surface/subsurface materials and water, and offers an early procedural cave-carving pass.
 
-For Blender 3.6–4.1 install the source folder as a legacy add-on (or install the legacy ZIP) from Preferences → Add-ons → Install.
+### Mesh output
 
-## First use
+- Regular terrain meshes can be split into chunks with shared border vertices.
+- Chunk planning targets fewer than 20,000 triangles and no horizontal side over 2,048 studs.
+- Preflight checks triangle count, dimensions, unapplied scale/rotation, material slots, palette names and material-paint attribute type.
 
-1. Open the 3D Viewport and press N.
-2. Open the **RBLX Terrain** tab.
-3. Configure dimensions, resolution, seed, landform profile, mountain systems, erosion, and export settings.
-4. Choose **Generate Terrain**.
+## Installation
 
-Generation creates a mesh object with terrain metadata. The mesh is deliberately independent of any game-specific model hierarchy so it can be sculpted, split, decimated, or exported as needed.
+Build both Blender packages:
 
-## Roblox workflow
+```bash
+python scripts/build_extension.py
+```
 
-Roblox Terrain is voxel-based, while Blender terrain is a mesh. Use the 16-bit heightmap export for a predictable heightfield handoff into a Roblox import workflow. Set horizontal dimensions and vertical range to the intended Roblox stud dimensions. The add-on does not claim to directly create Roblox voxel Terrain; mesh and heightmap export are separate, explicit outputs.
+For Blender 4.2+ style extension installation (Blender 4.5+ is the supported baseline), choose **Edit → Preferences → Get Extensions → Install from Disk** and select:
 
-## Development
+`dist/rblx_terrain_studio-0.3.0.zip`
 
-The procedural engine is pure Python and can be tested outside Blender:
+The script also produces a manual add-on ZIP for environments that use the legacy add-on installer. It does **not** restore Blender 3.6 compatibility.
+
+After installation, open the 3D Viewport, press **N**, and select **RBLX Terrain**.
+
+## Legends of War starting configuration
+
+The configured master region is 36,864 × 36,864 studs. Keep the same random seed and world envelope across all regions. Tile origins are world-space centers; tile boundaries sample the same world-coordinate noise field.
+
+The default Roblox export tile ceiling is 8,192 studs. The exporter balances tile sizes so all outputs fit the 4-stud pixel grid and remain below Roblox's 4,096-pixel image limit.
+
+## Roblox export workflow
+
+1. Generate the terrain and use Sculpt Mode / Vertex Paint as needed.
+2. Choose the material palette and set its paint brush from the sidebar.
+3. Use **Export Roblox Terrain Package**.
+4. Import large heightmap/colormap tiles through **Terrain Editor → Create → Import**. Follow each tile's `Studio.txt` values exactly.
+5. Import the 64×64 L fixture before the production world to verify axes in your Studio environment.
+6. Use the Studio companion only for smaller regions that require direct voxel writing, water channels or the initial cave pass. It has a 30-million-cell safety limit; use the native importer for large world tiles.
+
+## Build the Studio companion
+
+The companion source is in `roblox-studio-plugin/`. With Rojo 7.5+ installed:
+
+```bash
+cd roblox-studio-plugin
+rojo build default.project.json --plugin RBLXTerrainStudio.rbxm
+```
+
+See its README for import steps and the direct voxel import limit.
+
+## Tests
+
+Run the core/export/chunk/edit-layer suite:
 
 ```bash
 python -m unittest discover -s tests -v
-python scripts/build_extension.py
-blender --background --python tests/blender_smoke.py
 ```
 
-The Blender integration is tested in Blender's own Python runtime. See `docs/ARCHITECTURE.md` and `docs/WORKFLOW.md`.
+Run Blender registration, mesh generation, sculpt preservation and paint preservation inside Blender:
+
+```bash
+blender --background --factory-startup --python tests/blender_smoke.py
+```
+
+A GitHub Actions matrix exercises Blender 4.5 LTS, 5.2 LTS and 5.3.1. A successful Python-only suite does not replace the Blender runtime matrix or a manual Roblox Studio import.
+
+## Known limitations
+
+This is an active development project, not complete Gaea parity. Curve-driven roads/rivers and building pads, explicit per-pixel voxel preview, character dummy and slope overlay, biome object scattering, robust hand-authored cave graphs, and automatic Studio asset placement are still planned. The companion cave feature is procedural noise-based carving rather than a full cave authoring system.
 
 ## License
 
-MIT. See LICENSE.
+MIT. See `LICENSE`.
