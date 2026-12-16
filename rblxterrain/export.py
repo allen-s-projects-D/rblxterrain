@@ -27,19 +27,19 @@ def _write_png(path, width, height, bit_depth, color_type, rows):
             stream.write(_chunk(b"IDAT", final))
         stream.write(_chunk(b"IEND", b""))
 
-def _row_gray16(row, minimum, maximum):
+def _row_gray16(row, minimum, maximum, value_scale=1.0, value_offset=0.0):
     span = maximum - minimum
     if span <= 0:
         span = 1.0
     if hasattr(row, "astype") and hasattr(row, "__array__"):
         import numpy as np
-        values = np.asarray(row, dtype=np.float64)
+        values = np.asarray(row, dtype=np.float64) * value_scale + value_offset
         values = np.clip((values - minimum) / span, 0.0, 1.0)
         return np.rint(values * 65535.0).astype(">u2").tobytes()
-    values = [max(0, min(65535, int(round(((float(value) - minimum) / span) * 65535.0)))) for value in row]
+    values = [max(0, min(65535, int(round((((float(value)*value_scale+value_offset) - minimum) / span) * 65535.0)))) for value in row]
     return struct.pack(">" + ("H" * len(values)), *values)
 
-def write_heightmap_png(path, grid, minimum=0.0, maximum=None):
+def write_heightmap_png(path, grid, minimum=0.0, maximum=None, value_scale=1.0, value_offset=0.0):
     """Write a 16-bit grayscale PNG without passing through Blender color management.
 
     Minimum and maximum are world-height bounds, not tile-local normalization.
@@ -53,7 +53,7 @@ def write_heightmap_png(path, grid, minimum=0.0, maximum=None):
         maximum = max(max(float(v) for v in row) for row in grid)
     if maximum <= minimum:
         raise ValueError("Heightmap maximum must exceed minimum")
-    rows = (_row_gray16(row, float(minimum), float(maximum)) for row in reversed(grid))
+    rows = (_row_gray16(row, float(minimum), float(maximum), float(value_scale), float(value_offset)) for row in reversed(grid))
     _write_png(path, width, height, 16, 0, rows)
     return {"width": width, "height": height, "bit_depth": 16, "minimum": float(minimum), "maximum": float(maximum)}
 
@@ -130,3 +130,79 @@ def write_heightmap_metadata(path, grid, width_studs, depth_studs, vertical_scal
         json.dump(metadata, stream, indent=2)
         stream.write("\n")
     return metadata_path
+
+
+def write_material_colormap_from_fields(path, height_grid, slope_grid, palette):
+    """Stream an exact-key Roblox colormap from elevation and slope fields."""
+    from .materials import classify_material_name
+    colors = {entry["name"]: entry["rgb"] for entry in palette["materials"]}
+    names = ("Water", "Snow", "Rock", "Basalt", "Sand", "Grass")
+    fallback = "Ground" if "Ground" in colors else palette["materials"][0]["name"]
+    for name in names:
+        if name not in colors:
+            colors[name] = colors[fallback]
+    height = len(height_grid)
+    width = len(height_grid[0]) if height else 0
+    if width < 2 or height < 2 or len(slope_grid) != height:
+        raise ValueError("Height and slope fields must be matching grids of at least 2x2")
+    def rows():
+        for y in range(height-1, -1, -1):
+            hrow, srow = height_grid[y], slope_grid[y]
+            if hasattr(hrow, "__array__"):
+                import numpy as np
+                h = np.asarray(hrow, dtype=np.float64)
+                slope = np.asarray(srow, dtype=np.float64)
+                rgb = np.empty((width, 3), dtype=np.uint8)
+                rgb[:] = colors["Grass"]
+                if "Sand" in colors:
+                    rgb[h <= float(palette["rules"].get("sand_below", 0.10))] = colors["Sand"]
+                if "Basalt" in colors:
+                    rgb[h >= float(palette["rules"].get("rock_height_above", 0.70))] = colors["Basalt"]
+                if "Rock" in colors:
+                    rgb[slope >= float(palette["rules"].get("rock_slope_above", 0.56))] = colors["Rock"]
+                if "Snow" in colors:
+                    rgb[h >= float(palette["rules"].get("snow_above", 0.84))] = colors["Snow"]
+                if "Water" in colors:
+                    rgb[h <= float(palette["rules"].get("water_below", -1.0))] = colors["Water"]
+                yield rgb.tobytes()
+            else:
+                raw = bytearray()
+                for x in range(width):
+                    name = classify_material_name(float(hrow[x]), float(srow[x]), palette["rules"])
+                    raw.extend(colors.get(name, colors[fallback]))
+                yield bytes(raw)
+    _write_png(path, width, height, 8, 2, rows())
+    return {"width": width, "height": height, "bit_depth": 8, "color_type": "RGB"}
+
+def write_roblox_studio_instructions(path, width_studs, depth_studs, vertical_range_studs,
+                                     origin_x, origin_z, sea_level_y, tile_name):
+    """Write explicit Terrain Editor Import selection and sea-level settings."""
+    center_y = sea_level_y + vertical_range_studs * 0.5
+    content = [
+        "RBLX TERRAIN STUDIO - ROBLOX STUDIO IMPORT",
+        "Tile: " + str(tile_name),
+        "",
+        "Terrain Editor > Create > Import",
+        "Heightmap: Height.png",
+        "Colormap: Colormap.png",
+        "",
+        "Enter these values in the Terrain Editor selection settings:",
+        "Selection Size X: %.3f" % width_studs,
+        "Selection Size Y: %.3f" % vertical_range_studs,
+        "Selection Size Z: %.3f" % depth_studs,
+        "Selection Position X: %.3f" % origin_x,
+        "Selection Position Y: %.3f" % center_y,
+        "Selection Position Z: %.3f" % origin_z,
+        "",
+        "Height mapping:",
+        "Black = %.3f studs (sea-level baseline)" % sea_level_y,
+        "White = %.3f studs" % (sea_level_y + vertical_range_studs),
+        "Sea Level Y: %.3f studs" % sea_level_y,
+        "",
+        "Sampling: 1 pixel = 4 x 4 studs (one Roblox terrain voxel per pixel).",
+        "Image axes: left-to-right = negative-to-positive X; top-to-bottom = positive-to-negative Z.",
+        "Blender axes: X -> Roblox X, Y -> Roblox Z, Z -> Roblox Y.",
+        "Do not resize or resample either PNG before import."
+    ]
+    with open(path, "w", encoding="utf-8") as stream:
+        stream.write("\\n".join(content) + "\\n")
