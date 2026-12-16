@@ -52,3 +52,32 @@ def copy_point_float_attribute(source_mesh, target_mesh, name, source_indices):
         return None
     values = [source.data[index].value for index in source_indices]
     return create_point_float_attribute(target_mesh, name, values)
+
+
+def create_point_color_attribute(mesh, name, rgba_values):
+    """Create a point-domain linear RGBA color attribute."""
+    existing = mesh.attributes.get(name)
+    if existing is not None:
+        mesh.attributes.remove(existing)
+    if len(rgba_values) != len(mesh.vertices):
+        raise ValueError("%s must contain one color per mesh vertex" % name)
+    attribute = mesh.color_attributes.new(name=name, type="FLOAT_COLOR", domain="POINT")
+    flat = []
+    for color in rgba_values:
+        if len(color) != 4:
+            raise ValueError("%s values must be RGBA tuples" % name)
+        flat.extend(float(channel) for channel in color)
+    attribute.data.foreach_set("color", flat)
+    return attribute
+
+def copy_point_attribute(source_mesh, target_mesh, name, source_indices):
+    """Copy supported point attributes (float or color) to a mesh chunk."""
+    source = source_mesh.attributes.get(name)
+    if source is None or source.domain != "POINT":
+        return None
+    if source.data_type == "FLOAT":
+        return copy_point_float_attribute(source_mesh, target_mesh, name, source_indices)
+    if source.data_type == "FLOAT_COLOR":
+        values = [tuple(source.data[index].color) for index in source_indices]
+        return create_point_color_attribute(target_mesh, name, values)
+    return None
