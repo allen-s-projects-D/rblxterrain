@@ -14,7 +14,7 @@ In RBLX Terrain → Environmental Generation, enable Generate Environmental Inst
 | Maximum Instances per Tile | Hard deterministic per-tile output budget from 1 to 50,000 placements. |
 | Avoid Environment Collisions | Applies deterministic footprint exclusion before output. |
 | Collision Clearance | Extra separation between estimated circular footprints. |
-| Simulate Ecological Growth | Enables deterministic age, maturity, competition, shade and survival calculations. |
+| Simulate Ecological Growth | Enables deterministic age, maturity, soil/moisture suitability, drought/fire disturbance, competition, shade, seed dispersal and survival calculations. |
 | Ecological Age | Maximum age-cohort range in simulated years (0–300). |
 | Use Environment LOD | Enables custom client-side LOD for templates that provide all three LOD groups; other templates use native Model SLIM and MeshPart automatic fidelity. |
 | Environment LOD Medium / Low Distance | Camera-distance thresholds for switching from LOD0 to LOD1 and LOD1 to LOD2. |
@@ -52,7 +52,7 @@ Each exported tile contains optional Instances.json with:
 
 - Format version 2, tile name/origin/dimensions, catalog keys and world-space placement transforms.
 - Collision radius, ecological age/growth/health/biomass/shade, soil nutrient, water availability, drought stress, fire-event and seedling flags, surface normal, scale, yaw, biome and category.
-- Per-category output counts and collision/ecology/LOD configuration and rejection statistics.
+- Per-category output counts and collision/ecology/LOD configuration, seedling generation/survival counts and rejection statistics.
 
 The package root contains EnvironmentAssets.json, including each key's category, description, approximate collision radius and maturity/shade parameters. Templates are direct children of ServerStorage/RBLXTerrainAssets and must be Model or BasePart with Archivable enabled.
 
