@@ -703,8 +703,11 @@ def simulate_river_hydrology(grid, min_x, min_y, spacing_x, spacing_y, points,
                     erosion_rate * dt / 3600.0 * cell_area_m2,
                 )
                 if erosion_volume > 0.0:
-                    grid[key[1]][key[0]] -= erosion_volume / cell_area_m2 / STUDS_TO_METERS
+                    elevation_delta_m = erosion_volume / cell_area_m2
+                    grid[key[1]][key[0]] -= elevation_delta_m / STUDS_TO_METERS
+                    cell["bed"] -= elevation_delta_m
                     available_sediment += erosion_volume
+                    sediment_delta[key] += erosion_volume
                     eroded += erosion_volume
             elif available_sediment > sediment_capacity_volume and deposition_rate > 0.0:
                 deposit_volume = min(
@@ -712,8 +715,11 @@ def simulate_river_hydrology(grid, min_x, min_y, spacing_x, spacing_y, points,
                     deposition_rate * dt / 3600.0 * cell_area_m2,
                 )
                 if deposit_volume > 0.0:
-                    grid[key[1]][key[0]] += deposit_volume / cell_area_m2 / STUDS_TO_METERS
+                    elevation_delta_m = deposit_volume / cell_area_m2
+                    grid[key[1]][key[0]] += elevation_delta_m / STUDS_TO_METERS
+                    cell["bed"] += elevation_delta_m
                     available_sediment -= deposit_volume
+                    sediment_delta[key] -= deposit_volume
                     deposited += deposit_volume
 
             sediment_out = min(available_sediment, sediment_capacity_volume)
