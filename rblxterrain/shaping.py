@@ -571,8 +571,6 @@ def simulate_river_hydrology(grid, min_x, min_y, spacing_x, spacing_y, points,
             if index == count - 1:
                 water_out += outflow
                 sediment_exported += sediment_out
-                water_storage[index] = 0.0
-                sediment_storage[index] = 0.0
     water_remaining = sum(water_storage)
     sediment_remaining = sum(sediment_storage)
     return {
