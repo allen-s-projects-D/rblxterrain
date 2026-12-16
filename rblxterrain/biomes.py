@@ -124,7 +124,7 @@ def build_biome_fields(
     height_grid,
     slope_grid,
     seed=42,
-    world_span=36864.0,
+    world_span=8192.0,
     origin_x=0.0,
     origin_z=0.0,
     width_studs=None,
