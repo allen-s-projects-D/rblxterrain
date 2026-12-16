@@ -687,7 +687,7 @@ def build_environment_manifest(
         if min_x <= x < max_x and min_z <= z < max_z:
             item = dict(candidate)
             for key in (
-                "_priority", "_cell_x", "_cell_z", "_seed", "_base_scale", "_age_years",
+                "_cell_x", "_cell_z", "_seed", "_base_scale", "_age_years",
                 "_quality", "_soil_nutrient", "_water_availability", "_fire_risk", "_seedling",
             ):
                 item.pop(key, None)
@@ -695,12 +695,10 @@ def build_environment_manifest(
 
     before_budget = len(tile_candidates)
     if before_budget > max_instances_per_tile:
-        tile_candidates.sort(key=lambda item: (
-            _hash32(int(item["id"].split(":")[1]), int(item["id"].split(":")[2]),
-                    seed, _CATEGORY_DEFAULTS[item["category"]]["salt"] + 7),
-            item["id"],
-        ))
+        tile_candidates.sort(key=lambda item: (int(item.get("_priority", 0)), item["id"]))
         tile_candidates = tile_candidates[:max_instances_per_tile]
+    for item in tile_candidates:
+        item.pop("_priority", None)
     tile_candidates.sort(key=lambda item: item["id"])
     counts = {category: 0 for category in ("tree", "rock", "vegetation")}
     for item in tile_candidates:
@@ -732,6 +730,9 @@ def build_environment_manifest(
                 "seed_dispersal_probability": seed_dispersal_probability,
                 "seed_dispersal_distance_studs": seed_dispersal_distance_studs,
                 "seedling_candidates_generated": len(seedling_candidates),
+                "seedling_candidates_surviving": sum(
+                    1 for item in eco_survivors if item.get("_seedling", False)
+                ),
                 "rejected_candidates": ecology_rejected,
             },
             "lod": {"enabled": bool(lod_enabled), "model_level_of_detail": "SLIM",

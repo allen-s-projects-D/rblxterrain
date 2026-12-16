@@ -100,6 +100,35 @@ class EnvironmentalGenerationTests(unittest.TestCase):
                         264, 264, max_instances_per_tile=invalid,
                     )
 
+    def test_seed_dispersal_is_deterministic_and_survives_budget_sorting(self):
+        height, slope, biome = sample_fields(0, 0, 320, 320, 80, 80)
+        options = dict(
+            ecology_years=300,
+            seed_dispersal_enabled=True,
+            seed_dispersal_probability=1.0,
+            seed_dispersal_distance_studs=64.0,
+            max_seedlings_per_tile=10000,
+        )
+        first = scatter(height, slope, biome, 128, 128, 0, 0, 320, 320, **options)
+        second = scatter(height, slope, biome, 128, 128, 0, 0, 320, 320, **options)
+        self.assertEqual(first, second)
+        self.assertGreater(first["generation"]["ecology"]["seedling_candidates_generated"], 0)
+        # A small hard budget forces sorting of IDs prefixed with "seed:".
+        limited = scatter(
+            height, slope, biome, 128, 128, 0, 0, 320, 320,
+            max_instances_per_tile=25, **options
+        )
+        self.assertLessEqual(len(limited["instances"]), 25)
+        self.assertEqual(len({item["id"] for item in limited["instances"]}),
+                         len(limited["instances"]))
+
+    def test_ecology_emits_climate_and_disturbance_metadata(self):
+        height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
+        manifest = scatter(height, slope, biome, 32, 32, 0, 0, 192, 192)
+        ecology = manifest["instances"][0]["ecology"]
+        for field in ("soil_nutrient", "water_availability", "drought_stress", "fire_event", "seedling"):
+            self.assertIn(field, ecology)
+
     def test_instance_records_include_valid_transform_and_asset_keys(self):
         height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
         manifest = scatter(height, slope, biome, 32, 32, 0, 0, 192, 192)

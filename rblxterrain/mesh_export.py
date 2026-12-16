@@ -28,7 +28,8 @@ def encode_mesh_binary(vertices, triangles, colors, uvs=None):
 
     The format is little-endian:
       header: 8-byte magic, uint32 version, uint32 vertex count, uint32 triangle count
-      vertices: float32 x/y/z followed by uint8 r/g/b (15 bytes)
+      v1 vertices: float32 x/y/z followed by uint8 r/g/b (15 bytes)
+      v2 render vertices: float32 x/y/z, uint8 r/g/b and float32 u/v (23 bytes)
       triangles: three uint32 zero-based vertex indices (12 bytes)
     """
     vertex_values = [_finite_triplet(vertex, "Vertex") for vertex in vertices]

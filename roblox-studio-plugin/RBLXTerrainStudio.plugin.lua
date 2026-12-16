@@ -135,9 +135,9 @@ local cancelButton = makeButton("Cancel current import", 7)
 cancelButton.BackgroundColor3 = Color3.fromRGB(115, 66, 58)
 local environmentButton = makeButton("3. Place environment instances", 8)
 environmentButton.Active = false
-local generateAssetsButton = makeButton("4. Generate missing starter assets", 9)
+local generateAssetsButton = makeButton("4. Generate procedural environment assets", 9)
 local meshHelpLabel = makeLabel(
-    "Mesh route: create Blender chunks, export MeshPackage.json and every referenced .meshbin file, then select them here. Studio plugins can normally generate these meshes in edit mode; Team Create or in-experience use may require Allow Mesh & Image APIs.",
+    "Mesh route: create Blender chunks, export MeshPackage.json and every referenced .meshbin and .rgba file, then select them here. Studio plugins can normally generate these meshes in edit mode; Team Create or in-experience use may require Allow Mesh & Image APIs.",
     92,
     10
 )
@@ -1589,6 +1589,17 @@ local function placeEnvironmentInstances(data)
             clone:SetAttribute("RBLXTerrainHealth", placement.ecology.health)
             clone:SetAttribute("RBLXTerrainBiomass", placement.ecology.biomass)
             clone:SetAttribute("RBLXTerrainShade", placement.ecology.shade)
+            if placement.ecology.soil_nutrient ~= nil then
+                clone:SetAttribute("RBLXTerrainSoilNutrient", placement.ecology.soil_nutrient)
+            end
+            if placement.ecology.water_availability ~= nil then
+                clone:SetAttribute("RBLXTerrainWaterAvailability", placement.ecology.water_availability)
+            end
+            if placement.ecology.drought_stress ~= nil then
+                clone:SetAttribute("RBLXTerrainDroughtStress", placement.ecology.drought_stress)
+            end
+            clone:SetAttribute("RBLXTerrainFireEvent", placement.ecology.fire_event == true)
+            clone:SetAttribute("RBLXTerrainSeedling", placement.ecology.seedling == true)
         end
         if placement.collision_radius_studs then
             clone:SetAttribute("RBLXTerrainCollisionRadiusStuds", placement.collision_radius_studs)
