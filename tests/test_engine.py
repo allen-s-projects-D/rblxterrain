@@ -12,6 +12,8 @@ class TerrainEngineTests(unittest.TestCase):
     def test_deterministic_and_dimensions(self):
         cfg=TerrainConfig(resolution=33,seed=42)
         a=generate_heightfield(cfg); b=generate_heightfield(cfg)
+        if hasattr(a, "tolist"):
+            a, b = a.tolist(), b.tolist()
         self.assertEqual(a,b)
         self.assertEqual(len(a),33); self.assertEqual(len(a[0]),33)
     def test_adjacent_tiles_share_exact_edge_samples(self):
@@ -21,6 +23,8 @@ class TerrainEngineTests(unittest.TestCase):
     def test_seed_changes_output(self):
         a=generate_heightfield(TerrainConfig(resolution=33,seed=42))
         b=generate_heightfield(TerrainConfig(resolution=33,seed=43))
+        if hasattr(a, "tolist"):
+            a, b = a.tolist(), b.tolist()
         self.assertNotEqual(a,b)
     def test_erosion_preserves_grid_shape_and_finite_bathymetry(self):
         grid=generate_heightfield(TerrainConfig(resolution=33))
