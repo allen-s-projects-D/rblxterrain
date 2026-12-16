@@ -73,6 +73,8 @@ try:
     # Flattened pads are stored as a delta against RBLX_BaseElevation.
     source = bpy.data.objects.get("RBLX_Terrain")
     base_before = source.data.attributes.get("RBLX_BaseElevation").data[0].value
+    pad_probe_index = (16 - 4) * 33 + (16 - 4)
+    pad_height_before_regen = source.data.vertices[pad_probe_index].co.z
     context_scene = bpy.context.scene
     context_scene.cursor.location = (128.0, -256.0, 0.0)
     result = bpy.ops.rblx_terrain.flatten_building_pad()
@@ -80,6 +82,10 @@ try:
     assert source.get("rblxterrain_building_pad_count") == 1
     base_after = source.data.attributes.get("RBLX_BaseElevation").data[0].value
     assert abs(base_after - base_before) < 1e-5
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    source = bpy.data.objects.get("RBLX_Terrain")
+    assert abs(source.data.vertices[pad_probe_index].co.z - pad_height_before_regen) < 1e-4
 
     # A hand-drawn poly curve can be styled and conformed to the terrain.
     curve_data = bpy.data.curves.new("RBLX_SmokeRoad_Curve", "CURVE")
