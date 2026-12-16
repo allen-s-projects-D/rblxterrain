@@ -6,8 +6,8 @@ from .noise import fbm, ridged, domain_warp
 
 @dataclass
 class TerrainConfig:
-    width: float = 4096.0
-    depth: float = 4096.0
+    width: float = 36864.0
+    depth: float = 36864.0
     world_span: float = 36864.0
     origin_x: float = 0.0
     origin_y: float = 0.0
