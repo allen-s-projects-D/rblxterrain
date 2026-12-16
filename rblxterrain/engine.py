@@ -209,6 +209,8 @@ def apply_hydraulic_erosion(grid, iterations=20, rain=0.035, capacity=3.0, depos
         sediment = 0.0
         for step in range(min(36, max(width,height))):
             h = grid[y][x]
+            if h <= 0.0:
+                break
             best = (x, y, h)
             for oy in (-1,0,1):
                 for ox in (-1,0,1):
@@ -249,5 +251,5 @@ def apply_thermal_erosion(grid, iterations=8, talus=0.035, strength=0.18):
                     delta[low_y][low_x] += move
         for y in range(1,height-1):
             for x in range(1,width-1):
-                grid[y][x] = max(0.0,grid[y][x]+delta[y][x])
+                grid[y][x] = grid[y][x]+delta[y][x]
     return grid
