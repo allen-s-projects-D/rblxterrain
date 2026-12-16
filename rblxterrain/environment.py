@@ -376,10 +376,14 @@ def build_environment_manifest(
                 )
                 if height_value <= water_below:
                     continue
-                slope = max(0.0, min(1.0, _sample_grid(
-                    slope_grid, world_x, world_z, origin_x, origin_z,
-                    sample_width, sample_depth
-                )))
+                normal = _normal_at(
+                    height_grid, world_x, world_z, origin_x, origin_z,
+                    sample_width, sample_depth, vertical_range
+                )
+                gradient = math.sqrt(
+                    (normal[0] / normal[1]) ** 2 + (normal[2] / normal[1]) ** 2
+                )
+                slope = math.atan(gradient) / (math.pi * 0.5)
                 suitability = _suitability(category, biome_id, slope)
                 if suitability <= 0:
                     continue
@@ -396,10 +400,6 @@ def build_environment_manifest(
                 random_scale = _random01(cell_x, cell_z, seed, salt + 5)
                 scale = minimum_scale + (maximum_scale - minimum_scale) * random_scale
                 yaw = _random01(cell_x, cell_z, seed, salt + 6) * math.tau
-                normal = _normal_at(
-                    height_grid, world_x, world_z, origin_x, origin_z,
-                    sample_width, sample_depth, vertical_range
-                )
                 priority = _hash32(cell_x, cell_z, seed, salt + 7)
                 emitted.append((priority, {
                     "id": "%s:%d:%d" % (category, cell_x, cell_z),
