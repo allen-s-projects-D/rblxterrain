@@ -39,6 +39,7 @@ def _collect_selected_tiles(context):
         )
 
     tiles = []
+    shared_metadata = None
     for obj in meshes:
         if obj.get("rblxterrain_chunk_index") is not None:
             raise ValueError(
@@ -68,10 +69,20 @@ def _collect_selected_tiles(context):
         depth = float(obj.get("rblxterrain_depth_studs", 0.0))
         origin_x = float(obj.get("rblxterrain_origin_x_studs", float("nan")))
         origin_y = float(obj.get("rblxterrain_origin_y_studs", float("nan")))
-        if (not math.isfinite(width) or not math.isfinite(depth) or
-                not math.isfinite(origin_x) or not math.isfinite(origin_y) or
-                width <= 0.0 or depth <= 0.0):
-            raise ValueError("%s has invalid world dimensions or origin metadata" % obj.name)
+        height_scale = float(obj.get("rblxterrain_height_studs", float("nan")))
+        sea_level = float(obj.get("rblxterrain_sea_level_y_studs", float("nan")))
+        world_span = float(obj.get("rblxterrain_world_span_studs", float("nan")))
+        seed = int(obj.get("rblxterrain_seed", -1))
+        if (not all(math.isfinite(value) for value in
+                    (width, depth, origin_x, origin_y, height_scale, sea_level, world_span)) or
+                width <= 0.0 or depth <= 0.0 or height_scale <= 0.0 or world_span <= 0.0 or seed < 0):
+            raise ValueError("%s has invalid world dimensions, origin or terrain metadata" % obj.name)
+        metadata = (seed, world_span, height_scale, sea_level)
+        if shared_metadata is None:
+            shared_metadata = metadata
+        elif (metadata[0] != shared_metadata[0] or
+              any(abs(metadata[index] - shared_metadata[index]) > 1.0e-4 for index in (1, 2, 3))):
+            raise ValueError("Selected tiles must share the same seed, world envelope, elevation range and sea level")
         if (not _is_identity(obj.rotation_euler.x) or
                 not _is_identity(obj.rotation_euler.y) or
                 not _is_identity(obj.rotation_euler.z) or
@@ -98,6 +109,10 @@ def _collect_selected_tiles(context):
         })
 
     mosaic = build_heightfield_mosaic(tiles)
+    mosaic["seed"] = shared_metadata[0]
+    mosaic["world_span"] = shared_metadata[1]
+    mosaic["height_scale"] = shared_metadata[2]
+    mosaic["sea_level"] = shared_metadata[3]
     return tiles, mosaic
 
 
@@ -301,8 +316,8 @@ class RBLX_OT_connected_erosion(bpy.types.Operator):
                 thermal_iterations=settings.thermal_iterations,
                 thermal_talus=settings.thermal_talus,
                 thermal_strength=settings.thermal_strength,
-                height_scale=settings.height,
-                height_offset=settings.sea_level_y,
+                height_scale=mosaic["height_scale"],
+                height_offset=mosaic["sea_level"],
             )
             tile_count = len(mosaic["tiles"])
             _write_mosaic(mosaic, "CONNECTED_EROSION")
