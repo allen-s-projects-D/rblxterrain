@@ -1,6 +1,6 @@
 # RBLX Terrain Studio
 
-A procedural Blender terrain authoring and Roblox interchange extension for **Legends of War**.
+A procedural Blender terrain authoring and Roblox interchange extension for configurable world-building workflows.
 
 Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and newer**, with no upper version cap. The 3.6 line is intentionally unsupported because its LTS support ended in June 2025.
 
@@ -79,9 +79,9 @@ The script also produces a manual add-on ZIP for environments that use the legac
 
 After installation, open the 3D Viewport, press **N**, and select **RBLX Terrain**.
 
-## Legends of War starting configuration
+## World setup
 
-The configured master region is 36,864 × 36,864 studs. Keep the same random seed and world envelope across all regions. Tile origins are world-space centers; tile boundaries sample the same world-coordinate noise field.
+Choose dimensions and a world envelope appropriate to the project. For tiled generation, keep the random seed and world envelope identical across adjoining tiles. Tile origins are world-space centers, and shared boundaries sample the same world-coordinate noise field.
 
 The default Roblox export tile ceiling is 8,192 studs. The exporter balances tile sizes so all outputs fit the 4-stud pixel grid and remain below Roblox's 4,096-pixel image limit.
 
@@ -100,10 +100,10 @@ The default Roblox export tile ceiling is 8,192 studs. The exporter balances til
 1. Generate the terrain and click Create Roblox Mesh Chunks.
 2. Configure camera-distance LOD thresholds, volumetric collision voxel size/depth, collision fidelity, render fidelity and shadows. Export the Roblox Mesh Package.
 3. Keep MeshPackage.json and every referenced .meshbin file together.
-4. In the Studio companion, select the manifest and all referenced binaries, then click Place mesh chunks with dynamic LOD. The plugin adds a LocalScript to StarterPlayerScripts and creates all three render variants per chunk.
+4. In the Studio companion, select the manifest and all referenced binaries, then click Place mesh chunks with dynamic LOD. The plugin adds a LocalScript to StarterPlayerScripts. When all three render meshes have been published and registered, only the active tier is loaded per chunk; otherwise it retains the three-tier visibility fallback.
 5. For persistent reuse, click Publish/update persistent mesh assets. Set the asset name prefix and User/Group creator details. Roblox asset IDs and versions are registered under ReplicatedStorage/RBLXTerrainMeshAssets; save the place to keep the registry.
 
-The mesh path uses EditableMesh construction and CreateMeshPartAsync. Asset publishing is a separate explicit operation and depends on a locally loaded Studio plugin plus Roblox asset-creation API availability and permissions; partial uploads are not undone by Studio Undo. Version-2 collision meshes are closed volume geometry with generated cave and overhang descriptors, but Roblox still approximates MeshPart physics collision. Hidden render LOD tiers remain in the DataModel and consume memory even when not visible. Version-1 packages remain importable with the legacy package-wide tier selector. See docs/MESH_EXPORT.md.
+The mesh path uses EditableMesh construction and CreateMeshPartAsync. Asset publishing is a separate explicit operation and depends on a locally loaded Studio plugin plus Roblox asset-creation API availability and permissions; partial uploads are not undone by Studio Undo. Version-2 collision meshes are partitioned into individually closed volume pieces and use generated or manually authored cave descriptors, but Roblox still approximates MeshPart physics collision. Published and registered render assets can be loaded on demand so inactive tiers are not retained; packages without all registered render assets use the three-part visibility fallback. Version-1 packages remain importable with the legacy package-wide tier selector. See docs/MESH_EXPORT.md.
 
 ## Build the Studio companion
 
@@ -134,9 +134,18 @@ blender --background --factory-startup --python tests/blender_smoke.py
 
 A GitHub Actions matrix is configured for Blender 4.5 LTS, 5.2 LTS and 5.3.1. A previous runner startup failure prevented test steps from executing, so compatibility must be verified by a successful matrix run before treating it as certified. A successful Python-only suite does not replace the Blender runtime matrix or a manual Roblox Studio import. The `Roblox Studio companion` workflow separately compiles the Luau plugin and builds the `.rbxm` package. `docs/STUDIO_VALIDATION.md` records the real-Studio acceptance checks.
 
-## Known limitations
+## Remaining constraints
 
-This is an active development project, not complete Gaea parity. Biome and cave generation are deterministic procedural approximations rather than climate simulation or hand-authored geological modeling. Cave and overhang generation is supported on every valid export tile; feature radii and extents adapt to the tile dimensions. Cave networks use stable shared-edge portals, allowing tunnels to continue across adjacent exported tiles when those tiles are imported with the companion plugin. The heightmap/colormap importer is surface-only; the Studio companion writes bounded voxel blocks rather than allocating a world-sized voxel volume. Multi-tile shaping requires selecting the complete rectangular group of adjoining, unchunked generated meshes; all selected tiles must have been generated with RBLX Terrain Studio 0.7.0 or newer and share a world sample spacing, terrain-field signature, seed, world envelope, elevation range and sea level. The connected edit mosaic is capped at 1.5 million samples; reduce mesh resolution or edit a smaller connected tile group when that limit is exceeded. Gaps, rotated/scaled meshes, chunk meshes and incompatible tile grids are rejected rather than bridged. Road profiles now preserve both route tie-ins, smooth vertical transitions over a configurable curve length and enforce a maximum longitudinal grade; routes are rejected when their endpoint elevations cannot meet that grade. This is terrain-authoring design, not a stamped civil-engineering road design or compliance certification. River shaping now routes a configured discharge through a series of channel reaches using Manning flow capacity, conserves water volume between reach storage and the downstream outlet, and transports sediment with channel-bed erosion and deposition. The river solver is a 1D reach approximation, not a full 2D free-surface or grain-size CFD model, and it does not create a separate visible water surface. Environmental scatter now includes deterministic circular-footprint collision exclusion, an age-cohort ecological snapshot with tree competition and canopy shade, and Roblox-native Model SLIM / MeshPart automatic render fidelity. The Studio companion can generate replaceable primitive starter Models for all 17 catalog keys without overwriting custom assets. These are approximations: collision uses estimated 2D radii rather than exact 3D model intersections; ecology is not a continuously running climate/soil simulation; SLIM requires instance streaming and its distant composite is not physical; starter geometry is not production-quality art. Dense worlds can still exceed practical instance budgets. Other future work includes manually authored cave graph editing, explicit biome transition painting and custom multi-tier mesh/texture generation.
+The geometry and package pipeline is implemented, but several behaviors remain platform- or art-dependent:
+
+- Roblox cooks each MeshPart using approximate collision fidelity; closed mesh boundaries do not guarantee exact triangle-level physics. Collision export supports vertically single-valued surfaces, generated geology and manually authored cave descriptors. Folded or uncovered X/Z projections are rejected; arbitrary freeform underground surfaces should use the native voxel workflow.
+- Memory-optimized client LOD requires all three render tiers to be published and registered as persistent mesh assets. Without that registry, the importer keeps the compatibility mode with all three parts in the DataModel. The client loads an asset on transition; a failed load retains the last working tier.
+- Mesh asset publishing depends on Roblox Studio's current API capability and permissions. External asset uploads cannot be reverted with Studio Undo.
+- Environmental placement still uses deterministic offline ecology approximations and primitive replacement templates. Custom production models remain artist-supplied, and ecology is not a continuously running in-experience climate or soil simulation.
+- A dedicated UV texture authoring/baking and texture-asset publishing pipeline is not yet included. Mesh vertex colors and material palette quantization remain supported.
+- GitHub tests can validate Python logic, Luau syntax and package construction, but only a real Blender/Roblox Studio session can verify physics cooking, client streaming, mesh asset permissions and large-world performance.
+
+The native voxel workflow remains the supported route for non-heightfield caves, overhangs and multi-valued underground geometry. See `docs/STUDIO_VALIDATION.md` for the runtime acceptance cases.
 
 ## License
 

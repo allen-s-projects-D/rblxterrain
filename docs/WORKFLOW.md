@@ -1,14 +1,12 @@
-# Legends of War terrain workflow
+# General terrain authoring workflow
 
 ## World and region strategy
 
-The master region is 36,864 × 36,864 studs. Do not generate it as one dense Blender mesh. Generate low-resolution previews first, then export the production world as 4-stud heightmap tiles. Use one seed and one world envelope for all tiles; set every tile's world-space center in the origin fields.
-
-With the default 8,192-stud maximum tile setting, the 36,864-stud map is balanced into a 5 × 5 tile grid. Exporter tile dimensions are multiples of 4 studs and stay under 4096 pixels per image axis.
+Do not generate a very large region as one dense Blender mesh. Generate low-resolution previews first, then export the production region as 4-stud heightmap tiles. Use one seed and one world envelope for all adjoining tiles; set each tile's world-space center in the origin fields. The exporter balances tile dimensions to multiples of 4 studs and keeps images below the 4096-pixel per-axis limit.
 
 ## Regional presets
 
-Use the built-in Legends of War profiles as starting points, not as finished hand-authored geography:
+Use the built-in region profiles as starting points, not as finished hand-authored geography:
 
 - Snowy Mountains for the northwest alpine region.
 - Highlands for rolling elevated uplands and mountain shoulders.

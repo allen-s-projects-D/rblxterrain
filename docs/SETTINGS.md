@@ -5,7 +5,7 @@
 | Setting | Meaning |
 |---|---|
 | World Width / Depth | The full region or tile extent in Roblox studs. |
-| World Envelope | Shared world span for noise coordinates. Keep this identical for every tile; 36,864 is the Legends of War world. |
+| World Envelope | Shared world span for noise coordinates. Keep this identical for every tile in one continuous world. |
 | Tile Origin X / Y | World-space center. Blender Y is Roblox Z. |
 | Vertical Range | Elevation range above sea level, in studs. |
 | Ocean Depth | Fraction of vertical range used to generate signed bathymetry below sea level. |
@@ -16,7 +16,7 @@
 
 ## Landform profiles
 
-**Legends of War Region** applies a regional multiplier for Custom, Snowy Mountains, Highlands, River Valley, Western Plains, Swamplands, Southern Coast and Volcanic Ranges.
+**Region Profile** applies a regional multiplier for Custom, Snowy Mountains, Highlands, River Valley, Western Plains, Swamplands, Southern Coast and Volcanic Ranges.
 
 **Climate Profile** selects the base climate for Temperate, Alpine, Arid, Tropical or Volcanic conditions. **Temperature Bias** and **Moisture Bias** shift the climate fields for warmer/colder or wetter/drier regional variants. The biome classifier also accounts for world-coordinate latitude, elevation and slope to assign Grassland, Temperate Forest, Wetland, Desert, Tropical Forest, Alpine, Tundra, Volcanic or Coastal cells.
 

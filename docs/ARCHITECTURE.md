@@ -32,7 +32,7 @@ Material painting is stored in the point-domain color attribute `RBLX_MaterialPa
 
 ## World coordinates
 
-The master Legends of War world envelope is 36,864 studs. The same seed and envelope must be used for every tile. Tile origins are world-space centers. The world minimum X/Z bounds must align to the 4-stud voxel grid. Procedural noise is evaluated using world coordinates, so samples that represent the same world coordinate are deterministic across separate generation calls. Export erosion is computed once over a shared coarse world field, then sampled consistently into all tiles. A one-cell halo around every tile produces identical edge gradients for automatic material classification.
+The configured world envelope is the shared scale for a continuous tiled world. The same seed and envelope must be used for every tile. Tile origins are world-space centers. The world minimum X/Z bounds must align to the 4-stud voxel grid. Procedural noise is evaluated using world coordinates, so samples that represent the same world coordinate are deterministic across separate generation calls. Export erosion is computed once over a shared coarse world field, then sampled consistently into all tiles. A one-cell halo around every tile produces identical edge gradients for automatic material classification.
 
 Blender coordinates map to Roblox as follows:
 
