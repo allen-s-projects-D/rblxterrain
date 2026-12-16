@@ -109,8 +109,8 @@ local function makeInput(labelText, defaultText, order)
 end
 
 local helpLabel = makeLabel(
-    "Load all six files from one tile: Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json. Biome and geology files add climate materials, strata, cave tunnels and overhangs. Native heightmap import remains surface-only.",
-    92,
+    "Load the six terrain files from one tile: Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json. Optionally include Instances.json to place trees, rocks and vegetation from ServerStorage/RBLXTerrainAssets.",
+    112,
     1
 )
 local importButton = makeButton("1. Select tile package files", 2)
@@ -280,6 +280,8 @@ local function prepareFiles(files)
         if tonumber(environment.format_version) ~= 1 or
             type(environment.instances) ~= "table" or
             type(environment.tile) ~= "table" or
+            type(environment.generation) ~= "table" or
+            type(environment.generation.counts) ~= "table" or
             type(environment.asset_library) ~= "table" or
             type(environment.asset_library.asset_keys) ~= "table" then
             error("Instances.json has an unsupported or incomplete environment schema")
