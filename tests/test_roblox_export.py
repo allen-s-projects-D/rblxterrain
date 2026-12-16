@@ -452,17 +452,25 @@ class RobloxExportTests(unittest.TestCase):
             "network": "hand-authored",
             "authored": True,
         }]
+        material_paint = [["Snow" for _ in range(17)] for _ in range(9)]
         with tempfile.TemporaryDirectory() as directory:
             manifest = export_roblox_tiles(
                 cfg, directory, tile_size_studs=8, sea_level_y=12,
                 cave_count=0, overhang_density=0.0, environment_enabled=False,
                 biome_paint_grid=biome_paint, manual_cave_segments=manual_caves,
+                painted_material_grid=material_paint,
             )
             self.assertEqual(manifest["tile_count"], 2)
             for tile, expected_biome in zip(manifest["tiles"], (1, 2)):
                 biome_path = os.path.join(directory, tile["biome_raw8"])
                 with open(biome_path, "rb") as stream:
                     self.assertEqual(set(stream.read()), {expected_biome})
+                palette = load_palette()
+                material_name = "Grass" if expected_biome == 1 else "LeafyGrass"
+                expected_rgb = tuple(next(item["rgb"] for item in palette["materials"] if item["name"] == material_name))
+                color_bytes = open(os.path.join(directory, tile["colormap_raw24"]), "rb").read()
+                actual_rgb = {tuple(color_bytes[index:index + 3]) for index in range(0, len(color_bytes), 3)}
+                self.assertEqual(actual_rgb, {expected_rgb})
                 geology_path = os.path.join(directory, tile["geology_json"])
                 with open(geology_path, "r", encoding="utf-8") as stream:
                     geology = json.load(stream)
