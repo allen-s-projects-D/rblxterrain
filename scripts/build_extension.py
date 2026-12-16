@@ -13,7 +13,7 @@ match = re.search(r'^version\s*=\s*"([^"]+)"', manifest, re.M)
 version = match.group(1) if match else "0.0.0"
 extension_name = "rblx_terrain_studio-%s.zip" % version
 legacy_name = "rblx_terrain_studio_legacy-%s.zip" % version
-EXCLUDE_PARTS = {".git", "__pycache__", ".pytest_cache", ".mypy_cache", "dist", "tests", "docs", "scripts"}
+EXCLUDE_PARTS = {".git", "__pycache__", ".pytest_cache", ".mypy_cache", "dist", "tests", "docs", "scripts", "roblox-studio-plugin"}
 
 def add_tree(archive, base, prefix=""):
     for path in sorted(base.rglob("*")):
@@ -23,7 +23,7 @@ def add_tree(archive, base, prefix=""):
         archive.write(path, str(Path(prefix) / relative).replace("\\", "/"))
 
 with zipfile.ZipFile(DIST / extension_name, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-    for name in ("blender_manifest.toml", "__init__.py", "operators.py", "ui.py", "rblxterrain", "data"):
+    for name in ("blender_manifest.toml", "__init__.py", "operators.py", "ui.py", "blender_compat.py", "rblxterrain", "data"):
         path = ROOT / name
         if path.is_dir():
             add_tree(zf, path, name)
