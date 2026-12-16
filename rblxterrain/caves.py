@@ -211,7 +211,8 @@ def build_geology_features(
 
 def _sample_world_grid(grid, world_x, world_z, first_center_x, first_center_z, spacing=4.0):
     """Bilinearly sample a pixel-centered grid at an absolute world coordinate."""
-    rows, columns = len(grid), len(grid[0]) if grid else 0
+    rows = len(grid)
+    columns = len(grid[0]) if rows else 0
     fx = _clamp((float(world_x) - float(first_center_x)) / float(spacing), 0.0, columns - 1.0)
     fy = _clamp((float(world_z) - float(first_center_z)) / float(spacing), 0.0, rows - 1.0)
     x0, y0 = int(math.floor(fx)), int(math.floor(fy))
