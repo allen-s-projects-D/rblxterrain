@@ -18,6 +18,8 @@ addon.register()
 try:
     scene = bpy.context.scene
     settings = scene.rblx_terrain
+    settings.width = 128.0
+    settings.depth = 128.0
     settings.resolution = 33
     settings.erosion_iterations = 0
     settings.thermal_iterations = 0
@@ -31,7 +33,20 @@ try:
     assert len(obj.data.vertices) == 33 * 33
     assert obj.location.x == 128.0 and obj.location.y == -256.0
     assert obj.data.attributes.get("RBLX_Elevation") is not None
+    assert obj.data.attributes.get("RBLX_BaseElevation") is not None
     assert obj.data.attributes.get("RBLX_Slope") is not None
+    paint = obj.data.attributes.get("RBLX_MaterialPaint")
+    assert paint is not None and paint.data_type == "FLOAT_COLOR"
+    original_base = obj.data.attributes.get("RBLX_BaseElevation").data[0].value
+    obj.data.vertices[0].co.z += 12.5
+    paint.data[0].color = (0.1, 0.2, 0.3, 1.0)
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    obj = bpy.context.view_layer.objects.active
+    base = obj.data.attributes.get("RBLX_BaseElevation").data[0].value
+    assert abs((obj.data.vertices[0].co.z - base) - 12.5) < 1e-4
+    paint = obj.data.attributes.get("RBLX_MaterialPaint")
+    assert all(abs(paint.data[0].color[i] - (0.1, 0.2, 0.3, 1.0)[i]) < 1e-4 for i in range(4))
     print("RBLX Terrain Studio Blender smoke test passed:", bpy.app.version_string)
 finally:
     addon.unregister()
