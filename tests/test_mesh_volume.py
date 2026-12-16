@@ -70,7 +70,7 @@ class MeshVolumeTests(unittest.TestCase):
             return height_grid[0][x0] * (1.0 - amount) + height_grid[0][x1] * amount
         vertices = [vertex for piece in pieces for vertex in piece["vertices"]]
         self.assertTrue(any(y > surface_at(x, z) + 0.5 for x, y, z in vertices))
-        self.assertTrue(all(count == 2 for count in self._edge_counts(pieces).values()))
+        self._assert_each_piece_watertight(pieces)
 
     def test_collision_surface_is_coarsened_to_one_closed_mesh_under_limits(self):
         pieces, effective_step = build_collision_volume(
