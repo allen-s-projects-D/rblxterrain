@@ -5,7 +5,7 @@ import tempfile
 import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion, apply_river_carving
-from rblxterrain.export import write_heightmap_png
+from rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 
 class TerrainEngineTests(unittest.TestCase):
     def test_deterministic_and_dimensions(self):
@@ -39,5 +39,9 @@ class TerrainEngineTests(unittest.TestCase):
             with open(path,"rb") as f: data=f.read()
             self.assertEqual(data[:8],b"\x89PNG\r\n\x1a\n")
             self.assertEqual(int.from_bytes(data[24:26],"big"),16)
+            sidecar=write_heightmap_metadata(path,grid,1024,2048,500,42)
+            self.assertTrue(os.path.exists(sidecar))
+            with open(sidecar,encoding="utf-8") as f: metadata=f.read()
+            self.assertIn("\\"maximum_elevation_studs\\": 500.0",metadata)
 
 if __name__ == "__main__": unittest.main()
