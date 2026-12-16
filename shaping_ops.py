@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Road/river curve guides and non-destructive building pads."""
+"""Road/river curve guides and connected terrain-shaping registration."""
 import bpy
 import math
 from mathutils import Vector
