@@ -40,7 +40,7 @@ def scatter(height, slope, biome, width, depth, origin_x, origin_z,
         tree_density=1.0, rock_density=0.55, vegetation_density=0.3,
         tree_spacing_studs=16.0, rock_spacing_studs=12.0,
         vegetation_spacing_studs=8.0,
-        max_instances_per_tile=options.pop("max_instances_per_tile", 0),
+        max_instances_per_tile=options.pop("max_instances_per_tile", 12000),
         **options
     )
 
@@ -88,6 +88,16 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         self.assertEqual(len(first["instances"]), 10)
         self.assertEqual(first, second)
         self.assertGreater(first["generation"]["candidate_count_before_budget"], 10)
+
+    def test_instance_budget_rejects_unlimited_and_overflow_values(self):
+        height, slope, biome = sample_fields(0, 0, 264, 264, 67, 67)
+        for invalid in (0, -1, 50001):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    scatter(
+                        height, slope, biome, 128, 128, 0, 0, 100,
+                        264, 264, max_instances_per_tile=invalid,
+                    )
 
     def test_instance_records_include_valid_transform_and_asset_keys(self):
         height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)

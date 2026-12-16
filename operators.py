@@ -857,7 +857,7 @@ class RBLX_OT_add_manual_cave_graph(bpy.types.Operator):
         curve = bpy.data.curves.new("ManualCaveGraph", type="CURVE")
         curve.dimensions = "3D"
         curve.resolution_u = 1
-        curve.bevel_depth = float(settings.manual_cave_radius_studs) * 0.12
+        curve.bevel_depth = float(settings.manual_cave_radius_studs)
         curve.bevel_resolution = 2
         spline = curve.splines.new("POLY")
         spline.points.add(2)
@@ -1266,10 +1266,6 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     world_positions.append((float(world.x), float(world.z), float(world.y)))
                 if not all(math.isfinite(value) for position in world_positions for value in position):
                     raise ValueError("%s contains non-finite world-space vertices" % chunk.name)
-                if s.mesh_collision_enabled:
-                    # The collision field is rasterized from the edited X/Z
-                    # projection. Folds and uncovered areas are rejected later.
-                    pass
                 minima = tuple(min(position[axis] for position in world_positions) for axis in range(3))
                 maxima = tuple(max(position[axis] for position in world_positions) for axis in range(3))
                 origin = tuple((minima[axis] + maxima[axis]) * 0.5 for axis in range(3))
@@ -1388,6 +1384,11 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     )
                     cave_segments.extend(manual_segments)
                     cave_chambers = list(geology.get("cave_chambers", [])) + manual_chambers
+                    if len(manual_segments) > 512 or len(manual_chambers) > 128:
+                        raise ValueError(
+                            "%s has too many authored cave features for one mesh chunk; "
+                            "limit each chunk to 512 segments and 128 chambers." % chunk.name
+                        )
                     # Open one vertical entrance from the surface to the first node of each
                     # network. The same signed-volume extraction carves the entrance and tunnels.
                     first_nodes = {}
