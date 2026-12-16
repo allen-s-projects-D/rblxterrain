@@ -12,11 +12,18 @@ permissions:
 jobs:
   build:
     name: Compile Luau and build Studio plugin
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Record runner diagnostics
+        run: |
+          set -euo pipefail
+          uname -a
+          python3 --version
+          df -h "$RUNNER_TEMP"
 
       - name: Install and verify Luau compiler
         run: |
