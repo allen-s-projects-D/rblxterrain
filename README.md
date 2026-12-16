@@ -36,11 +36,14 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - The editable stock palette contains Roblox's documented standard material RGB keys. Additional Expanded Terrain material definitions use fixed slots 23–63; stock material slots 2–22 are not reassigned. The Studio companion can validate/configure empty custom slots before using the native Heightmap/Colormap importer.
 - Optional Roblox Studio companion plugin writes native 4-stud voxels, applies surface/subsurface materials and water, reads back corner/center samples to verify voxel channels, and offers an early procedural cave-carving pass.
 
-### Site shaping and curve guides
+### Complete terrain shaping
 
-- Building pads flatten the region around the 3D cursor with a configurable rectangular footprint and soft falloff. They update the elevation/slope analysis attributes while keeping the unsculpted baseline intact, so the pad survives regeneration.
-- Existing Blender Bézier or Poly curves can be styled as road or river guides and conformed to the generated terrain.
-- Curve objects remain editable and can be adjusted with Blender's normal curve tools.
+- Building pads flatten a rectangular site around the 3D cursor with a configurable feathered cut/fill transition.
+- Styled Bézier and Poly curves can be applied as physical road corridors or carved river channels. Roads grade a corridor to the sampled centerline profile with adjustable shoulders and crown; rivers cut a bed with configurable depth and banks.
+- A cursor-centered deformation brush supports raise, lower, smooth and flatten modes with radius and falloff controls.
+- Selected generated terrain meshes are mosaicked into one world-space heightfield before edits. Pads, roads, rivers, deformation and erosion therefore cross tile boundaries and write matching shared edge elevations back to each tile.
+- Erosion can run as one connected hydraulic, D8 drainage and thermal pass across a selected multi-tile region. The procedural baseline remains unchanged, so edits continue to be preserved as sculpt offsets during regeneration.
+- Curve guides remain editable Blender objects; applying their shaping to terrain is a separate operation.
 
 ### Preview and scale analysis
 
@@ -66,7 +69,7 @@ python scripts/build_extension.py
 
 For Blender 4.5 LTS and newer, choose **Edit → Preferences → Get Extensions → Install from Disk** and select:
 
-`dist/rblx_terrain_studio-0.5.1.zip`
+`dist/rblx_terrain_studio-0.6.0.zip`
 
 The script also produces a manual add-on ZIP for environments that use the legacy add-on installer. It does **not** restore Blender 3.6 compatibility.
 
@@ -118,7 +121,7 @@ A GitHub Actions matrix is configured for Blender 4.5 LTS, 5.2 LTS and 5.3.1. A 
 
 ## Known limitations
 
-This is an active development project, not complete Gaea parity. The current curve tools create editable road/river guides and conform them to the terrain; they do not yet cut road beds or carve river channels into the terrain. Building pads flatten one regular-grid mesh region and are preserved on regeneration, but multi-tile site grading is not yet implemented. Other future work includes layered material strata, robust hand-authored cave graphs and controllable overhangs, vegetation/rock instance scattering with Roblox asset manifests, and automatic Studio mesh-proxy placement. The companion cave feature is an experimental noise-based carving pass, not a full cave authoring system.
+This is an active development project, not complete Gaea parity. Multi-tile shaping requires selecting the complete rectangular group of adjoining, unchunked generated meshes; selected tiles must share a world sample spacing, seed, world envelope, elevation range and sea level. Gaps, rotated/scaled meshes, chunk meshes and incompatible tile grids are rejected rather than bridged. Road grading follows the sampled terrain profile along the drawn path; it does not solve a global engineered road grade. River carving removes material and does not perform sediment transport or water-volume simulation. Other future work includes layered material strata, robust hand-authored cave graphs and controllable overhangs, vegetation/rock instance scattering with Roblox asset manifests, and automatic Studio mesh-proxy placement. The companion cave feature is an experimental noise-based carving pass, not a full cave authoring system.
 
 ## License
 
