@@ -415,7 +415,9 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
                             local surfaceEntry = column.material
                             local chosenEntry = surfaceEntry
                             if surfaceEntry.name == "Water" then
-                                chosenEntry = fallbackEntry
+                                -- Water is written to LiquidOccupancy, never as a
+                                -- solid material. Use a plausible seabed material.
+                                chosenEntry = data.byName.Mud or data.byName.Sand or fallbackEntry
                             end
                             local materialName = "Air"
                             local materialValue = airMaterial
@@ -450,12 +452,12 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
                                 end
                             end
 
-                            local waterOccupancy = 0
-                            if surfaceY < seaLevel and cellBottom >= surfaceY and cellBottom < seaLevel then
-                                waterOccupancy = math.clamp((seaLevel - cellBottom) / 4, 0, 1)
-                            elseif solidOccupancy > 0 and surfaceY < seaLevel and cellTop > seaLevel then
-                                waterOccupancy = math.clamp((seaLevel - surfaceY) / 4, 0, 1)
-                            end
+                            -- Liquid fills only the part of this voxel above the
+                            -- terrain surface and below sea level. This handles a
+                            -- cell shared by solid ground and water correctly.
+                            local liquidBottom = math.max(cellBottom, surfaceY)
+                            local liquidTop = math.min(cellTop, seaLevel)
+                            local waterOccupancy = math.clamp((liquidTop - liquidBottom) / 4, 0, 1)
 
                             if useMaterialSlots then
                                 matY[localZ] = (materialName == "Air") and 0 or
