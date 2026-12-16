@@ -10,6 +10,7 @@ from .rblxterrain.shaping import (
     apply_building_pad,
     apply_road_cut_fill,
     apply_river_channel,
+    simulate_river_hydrology,
     apply_terrain_brush,
     compute_slope_grid,
     apply_connected_erosion,
@@ -163,7 +164,6 @@ def _write_mosaic(mosaic, operation):
         obj.data.update()
         obj["rblxterrain_last_shaping_operation"] = str(operation)
         obj["rblxterrain_shaping_revision"] = int(obj.get("rblxterrain_shaping_revision", 0)) + 1
-        obj["rblxterrain_shaping_revision"] = int(obj.get("rblxterrain_shaping_revision", 0)) + 1
     return sum(mapping["samples_x"] * mapping["samples_z"] for mapping in mosaic["tiles"])
 
 
@@ -271,12 +271,34 @@ class RBLX_OT_apply_path_shaping(bpy.types.Operator):
                     mosaic["spacing_x"], mosaic["spacing_y"], points,
                     width, depth, settings.river_bank_studs,
                 )
-                operation = "RIVER_CHANNEL"
+                flow_stats = simulate_river_hydrology(
+                    mosaic["grid"], mosaic["min_x"], mosaic["min_y"],
+                    mosaic["spacing_x"], mosaic["spacing_y"], points,
+                    width,
+                    discharge_m3_s=settings.river_discharge_m3_s,
+                    roughness=settings.river_manning_roughness,
+                    time_step_seconds=settings.river_time_step_seconds,
+                    simulation_steps=settings.river_simulation_steps,
+                    sediment_capacity=settings.river_sediment_capacity,
+                    erosion_rate_m_per_hour=settings.river_erosion_rate_m_per_hour,
+                    deposition_rate_m_per_hour=settings.river_deposition_rate_m_per_hour,
+                )
+                curve["rblxterrain_river_reach_count"] = int(flow_stats["reach_count"])
+                curve["rblxterrain_river_water_in_m3"] = float(flow_stats["water_in_m3"])
+                curve["rblxterrain_river_water_out_m3"] = float(flow_stats["water_out_m3"])
+                curve["rblxterrain_river_water_stored_m3"] = float(flow_stats["water_stored_m3"])
+                curve["rblxterrain_river_sediment_eroded_m3"] = float(flow_stats["sediment_eroded_m3"])
+                curve["rblxterrain_river_sediment_deposited_m3"] = float(flow_stats["sediment_deposited_m3"])
+                curve["rblxterrain_river_sediment_exported_m3"] = float(flow_stats["sediment_exported_m3"])
+                curve["rblxterrain_river_sediment_stored_m3"] = float(flow_stats["sediment_stored_m3"])
+                operation = "RIVER_CHANNEL_AND_FLOW"
             elif kind == "ROAD":
                 changed = apply_road_cut_fill(
                     mosaic["grid"], mosaic["min_x"], mosaic["min_y"],
                     mosaic["spacing_x"], mosaic["spacing_y"], points,
                     width, settings.road_shoulder_studs, settings.road_crown_studs,
+                    settings.road_max_grade_percent,
+                    settings.road_vertical_curve_length_studs,
                 )
                 operation = "ROAD_CUT_FILL"
             else:
@@ -285,10 +307,20 @@ class RBLX_OT_apply_path_shaping(bpy.types.Operator):
                 raise ValueError("The curve does not intersect the selected terrain tiles")
             tile_count = len(mosaic["tiles"])
             _write_mosaic(mosaic, operation)
-            self.report({"INFO"}, "Applied %s to %d samples across %d tile(s)" % (
-                "river channel" if kind == "RIVER" else "road cut/fill",
-                changed, tile_count,
-            ))
+            if kind == "RIVER":
+                self.report({"INFO"}, (
+                    "Carved %d samples across %d tile(s); routed %.2f m³ water through %d reaches; "
+                    "eroded %.4f m³ and deposited %.4f m³ sediment"
+                    % (
+                        changed, tile_count, flow_stats["water_out_m3"],
+                        flow_stats["reach_count"], flow_stats["sediment_eroded_m3"],
+                        flow_stats["sediment_deposited_m3"],
+                    )
+                ))
+            else:
+                self.report({"INFO"}, "Applied engineered road grading to %d samples across %d tile(s)" % (
+                    changed, tile_count,
+                ))
             return {"FINISHED"}
         except (ValueError, RuntimeError, TypeError) as exc:
             self.report({"ERROR"}, str(exc))
