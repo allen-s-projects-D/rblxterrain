@@ -235,6 +235,11 @@ class RBLX_OT_flatten_building_pad(bpy.types.Operator):
                 raise ValueError("Building pad did not intersect the selected terrain tiles")
             tile_count = len(mosaic["tiles"])
             _write_mosaic(mosaic, "BUILDING_PAD")
+            for mapping in mosaic["tiles"]:
+                obj = mapping["source"]
+                obj["rblxterrain_building_pad_count"] = int(
+                    obj.get("rblxterrain_building_pad_count", 0)
+                ) + 1
             self.report({"INFO"}, "Flattened %d samples across %d terrain tile(s)" % (changed, tile_count))
             return {"FINISHED"}
         except (ValueError, RuntimeError, TypeError) as exc:
