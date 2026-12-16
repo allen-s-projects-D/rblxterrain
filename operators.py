@@ -15,12 +15,16 @@ from .rblxterrain.limits import (
     MAX_ENVIRONMENT_INSTANCES_PER_TILE, MAX_MESH_CHUNKS,
     MAX_COLLISION_PIECES_PER_CHUNK, normalize_environment_instance_limit,
 )
-from .rblxterrain.caves import build_geology_features
+from .rblxterrain.caves import build_geology_features, clip_cave_segments_to_rect
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute, create_point_color_attribute, copy_point_attribute
+from mathutils import Vector
 from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid
 from .rblxterrain.materials import load_palette, classify_material_name, palette_color_linear, paint_color_grid_to_material_names
-from .rblxterrain.biomes import build_biome_fields, paint_colors_from_material_grid
+from .rblxterrain.biomes import (
+    build_biome_fields, paint_colors_from_material_grid, BIOME_IDS, BIOME_PAINT_COLORS,
+    biome_paint_color, biome_paint_grid_to_ids,
+)
 
 _PAINT_ITEM_CACHE = []
 
@@ -211,6 +215,18 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         ("TROPICAL","Tropical","Rolling humid lowlands and rugged uplands"),
         ("VOLCANIC","Volcanic","High-contrast ridges and volcanic massifs")], default="TEMPERATE")
     paint_material: EnumProperty(name="Paint Material", items=_paint_material_enum_items)
+    paint_biome: EnumProperty(name="Paint Biome", items=[
+        ("GRASSLAND", "Grassland", "Paint temperate grassland"),
+        ("TEMPERATE_FOREST", "Temperate Forest", "Paint temperate forest"),
+        ("WETLAND", "Wetland", "Paint wetlands"),
+        ("DESERT", "Desert", "Paint dry desert"),
+        ("TROPICAL_FOREST", "Tropical Forest", "Paint tropical forest"),
+        ("ALPINE", "Alpine", "Paint alpine terrain"),
+        ("TUNDRA", "Tundra", "Paint tundra"),
+        ("VOLCANIC", "Volcanic", "Paint volcanic terrain"),
+        ("COASTAL", "Coastal", "Paint coastal terrain"),
+    ], default="GRASSLAND")
+    cave_path_radius_studs: FloatProperty(name="Authored Cave Radius", default=12.0, min=4.0, max=64.0)
     output_name: StringProperty(name="Object Name", default="RBLX_Terrain")
     smooth_shading: BoolProperty(name="Smooth Shading", default=True)
 
@@ -254,8 +270,8 @@ def _palette_for_settings(settings):
     palette_path = bpy.path.abspath(settings.palette_file) if settings.palette_file else None
     return load_palette(palette_path)
 
-def _capture_vertex_paint_grid(source, samples_x, samples_z):
-    """Read a master terrain or its chunk meshes into a complete RGBA paint grid."""
+def _capture_vertex_paint_grid(source, samples_x, samples_z, attribute_name="RBLX_MaterialPaint"):
+    """Read a master terrain or its chunk meshes into a complete RGBA attribute grid."""
     if source is None or source.type != "MESH" or samples_x < 2 or samples_z < 2:
         return None
     collection = bpy.data.collections.get(source.name + "_RobloxChunks")
@@ -267,7 +283,7 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
         for obj in candidates:
             if obj.type != "MESH":
                 continue
-            attr = obj.data.attributes.get("RBLX_MaterialPaint")
+            attr = obj.data.attributes.get(attribute_name)
             if attr is None or attr.domain != "POINT" or attr.data_type != "FLOAT_COLOR":
                 continue
             if obj is source:
@@ -285,16 +301,16 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
             attr.data.foreach_get("color", flat)
             block = flat.reshape((nz, nx, 4))
             if not np.isfinite(block[:, :, :3]).all():
-                raise ValueError("Material paint contains non-finite color components")
+                raise ValueError("Paint layer contains non-finite color components")
             values[z_start:z_start+nz, x_start:x_start+nx, :] += block
             counts[z_start:z_start+nz, x_start:x_start+nx] += 1
         if not counts.any():
             return None
         if np.any(counts == 0):
-            raise ValueError("Material paint coverage is incomplete across the master terrain/chunks")
+            raise ValueError("Paint layer coverage is incomplete across the master terrain/chunks")
         result = values / counts[:, :, None]
         if not np.isfinite(result[:, :, :3]).all():
-            raise ValueError("Material paint contains non-finite color components")
+            raise ValueError("Paint layer contains non-finite color components")
         return result
     except ImportError:
         values = [[[0.0, 0.0, 0.0, 0.0] for _ in range(samples_x)] for _ in range(samples_z)]
@@ -302,7 +318,7 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
         for obj in candidates:
             if obj.type != "MESH":
                 continue
-            attr = obj.data.attributes.get("RBLX_MaterialPaint")
+            attr = obj.data.attributes.get(attribute_name)
             if attr is None or attr.domain != "POINT" or attr.data_type != "FLOAT_COLOR":
                 continue
             if obj is source:
@@ -320,7 +336,7 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
                 for x in range(nx):
                     color = attr.data[z * nx + x].color
                     if any(not math.isfinite(float(channel)) for channel in color[:3]):
-                        raise ValueError("Material paint contains non-finite color components")
+                        raise ValueError("Paint layer contains non-finite color components")
                     slot = values[z_start + z][x_start + x]
                     for channel in range(4):
                         slot[channel] += float(color[channel])
@@ -328,7 +344,7 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
         if not any(count for row in counts for count in row):
             return None
         if any(count == 0 for row in counts for count in row):
-            raise ValueError("Material paint coverage is incomplete across the master terrain/chunks")
+            raise ValueError("Paint layer coverage is incomplete across the master terrain/chunks")
         result = [
             [
                 tuple(channel / counts[z][x] for channel in range(4))
@@ -494,6 +510,7 @@ class RBLX_OT_generate(bpy.types.Operator):
         existing = bpy.data.objects.get(s.output_name)
         sculpt_delta = None
         previous_paint_grid = None
+        previous_biome_paint_grid = None
         if existing and existing.type == "MESH":
             old_nx = int(existing.get("rblxterrain_resolution", 0))
             old_nz = int(existing.get("rblxterrain_resolution_z", old_nx))
@@ -505,6 +522,9 @@ class RBLX_OT_generate(bpy.types.Operator):
             )
             if compatible_region and old_nx > 1 and old_nz > 1:
                 previous_paint_grid = _capture_vertex_paint_grid(existing, old_nx, old_nz)
+                previous_biome_paint_grid = _capture_vertex_paint_grid(
+                    existing, old_nx, old_nz, "RBLX_BiomePaint"
+                )
                 # Prefer edited chunk meshes when the user sculpted after splitting.
                 chunk_collection = bpy.data.collections.get(existing.name + "_RobloxChunks")
                 if chunk_collection:
@@ -663,6 +683,11 @@ class RBLX_OT_generate(bpy.types.Operator):
             paint_colors = resample_color_grid(previous_paint_grid, n, n)
         else:
             paint_colors = automatic_paint
+        if previous_biome_paint_grid is not None:
+            biome_paint_colors = resample_color_grid(previous_biome_paint_grid, n, n)
+        else:
+            automatic_biome_color = BIOME_PAINT_COLORS[0]
+            biome_paint_colors = [[automatic_biome_color for _ in range(n)] for _ in range(n)]
         create_point_float_attribute(mesh, "RBLX_Elevation", elevations)
         create_point_float_attribute(mesh, "RBLX_BaseElevation", base_elevations)
         create_point_float_attribute(mesh, "RBLX_Slope", slopes)
@@ -670,6 +695,7 @@ class RBLX_OT_generate(bpy.types.Operator):
         create_point_float_attribute(mesh, "RBLX_Temperature", _flat_numeric(biome_fields["temperature"]))
         create_point_float_attribute(mesh, "RBLX_Moisture", _flat_numeric(biome_fields["moisture"]))
         create_point_color_attribute(mesh, "RBLX_MaterialPaint", _flat_rgba(paint_colors))
+        create_point_color_attribute(mesh, "RBLX_BiomePaint", _flat_rgba(biome_paint_colors))
         mesh.color_attributes.active_color = mesh.color_attributes.get("RBLX_MaterialPaint")
         bpy.ops.object.select_all(action="DESELECT")
         obj.select_set(True)
@@ -734,6 +760,7 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
             palette = _palette_for_settings(s)
             source = bpy.data.objects.get(s.output_name)
             painted_material_grid = None
+            biome_paint_grid = None
             sculpt_delta_grid = None
             if source is not None:
                 if source.type != "MESH":
@@ -791,6 +818,21 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                 if paint_grid is None:
                     raise ValueError("No valid material-paint samples were found; regenerate or repair the terrain/chunks")
                 painted_material_grid = paint_color_grid_to_material_names(paint_grid, palette)
+                biome_paint_attribute = source.data.attributes.get("RBLX_BiomePaint")
+                if biome_paint_attribute is not None:
+                    if (biome_paint_attribute.domain != "POINT" or
+                            biome_paint_attribute.data_type != "FLOAT_COLOR"):
+                        raise ValueError("Generated terrain has an invalid RBLX_BiomePaint layer")
+                    biome_paint_colors = _capture_vertex_paint_grid(
+                        source, samples_x, samples_z, "RBLX_BiomePaint"
+                    )
+                    if biome_paint_colors is None:
+                        raise ValueError("Biome paint coverage is incomplete across the master terrain/chunks")
+                    biome_paint_grid = biome_paint_grid_to_ids(biome_paint_colors)
+                else:
+                    biome_paint_grid = None
+            else:
+                biome_paint_grid = None
 
             wm.progress_begin(0.0, 1.0)
             try:
@@ -824,6 +866,10 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     environment_ecology_enabled=s.environment_ecology_enabled,
                     environment_ecology_years=s.environment_ecology_years,
                     environment_lod_enabled=s.environment_lod_enabled,
+                    biome_paint_grid=biome_paint_grid,
+                    manual_cave_segments=_collect_manual_cave_segments(
+                        context.scene, context.evaluated_depsgraph_get()
+                    ),
                 )
                 s.package_directory = self.directory
                 self.report({"INFO"}, "Exported %s Roblox terrain tiles to %s" % (
@@ -884,6 +930,108 @@ class RBLX_OT_set_paint_brush(bpy.types.Operator):
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
 
+def _collect_manual_cave_segments(scene, depsgraph):
+    """Read marked Blender 3D curves as world-space Roblox cave centerlines."""
+    segments = []
+    for obj in scene.objects:
+        if obj.type != "CURVE" or not bool(obj.get("rblxterrain_cave_graph", False)):
+            continue
+        evaluated = obj.evaluated_get(depsgraph)
+        curve = evaluated.data
+        radius = float(obj.get("rblxterrain_cave_radius_studs", 12.0))
+        if not math.isfinite(radius) or not 4.0 <= radius <= 64.0:
+            raise ValueError("Authored cave curve %s has an invalid radius" % obj.name)
+        for spline_index, spline in enumerate(curve.splines):
+            evaluated_points = list(spline.evaluated_points)
+            if len(evaluated_points) < 2:
+                continue
+            points = []
+            for point in evaluated_points:
+                local = Vector((float(point.co.x), float(point.co.y), float(point.co.z)))
+                world = evaluated.matrix_world @ local
+                position = (float(world.x), float(world.z), float(world.y))
+                if not all(math.isfinite(value) for value in position):
+                    raise ValueError("Authored cave curve %s contains non-finite points" % obj.name)
+                points.append(position)
+            pairs = list(zip(points, points[1:]))
+            if spline.use_cyclic_u and len(points) > 2:
+                pairs.append((points[-1], points[0]))
+            network = "%s:%d" % (obj.name, spline_index)
+            for start, end in pairs:
+                if sum((end[i] - start[i]) ** 2 for i in range(3)) <= 1e-6:
+                    continue
+                segments.append({
+                    "start": list(start), "end": list(end), "radius": radius,
+                    "network": network, "source": obj.name, "authored": True,
+                })
+    return segments
+
+
+class RBLX_OT_mark_cave_paths(bpy.types.Operator):
+    bl_idname = "rblx_terrain.mark_cave_paths"
+    bl_label = "Use Selected Curves as Cave Paths"
+    bl_description = "Include selected 3D curve centerlines as authored cave tunnels in terrain and mesh exports"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        curves = [obj for obj in context.selected_objects if obj.type == "CURVE"]
+        if not curves:
+            self.report({"ERROR"}, "Select one or more Blender Curve objects to author cave paths")
+            return {"CANCELLED"}
+        count = 0
+        for obj in curves:
+            obj.data.dimensions = "3D"
+            obj["rblxterrain_cave_graph"] = True
+            obj["rblxterrain_cave_radius_studs"] = float(context.scene.rblx_terrain.cave_path_radius_studs)
+            count += 1
+        self.report({"INFO"}, "Marked %d curve object(s) as cave paths; regenerate/export to apply them" % count)
+        return {"FINISHED"}
+
+
+class RBLX_OT_set_biome_paint_brush(bpy.types.Operator):
+    bl_idname = "rblx_terrain.set_biome_paint_brush"
+    bl_label = "Use Selected Biome Paint"
+    bl_description = "Set a discrete biome paint color and activate the separate biome override layer"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        settings = context.scene.rblx_terrain
+        obj = context.active_object
+        if obj is None or obj.type != "MESH":
+            obj = bpy.data.objects.get(settings.output_name)
+        if obj is None or obj.type != "MESH":
+            self.report({"ERROR"}, "Generate terrain before painting biome transitions")
+            return {"CANCELLED"}
+        attribute = obj.data.attributes.get("RBLX_BiomePaint")
+        if attribute is None or attribute.domain != "POINT" or attribute.data_type != "FLOAT_COLOR":
+            self.report({"ERROR"}, "Selected mesh has no RBLX_BiomePaint layer; regenerate the terrain")
+            return {"CANCELLED"}
+        try:
+            biome_id = BIOME_IDS[settings.paint_biome]
+            color = biome_paint_color(biome_id)
+            if context.view_layer.objects.active is not obj:
+                bpy.ops.object.select_all(action="DESELECT")
+                obj.select_set(True)
+                context.view_layer.objects.active = obj
+            if obj.mode != "VERTEX_PAINT":
+                bpy.ops.object.mode_set(mode="VERTEX_PAINT")
+            vertex_paint = context.tool_settings.vertex_paint
+            brush = vertex_paint.brush
+            if brush is None:
+                bpy.ops.paint.brush_select(vertex_tool="DRAW", create_missing=True)
+                brush = vertex_paint.brush
+            if brush is None:
+                raise ValueError("Blender could not activate a Vertex Paint brush")
+            brush.color = color[:3]
+            brush.blend = "MIX"
+            obj.data.color_attributes.active_color = obj.data.color_attributes.get("RBLX_BiomePaint")
+            self.report({"INFO"}, "Vertex Paint now assigns %s biome; export applies the paint to biome and material maps" % settings.paint_biome.replace("_", " ").title())
+            return {"FINISHED"}
+        except (KeyError, ValueError, RuntimeError, AttributeError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+
 class RBLX_OT_chunk_mesh(bpy.types.Operator):
     bl_idname = "rblx_terrain.chunk_mesh"
     bl_label = "Create Roblox Mesh Chunks"
@@ -932,7 +1080,7 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                 mesh.update()
                 for material in source.data.materials:
                     mesh.materials.append(material)
-                for attr_name in ("RBLX_Elevation", "RBLX_BaseElevation", "RBLX_Slope", "RBLX_MaterialPaint"):
+                for attr_name in ("RBLX_Elevation", "RBLX_BaseElevation", "RBLX_Slope", "RBLX_MaterialPaint", "RBLX_BiomePaint"):
                     indices = [z * nx + x for z in range(z0, z1 + 1) for x in range(x0, x1 + 1)]
                     copy_point_attribute(source.data, mesh, attr_name, indices)
                 paint_attr = mesh.color_attributes.get("RBLX_MaterialPaint")
@@ -1167,6 +1315,17 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                         overhang_density=float(s.overhang_density), overhang_length_studs=float(s.overhang_length_studs), pixel_centers=False,
                     )
                     cave_segments = list(geology.get("cave_segments", []))
+                    chunk_manual_caves = clip_cave_segments_to_rect(
+                        _collect_manual_cave_segments(context.scene, context.evaluated_depsgraph_get()),
+                        origin[0] - width * 0.5, origin[2] - depth * 0.5,
+                        origin[0] + width * 0.5, origin[2] + depth * 0.5,
+                    )
+                    if len(cave_segments) + len(chunk_manual_caves) > 96:
+                        raise ValueError(
+                            "%s has too many cave segments; simplify authored curves or reduce generated cave count"
+                            % chunk.name
+                        )
+                    cave_segments.extend(chunk_manual_caves)
                     # Open one vertical entrance from the surface to the first node of each
                     # network. The same signed-volume extraction carves the entrance and tunnels.
                     first_nodes = {}
@@ -1373,4 +1532,4 @@ class RBLX_OT_preflight(bpy.types.Operator):
 from .preview_ops import CLASSES as PREVIEW_CLASSES
 from .shaping_ops import CLASSES as SHAPING_CLASSES
 
-CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight) + PREVIEW_CLASSES + SHAPING_CLASSES
+CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_set_biome_paint_brush, RBLX_OT_mark_cave_paths, RBLX_OT_chunk_mesh, RBLX_OT_preflight) + PREVIEW_CLASSES + SHAPING_CLASSES
