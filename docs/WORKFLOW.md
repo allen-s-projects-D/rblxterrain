@@ -10,7 +10,8 @@ Useful starting points:
 - Final region: 513 samples; use 1025 only for smaller, focused regions.
 - Seed: 42 as the known baseline seed.
 - Mountain range direction: align the angle to the intended NW–SE or NE–SW chain.
-- Hydraulic droplets: start at 0; add a few thousand for drainage cuts, then inspect.
+- Hydraulic droplets: start at 0; add a few thousand for local channel erosion, then inspect.
+- River carving: keep the default low strength for broad drainage networks; raise the flow threshold to retain only major rivers.
 - Thermal passes: 2–8 for shoulder relaxation and talus.
 
 ## Large-scale landforms
@@ -24,7 +25,7 @@ Useful starting points:
 
 ## Erosion
 
-Hydraulic erosion is a deterministic droplet approximation, not a physically complete watershed solver. It carves local downhill paths and deposits sediment where drops stall. Thermal erosion relaxes slopes using a talus threshold. Both are intentionally opt-in because high iteration counts can be expensive in pure Python.
+Hydraulic erosion is a deterministic droplet approximation, not a physically complete watershed solver. The optional D8 river pass computes steepest-descent flow accumulation and carves a drainage network. It carves local downhill paths and deposits sediment where drops stall. Thermal erosion relaxes slopes using a talus threshold. Both are intentionally opt-in because high iteration counts can be expensive in pure Python.
 
 ## Roblox export
 
