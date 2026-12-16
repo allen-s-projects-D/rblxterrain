@@ -7,6 +7,7 @@ from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute
+from .rblxterrain.overrides import apply_sculpt_delta
 
 class RBLXTerrainSettings(bpy.types.PropertyGroup):
     width: FloatProperty(name="World Width (studs)", default=36864, min=64, max=65536)
@@ -108,6 +109,33 @@ class RBLX_OT_generate(bpy.types.Operator):
         if n*n > 1100000:
             self.report({"ERROR"}, "Resolution exceeds the safe 1.1-million-vertex mesh budget")
             return {"CANCELLED"}
+
+        # A generated mesh stores its unsculpted base elevations. The difference
+        # between current vertex Z and that attribute is the user's persistent edit.
+        existing = bpy.data.objects.get(s.output_name)
+        sculpt_delta = None
+        if existing and existing.type == "MESH":
+            base_attr = existing.data.attributes.get("RBLX_BaseElevation")
+            old_nx = int(existing.get("rblxterrain_resolution", 0))
+            old_nz = int(existing.get("rblxterrain_resolution_z", old_nx))
+            compatible_region = (
+                abs(float(existing.get("rblxterrain_width_studs", -1)) - s.width) < 1e-4 and
+                abs(float(existing.get("rblxterrain_depth_studs", -1)) - s.depth) < 1e-4 and
+                abs(float(existing.get("rblxterrain_origin_x_studs", 1e30)) - s.origin_x) < 1e-4 and
+                abs(float(existing.get("rblxterrain_origin_y_studs", 1e30)) - s.origin_y) < 1e-4
+            )
+            if (compatible_region and base_attr and base_attr.domain == "POINT" and
+                    base_attr.data_type == "FLOAT" and old_nx > 1 and old_nz > 1 and
+                    len(existing.data.vertices) == old_nx * old_nz and
+                    len(base_attr.data) == len(existing.data.vertices)):
+                sculpt_delta = []
+                for z in range(old_nz):
+                    row = []
+                    for x in range(old_nx):
+                        index = z * old_nx + x
+                        row.append(existing.data.vertices[index].co.z - base_attr.data[index].value)
+                    sculpt_delta.append(row)
+
         cfg = _config(s)
         grid = generate_heightfield(cfg)
         if s.erosion_iterations:
@@ -117,6 +145,12 @@ class RBLX_OT_generate(bpy.types.Operator):
             apply_river_carving(grid, s.river_strength*_region_river_scale(s), s.river_threshold)
         if s.thermal_iterations:
             apply_thermal_erosion(grid, s.thermal_iterations, s.thermal_talus, s.thermal_strength)
+
+        # Capture the raw procedural base before applying any preserved sculpt edits.
+        base_elevations = [s.sea_level_y + float(value) * s.height for row in grid for value in row]
+        if sculpt_delta is not None:
+            apply_sculpt_delta(grid, sculpt_delta, s.height)
+
         n = len(grid)
         verts = []
         faces = []
@@ -124,7 +158,7 @@ class RBLX_OT_generate(bpy.types.Operator):
             py = (y/(n-1)-0.5)*s.depth
             for x,value in enumerate(row):
                 px = (x/(n-1)-0.5)*s.width
-                verts.append((px, py, s.sea_level_y + value*s.height))
+                verts.append((px, py, s.sea_level_y + float(value)*s.height))
         for y in range(n-1):
             base = y*n
             for x in range(n-1):
@@ -133,13 +167,24 @@ class RBLX_OT_generate(bpy.types.Operator):
         mesh = bpy.data.meshes.new(s.output_name+"_Mesh")
         mesh.from_pydata(verts, [], faces)
         mesh.update()
-        obj = bpy.data.objects.new(s.output_name, mesh)
-        context.collection.objects.link(obj)
-        obj.location.x = s.origin_x
-        obj.location.y = s.origin_y
+
+        if existing and existing.type == "MESH":
+            obj = existing
+            old_mesh = obj.data
+            obj.data = mesh
+            if old_mesh.users == 0:
+                bpy.data.meshes.remove(old_mesh)
+        else:
+            obj = bpy.data.objects.new(s.output_name, mesh)
+            context.collection.objects.link(obj)
+        obj.location = (s.origin_x, s.origin_y, 0.0)
+        obj.rotation_mode = "XYZ"
+        obj.rotation_euler = (0.0, 0.0, 0.0)
+        obj.scale = (1.0, 1.0, 1.0)
         if s.smooth_shading:
-            for poly in mesh.polygons: poly.use_smooth = True
-        obj["rblxterrain_version"] = "0.1.0"
+            for poly in mesh.polygons:
+                poly.use_smooth = True
+        obj["rblxterrain_version"] = "0.2.0"
         obj["rblxterrain_seed"] = s.seed
         obj["rblxterrain_region_profile"] = s.region_profile
         obj["rblxterrain_climate_profile"] = s.biome
@@ -149,29 +194,35 @@ class RBLX_OT_generate(bpy.types.Operator):
         obj["rblxterrain_origin_x_studs"] = s.origin_x
         obj["rblxterrain_origin_y_studs"] = s.origin_y
         obj["rblxterrain_height_studs"] = s.height
+        obj["rblxterrain_ocean_depth_fraction"] = s.ocean_depth
         obj["rblxterrain_sea_level_y_studs"] = s.sea_level_y
         obj["rblxterrain_resolution"] = n
-        # Per-vertex attributes provide useful elevation/slope data for material authoring.
-        elevations = [s.sea_level_y + value * s.height for row in grid for value in row]
+        obj["rblxterrain_resolution_z"] = n
+
+        elevations = [s.sea_level_y + float(value) * s.height for row in grid for value in row]
         slopes = []
         import math
         dx = max(1e-9, s.width / (n - 1))
         dy = max(1e-9, s.depth / (n - 1))
         for y in range(n):
             for x in range(n):
-                left = grid[y][max(0, x-1)] * s.height
-                right = grid[y][min(n-1, x+1)] * s.height
-                down = grid[max(0, y-1)][x] * s.height
-                up = grid[min(n-1, y+1)][x] * s.height
+                left = float(grid[y][max(0, x-1)]) * s.height
+                right = float(grid[y][min(n-1, x+1)]) * s.height
+                down = float(grid[max(0, y-1)][x]) * s.height
+                up = float(grid[min(n-1, y+1)][x]) * s.height
                 gx = (right-left) / (dx * (2 if 0 < x < n-1 else 1))
                 gy = (up-down) / (dy * (2 if 0 < y < n-1 else 1))
                 slopes.append(min(1.0, math.atan(math.sqrt(gx*gx+gy*gy)) / (math.pi*0.5)))
         create_point_float_attribute(mesh, "RBLX_Elevation", elevations)
+        create_point_float_attribute(mesh, "RBLX_BaseElevation", base_elevations)
         create_point_float_attribute(mesh, "RBLX_Slope", slopes)
         bpy.ops.object.select_all(action="DESELECT")
         obj.select_set(True)
         context.view_layer.objects.active = obj
-        self.report({"INFO"}, "Generated %s x %s terrain grid" % (n,n))
+        if sculpt_delta is not None:
+            self.report({"INFO"}, "Regenerated %s x %s terrain and preserved sculpt edits" % (n,n))
+        else:
+            self.report({"INFO"}, "Generated %s x %s terrain grid" % (n,n))
         return {"FINISHED"}
 
 class RBLX_OT_export_heightmap(bpy.types.Operator):
