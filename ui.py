@@ -84,7 +84,7 @@ class RBLX_PT_terrain(bpy.types.Panel):
         lod.prop(s,"environment_lod_low_distance")
         lod.prop(s,"environment_lod_hysteresis")
         box.label(text="Templates can provide three child Models named RBLXTerrainLOD0/1/2 for custom client-side distance LOD. Templates without all three use Roblox SLIM/Automatic fidelity.",icon="INFO")
-        box.label(text="Export resolves collisions, climate stress, fire disturbance, canopy competition and limited seed dispersal in a shared world halo.",icon="INFO")
+        box.label(text="Export resolves yaw-aware ground footprints, climate stress, bounded fire spread and multi-generation seed dispersal in a shared world halo.",icon="INFO")
         box=layout.box(); box.label(text="Site Shaping & Curves",icon="CURVE_BEZCURVE")
         box.label(text="Select all adjoining unchunked terrain tiles; place the cursor at the pad center.")
         row=box.row(align=True); row.prop(s,"pad_width_studs"); row.prop(s,"pad_depth_studs")
