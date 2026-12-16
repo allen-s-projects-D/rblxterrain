@@ -214,13 +214,13 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     edge_falloff: FloatProperty(name="Edge Falloff", default=0.10, min=0.01, max=0.8)
     region_profile: EnumProperty(name="Region Profile", items=[
         ("CUSTOM","Custom","Use the climate and individual controls without a regional multiplier"),
-        ("SNOWY_MOUNTAINS","Snowy Mountains","High alpine relief and connected mountain chains"),
-        ("HIGHLANDS","Highlands","Rolling elevated terrain with broad shoulders"),
-        ("RIVER_VALLEY","River Valley","Broad lowland basin with stronger drainage"),
-        ("PLAINS","Western Plains","Low-relief grasslands and subdued mountain influence"),
-        ("SWAMPLANDS","Swamplands","Very low relief with soft surface variation"),
-        ("SOUTHERN_COAST","Southern Coast","Coastal shelves, cliffs and rolling coastal uplands"),
-        ("VOLCANIC_RANGES","Volcanic Ranges","Strong rugged relief and pronounced ridgelines")], default="CUSTOM")
+        ("SNOWY_MOUNTAINS","Alpine Mountains","High alpine relief and connected mountain chains"),
+        ("HIGHLANDS","Elevated Highlands","Rolling elevated terrain with broad shoulders"),
+        ("RIVER_VALLEY","River Basin","Broad lowland basin with stronger drainage"),
+        ("PLAINS","Grassland Plains","Low-relief grasslands and subdued mountain influence"),
+        ("SWAMPLANDS","Wetlands","Very low relief with soft surface variation"),
+        ("SOUTHERN_COAST","Coastal Lowlands","Coastal shelves, cliffs and rolling coastal uplands"),
+        ("VOLCANIC_RANGES","Volcanic Terrain","Strong rugged relief and pronounced ridgelines")], default="CUSTOM")
     biome: EnumProperty(name="Climate Profile", items=[
         ("TEMPERATE","Temperate","Balanced hills, forests and mountains"),
         ("ALPINE","Alpine","Sharper high relief and broad mountain systems"),

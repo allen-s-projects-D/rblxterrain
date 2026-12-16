@@ -8,32 +8,32 @@ Do not generate a very large region as one dense Blender mesh. Generate low-reso
 
 Use the built-in region profiles as starting points, not as finished hand-authored geography:
 
-- Snowy Mountains for the northwest alpine region.
-- Highlands for rolling elevated uplands and mountain shoulders.
-- River Valley for the starting region and central drainage basin.
-- Western Plains for broad low-relief grasslands.
-- Swamplands for wet lowlands.
-- Southern Coast for cliffs, beaches and coastal shelves.
-- Volcanic Ranges for high-contrast volcanic landforms.
+- Alpine Mountains for high relief, snow cover and connected mountain chains.
+- Elevated Highlands for rolling uplands and broad mountain shoulders.
+- River Basin for lowland drainage networks and valley floors.
+- Grassland Plains for broad low-relief terrain.
+- Wetlands for saturated lowlands and soft surface variation.
+- Coastal Lowlands for beaches, shelves and cliff-backed shorelines.
+- Volcanic Terrain for rugged relief and pronounced ridgelines.
 
 Use range direction to establish coherent connected mountain systems before changing fine detail. Keep the same seed when generating adjoining tiles.
 
 ## Recommended stages
 
 1. Preview the overall region at 129 or 257 mesh samples. For a small area, create the exact 4-stud stepped preview and compare the scale dummy and slope overlay.
-2. Establish continent shape, coast, great lake/valley basins and mountain-chain direction.
+2. Establish landmass shape, coastlines, lake and drainage basins, and mountain-chain direction.
 3. Generate focused region meshes at 513–1025 samples for hand sculpting.
-4. Use the cursor-centered deformation brush or Blender sculpting to raise, lower, smooth and flatten local terrain. The generator stores sculpt deltas separately and reapplies them when the same region is regenerated.
+4. Use the cursor-centered deformation brush or Blender sculpting to raise, lower, smooth and flatten local terrain. The generator stores sculpt deltas separately and reapplies them when the same terrain source is regenerated.
 5. For building pads, road cut/fill, river channels or erosion across tile edges, select every adjoining generated tile that should participate. The selected tiles must make one complete rectangular sample mosaic and must not be Roblox mesh chunks.
 6. Place the 3D cursor at settlement/building locations and use the building-pad operator. Draw Bézier or Poly road/river curves, style them from the selected palette, conform them to terrain if needed, then apply the curve. Roads use a maximum longitudinal grade and vertical-curve length to fit a smooth cut/fill profile between both path endpoints. Rivers use the configured discharge and Manning roughness to route water through channel reaches while sediment is eroded, transported and deposited.
 7. Use **Run Connected Erosion** on the selected tile mosaic to run advected hydraulic droplets, Priority-Flood/MFD drainage and conservative thermal passes across tile boundaries. Do not run erosion independently on adjoining tiles when continuous drainage is required.
-8. Set the palette-driven Vertex Paint brush and paint biome materials. `RBLX_MaterialPaint` is preserved across regeneration and chunking.
+8. Set the palette-driven Vertex Paint brush and paint material colors. Use the biome transition brush for soft-edged categorical biome overrides; both painted layers are preserved across regeneration and chunking.
 9. Use mesh chunking and the Roblox preflight checker for the mesh route.
 10. Export the tiled Roblox package. Import the L orientation fixture before production tiles.
 11. Set the Environmental Generation controls. Trees, rocks and vegetation use separate density and spacing values, biome/slope rules, seeded cluster noise and a per-tile instance budget. Keep densities restrained for Roblox performance.
 12. Export the tiled Roblox package. The exporter writes `Instances.json` for each tile and a root `EnvironmentAssets.json` catalog when environmental generation is enabled.
 13. Use Roblox's native Terrain heightmap/colormap workflow for surface-only terrain. For material strata, water, caves or overhangs, use the Studio companion and select all six terrain files (`Height.raw16`, `Colormap.raw24`, `Height.json`, `palette.json`, `Biome.raw8`, `Geology.json`) from the same tile folder. Direct voxel writes are streamed in bounded blocks and can process the full 4096 × 4096-pixel export tile.
-14. For trees, rocks and vegetation, create `ServerStorage/RBLXTerrainAssets` in Studio using the catalog's exact keys. Select the six terrain files plus that tile's `Instances.json` and click **Place environment instances**. Place each adjacent tile using its matching manifest. See `docs/ENVIRONMENT.md`.
+14. For trees, rocks and vegetation, create `ServerStorage/RBLXTerrainAssets` in Studio using the catalog's exact keys. For custom LOD, include the `RBLXTerrainLOD0`, `RBLXTerrainLOD1` and `RBLXTerrainLOD2` groups in each Model template. Select the six terrain files plus that tile's `Instances.json` and click **Place environment instances**. Place each adjacent tile using its matching manifest. See `docs/ENVIRONMENT.md`.
 
 ## Road grades and river flow
 
@@ -59,6 +59,6 @@ Hydraulic erosion advances seeded droplets with inertia, bilinear terrain sampli
 
 ## Roblox MeshPart route
 
-For a custom MeshPart world rather than native Terrain, generate the terrain mesh and click Create Roblox Mesh Chunks. Sculpt the generated chunk objects, configure camera-distance LOD thresholds and volumetric collision resolution/depth, then click Export Roblox Mesh Package. In Studio, select MeshPackage.json and every referenced .meshbin file and click Place mesh chunks with dynamic LOD. The companion installs a client controller that switches all three custom render tiers per chunk using camera distance and hysteresis. Collision is a separate watertight volume with generated cave entrances, tunnel/chamber voids and overhang solids.
+For a custom MeshPart world rather than native Terrain, generate the terrain mesh and click Create Roblox Mesh Chunks. Sculpt the generated chunk objects, configure camera-distance LOD thresholds and volumetric collision resolution/depth, then click Export Roblox Mesh Package. In Studio, select MeshPackage.json, every referenced .meshbin file and every referenced .rgba texture sidecar, then click Place mesh chunks with dynamic LOD. The companion installs a client controller that switches all three custom render tiers per chunk using camera distance and hysteresis. Collision is a separate watertight volume with generated cave entrances, tunnel/chamber voids and overhang solids.
 
 To create reusable inventory assets, select the same package and click Publish/update persistent mesh assets before or after placement. The plugin writes created asset IDs and version updates to ReplicatedStorage/RBLXTerrainMeshAssets; save the place to retain the mapping. Publishing is an explicit upload action and may require a locally loaded Studio plugin plus the applicable Studio asset-publishing feature and permissions. Keep the native Terrain workflow when you need Roblox voxel behavior or manually authored caves not represented by the mesh package's generated geology descriptors. Full details and limits are in docs/MESH_EXPORT.md.

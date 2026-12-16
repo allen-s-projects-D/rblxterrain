@@ -11,7 +11,7 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - Deterministic, seeded fractal noise layers with domain warping.
 - Large landmass shaping, coast shelves, island falloff and signed below-sea-level bathymetry.
 - Directional mountain chains, ridges, broad shoulders, valley separation, hills, plateaus and terraces.
-- Region profiles for Snowy Mountains, Highlands, River Valley, Western Plains, Swamplands, Southern Coast and Volcanic Ranges.
+- Region profiles for alpine mountains, elevated highlands, river basins, grassland plains, wetlands, coastal lowlands and volcanic terrain.
 - Climate profiles for Temperate, Alpine, Arid, Tropical and Volcanic terrain.
 - Advected hydraulic droplets with inertia, water evaporation and sediment-capacity deposition; priority-flood depression routing with multiple-flow-direction drainage and conservative thermal relaxation.
 - World-coordinate climate fields classify Grassland, Temperate Forest, Wetland, Desert, Tropical Forest, Alpine, Tundra, Volcanic and Coastal biomes from temperature, moisture, elevation and slope.
@@ -93,14 +93,14 @@ The default Roblox export tile ceiling is 8,192 studs. The exporter balances til
 4. Import large heightmap/colormap tiles through **Terrain Editor → Create → Import**. Follow each tile's `Studio.txt` values exactly.
 5. Import the 64×64 L fixture before the production world to verify axes in your Studio environment. Use `docs/STUDIO_VALIDATION.md` for the acceptance checklist.
 6. Use the Studio companion whenever the export requires depth-based strata, water, cave networks, chambers or overhangs. Select the six terrain handoff files from the same tile folder. The companion processes large tiles in bounded voxel-write blocks; the native importer remains a surface-only alternative.
-7. For environmental placement, use Generate missing starter assets in the Studio companion or supply custom Models/BaseParts using the keys in the package's EnvironmentAssets.json. Select the same six terrain files plus that tile's Instances.json, then click Place environment instances. Enable Workspace instance streaming to use Model SLIM LOD. See docs/ENVIRONMENT.md.
+7. For environmental placement, use Generate procedural environment assets in the Studio companion or supply custom Models/BaseParts using the keys in the package's EnvironmentAssets.json. Custom LOD templates can provide RBLXTerrainLOD0/1/2 groups. Select the same six terrain files plus that tile's Instances.json, then click Place environment instances. Enable Workspace instance streaming for native Model SLIM fallback. See docs/ENVIRONMENT.md.
 
 ## Mesh chunk workflow
 
 1. Generate the terrain and click Create Roblox Mesh Chunks.
 2. Configure camera-distance LOD thresholds, volumetric collision voxel size/depth, collision fidelity, render fidelity and shadows. Export the Roblox Mesh Package.
-3. Keep MeshPackage.json and every referenced .meshbin file together.
-4. In the Studio companion, select the manifest and all referenced binaries, then click Place mesh chunks with dynamic LOD. The plugin adds a LocalScript to StarterPlayerScripts. When all three render meshes have been published and registered, only the active tier is loaded per chunk; otherwise it retains the three-tier visibility fallback.
+3. Keep MeshPackage.json, every referenced .meshbin file and every referenced .rgba texture sidecar together.
+4. In the Studio companion, select the manifest, all referenced mesh binaries and RGBA texture sidecars, then click Place mesh chunks with dynamic LOD. The plugin adds a LocalScript to StarterPlayerScripts. When all three render meshes have been published and registered, only the active tier is loaded per chunk; otherwise it retains the three-tier visibility fallback.
 5. For persistent reuse, click Publish/update persistent mesh assets. Set the asset name prefix and User/Group creator details. Roblox asset IDs and versions are registered under ReplicatedStorage/RBLXTerrainMeshAssets; save the place to keep the registry.
 
 The mesh path uses EditableMesh construction and CreateMeshPartAsync. Asset publishing is a separate explicit operation and depends on a locally loaded Studio plugin plus Roblox asset-creation API availability and permissions; partial uploads are not undone by Studio Undo. Version-3 render meshes contain normalized UVs and per-chunk RGBA atlases; collision meshes are partitioned into individually closed volume pieces and use generated or manually authored cave descriptors, but Roblox still approximates MeshPart physics collision. Published and registered render assets can be loaded on demand so inactive tiers are not retained; packages without all registered render assets use the three-part visibility fallback. Version-1 packages remain importable with the legacy package-wide tier selector. See docs/MESH_EXPORT.md.
