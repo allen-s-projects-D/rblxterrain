@@ -63,6 +63,16 @@ class RobloxExportTests(unittest.TestCase):
         self.assertEqual(len(colors), len(set(colors)))
         self.assertEqual(len(palette["materials"]), 23)
 
+    def test_custom_palette_slots_respect_expanded_terrain_index_range(self):
+        base = {"materials": [{"name": "Grass", "rgb": [10, 20, 30]}],
+                "custom_materials": [{"name": "LoWCustom", "rgb": [40, 50, 60],
+                                      "base_material": "Grass", "slot_index": 63}]}
+        palette = validate_palette(base)
+        self.assertEqual(palette["materials"][-1]["slot_index"], 63)
+        base["custom_materials"][0]["slot_index"] = 64
+        with self.assertRaises(ValueError):
+            validate_palette(base)
+
     def test_palette_rejects_duplicate_rgb_keys(self):
         with self.assertRaises(ValueError):
             validate_palette({"materials": [
@@ -100,7 +110,7 @@ class RobloxExportTests(unittest.TestCase):
                     metadata = json.load(stream)
                 self.assertEqual(metadata["studs_per_pixel"], 4)
                 self.assertEqual(metadata["sea_level_y_studs"], 12.0)
-                self.assertEqual(metadata["heightmap_minimum_y_studs"], 12.0)
+                self.assertAlmostEqual(metadata["heightmap_minimum_y_studs"], 12.0 - 0.15 * 256)
                 self.assertEqual(metadata["heightmap_maximum_y_studs"], 268.0)
             self.assertTrue(os.path.isfile(os.path.join(directory, "OrientationTest", "Height_L_Test.png")))
             self.assertTrue(os.path.isfile(os.path.join(directory, "OrientationTest", "Colormap_L_Test.png")))
