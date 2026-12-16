@@ -47,6 +47,18 @@ This checklist covers the native Terrain heightmap route and the RBLX Terrain St
 5. For a palette with additional custom materials, load the four tile package files in the companion and click **Prepare custom slots for native heightmap import**. Verify each free fixed slot from 23–63 is configured and the stock slots are only checked, not changed. Repeat with the same palette; it must verify without changing any slot. Then deliberately change one custom slot's tint or base material and verify preparation fails without partial slot changes. Built-in slots 2–22 must remain unchanged.
 6. Cancel during a larger small-tile import. Verify the status indicates a partial write and that one Studio Undo restores the pre-import state.
 
+## Environmental instance placement
+
+1. Export a tile with environmental generation enabled and verify version-2 Instances.json, EnvironmentAssets.json, stable placement IDs, collision metadata, ecological attributes and per-category counts.
+2. In the companion, click Generate missing starter assets. Verify all 17 catalog keys appear under ServerStorage/RBLXTerrainAssets; click again and verify existing models are skipped rather than replaced. Undo and verify generated models are removed. For a custom-asset pass, add a Model/BasePart with one exact key and confirm the generator preserves it.
+3. Select the six terrain files plus `Instances.json` from the same tile folder. Verify the plugin accepts matching tile metadata and reports the placement count.
+4. Remove one required template and retry. The importer must report the missing key before creating or deleting any Workspace tile folder.
+5. Click Place environment instances. Confirm the requested models appear under Workspace/RBLX_Environment/<tile name>, with pivots at the surface, up axes aligned to slope and varied yaw/scale. Confirm cloned parts are anchored, scripts are absent and ecological age/growth/health/shade attributes are present.
+6. With Workspace.StreamingEnabled enabled in the place, inspect Models with LevelOfDetail = SLIM during a published playtest. Use Roblox's SLIM debug visualization to confirm static foliage/rocks transition at distance. Do not rely on distant SLIM composites for collision/raycasting. Check MeshPart RenderFidelity is Automatic.
+7. Export a dense test tile with collision exclusion enabled. Compare nearest neighbor footprint gaps against exported collision_radius_studs plus clearance. Verify neighboring tiles remain consistent when export tile size changes.
+6. Import two adjacent tiles and check their shared edge. There should be no duplicate placement IDs or misplaced instances at the seam. Re-export with a different tile partition and compare the combined manifest IDs/transforms when the per-tile budget is not saturated.
+7. Undo and confirm the entire tile placement is removed. Cancel a larger placement partway through and verify one Studio Undo removes all partial clones. Re-import a tile and confirm only the previous plugin-generated tile folder is replaced; an unmarked same-name folder must be protected.
+
 ## Failure and evidence capture
 
 Check that the importer rejects each of the following before or during import with a useful error:
@@ -60,9 +72,12 @@ Check that the importer rejects each of the following before or during import wi
 - Tile origin not aligned to the 4-stud voxel grid.
 - A custom slot that is already occupied by a different material configuration.
 - A tile requiring more than the direct voxel import safety limit.
+- An `Instances.json` tile origin or dimensions that differ from `Height.json`.
+- A missing, invalid or unsupported Model/BasePart asset template.
+- A placement with a non-finite transform, invalid surface normal or out-of-tile position.
 
-For a validation report, record the Studio version/build, place setting for Expanded Terrain, plugin build hash, tile dimensions, tile world origin, elevation range, custom slots used, and results for orientation, seams, sculpt, materials, read-back and Undo. Attach screenshots of the L fixture, neighboring tile boundaries and companion-plugin completion status.
+For a validation report, record the Studio version/build, place setting for Expanded Terrain, plugin build hash, tile dimensions, tile world origin, elevation range, custom slots used, and results for orientation, seams, sculpt, materials, read-back, environmental instance placement and Undo. Attach screenshots of the L fixture, neighboring tile boundaries and companion-plugin completion status.
 
 ## Acceptance condition
 
-The new cave/overhang/strata path is Studio-validated only after the six-file import, voxel visual inspection, tunnel/ledge continuity, depth-material inspection, five-sample read-back and Undo all pass. Milestone 1 should be treated as Studio-validated only after the L fixture, production height mapping, neighboring tile seams, sculpt/pad transfer, exact material mapping, five-sample read-back and Undo all pass in a real Studio session. Automated repository tests and plugin code inspection alone do not meet that condition.
+The cave/overhang/strata path is Studio-validated only after the six-file import, voxel visual inspection, tunnel/ledge continuity, depth-material inspection, five-sample read-back and Undo all pass. Environmental generation is Studio-validated only after asset preflight, placement alignment, adjacent-tile seam review, cancellation and Undo pass with real templates. Milestone 1 should be treated as Studio-validated only after the L fixture, production height mapping, neighboring tile seams, sculpt/pad transfer, exact material mapping, five-sample read-back and Undo all pass in a real Studio session. Automated repository tests and plugin code inspection alone do not meet that condition.

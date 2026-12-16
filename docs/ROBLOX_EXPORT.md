@@ -8,7 +8,7 @@ Production heightmaps use one pixel per 4 × 4-stud Roblox Terrain voxel. Each t
 
 `pixel_height = depth_studs / 4`
 
-No exported image may exceed 4096 × 4096 pixels. Larger maps are split into balanced tiles; each world minimum bound (`origin - extent / 2`) and every tile edge must align to the 4-stud grid. The default maximum tile setting is 8192 studs, resulting in no more than 2048 pixels along either axis before balanced splitting.
+No exported image may exceed 4056 pixels when environment generation is enabled (the halo is reserved inside the 4,096-sample engine limit). Larger maps are split into balanced tiles; each world minimum bound (`origin - extent / 2`) and every tile edge must align to the 4-stud grid. The default maximum tile setting is 8192 studs, resulting in no more than 2048 pixels along either axis before balanced splitting.
 
 The exporter builds its erosion delta once over the complete world domain. It does not rerun erosion independently per tile. Each tile is generated with a one-voxel halo; the halo is used for slope calculation and discarded before writing. Adjacent tiles therefore evaluate their shared boundary gradients from the same world samples, and changing the tile size must not change the assembled height or automatic-colormap byte streams.
 
@@ -43,6 +43,20 @@ Use `Height.png` and `Colormap.png` with Terrain Editor → Create → Import. E
 For a native Heightmap/Colormap import that uses custom palette entries, first load the four files from one tile folder in the companion plugin and click **Prepare custom slots for native heightmap import**. The plugin validates the current stock material colors and configures only empty additional slots declared in `palette.json`. It refuses occupied custom slots with a different base material, variant or tint. This ensures that the native importer sees the same material colors exported by Blender.
 
 For direct voxel writes with Milestone 3 features, select all six files from the same tile folder: `Height.raw16`, `Colormap.raw24`, `Height.json`, `palette.json`, `Biome.raw8` and `Geology.json`. Legacy packages may omit the last two files and retain the former surface/rock-subsurface behavior. The companion writes 4-stud voxel channels, applies each biome's topsoil, subsoil, fractured-rock and bedrock depth bands, and writes liquid occupancy below sea level. Cave tunnel segments and junction chambers remove voxel occupancy; oriented cliff shelves add rock occupancy. The feature sidecars are validated before terrain writes and are bucketed by 128 × 128 pixel regions while processing chunks. It configures an additional custom slot only when the slot is empty; an occupied slot must exactly match the palette's base material, variant and color or the import stops with a conflict. Built-in material slots are resolved by their existing base material and are never overwritten. After writing, the plugin reads back five cells (four corners and the center) and verifies expected occupancy/material, including any cave or overhang feature affecting those samples. Large imports are streamed through bounded voxel-write blocks; working column data is limited to the active XY block rather than the full tile. There is no fixed total voxel-cell cap per tile. Heightmap/colormap imports remain surface-only and cannot encode caves or overhangs. Shared-edge portals connect cave segments across adjacent export tiles, and feature dimensions adapt to small valid tiles.
+
+## Environment instance manifests
+
+When environmental generation is enabled, every tile contains `Instances.json` and the package root contains `EnvironmentAssets.json`. The per-tile schema is version 1 and records:
+
+- Tile name, world origin and exact width/depth. The Studio companion checks these values against `Height.json` before placement.
+- Required `asset_key` values, category counts, seed, scatter density and spacing, clustering scale, scale range and pre-budget candidate count.
+- Stable placement IDs and Roblox world-space position, surface normal, yaw in radians, uniform scale, biome ID/name and sampled surface slope.
+
+Candidate lattices are anchored to absolute world coordinates, not the tile origin. The same candidate retains its ID and transform when the export is partitioned into different tiles. A one-cell halo supplies the height, slope and biome context near the tile edge. Each candidate is included in exactly one tile's half-open bounds, avoiding duplicate placements along shared edges. A deterministic priority-hash budget is applied after candidates are generated; when a tile reaches that budget, changing tile size may change which candidates are retained.
+
+`EnvironmentAssets.json` lists all supported template keys and identifies `ServerStorage/RBLXTerrainAssets` as the asset library. Add each required key as a direct child Model or BasePart. The companion validates all required assets before modifying Workspace, aligns the asset's local up axis to the sampled surface normal, applies seeded yaw and scale, anchors cloned parts and removes script descendants. It groups each imported tile under `Workspace/RBLX_Environment/<tile name>`. The generated folder is replaced on tile re-import only when it is marked as generated by the companion; other same-named folders are protected.
+
+Environment placement is a separate Studio action and is not part of native Heightmap/Colormap import or voxel terrain writing. Select the six terrain files plus that same tile's `Instances.json`, then click **Place environment instances**. Placement supports cancellation and a single Undo operation. See `docs/ENVIRONMENT.md` for asset authoring and operational limits.
 
 ## Mesh route
 

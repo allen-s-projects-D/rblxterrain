@@ -12,10 +12,11 @@ RBLX Terrain Studio separates the procedural field, Blender authoring, Roblox pa
 - `rblxterrain/biomes.py`: world-coordinate temperature/moisture fields, deterministic nine-biome classification, palette mapping and Blender color conversion.
 - `rblxterrain/strata.py`: validated per-biome topsoil, subsoil, fractured-rock and bedrock profiles.
 - `rblxterrain/caves.py`: deterministic cave tunnel graphs, junction chambers and cliff-shelf overhang descriptors.
-- `rblxterrain/roblox_package.py`: 4-stud sample generation, balanced tiling, climate material maps, raw height/material/biome streams, geology sidecars, metadata and Studio instructions.
+- rblxterrain/environment.py: world-anchored scatter lattices; biome/slope suitability; spatial-hash footprint exclusion; age-cohort growth, tree competition, canopy shade and ecological metadata.
+- `rblxterrain/roblox_package.py`: 4-stud sample generation, balanced tiling, climate material maps, raw height/material/biome streams, geology and environment sidecars, metadata and Studio instructions.
 - `rblxterrain/mesh_chunks.py`: crack-free regular-grid chunk planning and Roblox mesh preflight metrics.
 - `rblxterrain/export.py`: streaming, stdlib PNG and raw binary writers.
-- `operators.py`, `preview_ops.py`, `shaping_ops.py`, `advanced_shaping_ops.py` and `ui.py`: Blender properties, generation, painting, mesh splitting, preflight, Roblox export, stepped 4-stud preview, slope visualization, character scale reference and terrain editing.
+- `operators.py`, `preview_ops.py`, `shaping_ops.py`, `advanced_shaping_ops.py` and `ui.py`: Blender properties, generation, painting, environmental scatter controls, mesh splitting, preflight, Roblox export, stepped 4-stud preview, slope visualization, character scale reference and terrain editing.
 - `rblxterrain/shaping.py`: Blender-independent multi-tile mosaics, building pads, constrained road-grade profiles with vertical-curve smoothing, river reach hydraulics and sediment transport, deformation brushes, slope recomputation and connected erosion.
 - `blender_compat.py`: the only location for Blender version checks and small API adapters.
 
@@ -58,6 +59,7 @@ Road design resamples the centerline by world station, smooths its target profil
 1. **Native Terrain Importer:** 16-bit height PNG plus exact-byte RGB colormap PNG, one 4-stud voxel per pixel, with an 8-bit height fallback using identical elevation bounds. Black/white heights use a fixed shared world range; every tile carries exact selection size and center instructions. Sculpt, pad, road, river, deformation and connected-erosion deltas are sampled from Blender's regular-grid edit layer and applied before export. This is the recommended path for large world tiles.
 2. **Studio companion plugin:** raw16 elevation and raw24 material streams are read directly and written with `Terrain:WriteVoxelChannels`. It is intended for smaller feature tiles, additional voxel channels, water and the early cave pass.
 3. **Mesh chunks:** conventional meshes are split into regular patches under the configured triangle and side-length limits. Chunks reuse source border samples exactly.
+4. **Environment instances:** each tile exports `Instances.json` with world-space transform records. The Studio companion resolves each `asset_key` against `ServerStorage/RBLXTerrainAssets` and places Models/BaseParts into a tile folder.
 
 ## Advanced generation data flow
 
@@ -66,6 +68,10 @@ Blender generation evaluates temperature and moisture from absolute world coordi
 Roblox export writes `Biome.raw8` in the same north-to-south row order as the height/material streams. `Geology.json` contains deterministic 3D cave segments and chamber spheres, oriented overhang descriptors, a biome-ID lookup and per-biome depth profiles. The Studio companion buckets cave/ledge descriptors by 128-pixel spatial chunks before evaluating voxels, applies strata below the surface, carves graph geometry and adds ledge occupancy. These data are optional for legacy packages but must be loaded together.
 
 Tile-local cave graphs are joined by deterministic shared-edge portals. Both sides derive the portal coordinate and vertical placement from the shared one-cell height halo, so tunnel segments and junction chambers meet across adjacent exports. Cave and overhang dimensions adapt to the tile footprint and remain enabled on small valid tiles. Heightmap and colormap imports remain surface-only; the Studio companion uses bounded voxel-write blocks for full 3D features.
+
+Environmental candidates use category-specific lattices anchored at world coordinate zero, then receive deterministic jitter and low-frequency cluster weighting. Biome and slope suitability remove inappropriate placements. Export evaluates an 80-stud halo, applies deterministic circular-footprint collision exclusion, then calculates seeded age-cohort growth, tree competition and canopy shade before clipping placements to tile bounds. A deterministic priority-hash budget can reduce dense tiles.
+
+The version-2 environment manifest carries collision radii, age/growth/health/biomass/shade, surface normals, yaw, scale, biome and asset keys. The Studio companion supports version 1 and 2, validates referenced keys, places static Models/BaseParts as one undoable tile operation, applies native Model SLIM and MeshPart automatic render fidelity when enabled, and can generate missing primitive starter assets without replacing existing custom templates. SLIM requires instance streaming and its distant composite has no physics or raycasting.
 
 ## Version policy
 

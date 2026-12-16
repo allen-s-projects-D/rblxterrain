@@ -6,6 +6,7 @@
 local ChangeHistoryService = game:GetService("ChangeHistoryService")
 local HttpService = game:GetService("HttpService")
 local StudioService = game:GetService("StudioService")
+local ServerStorage = game:GetService("ServerStorage")
 local Terrain = workspace.Terrain
 
 local toolbar = plugin:CreateToolbar("RBLX Terrain")
@@ -21,9 +22,9 @@ local widgetInfo = DockWidgetPluginGuiInfo.new(
     false,
     true,
     440,
-    600,
+    790,
     340,
-    420
+    560
 )
 local widget = plugin:CreateDockWidgetPluginGui("RBLXTerrainStudioWidget", widgetInfo)
 widget.Title = "RBLX Terrain Studio"
@@ -108,8 +109,8 @@ local function makeInput(labelText, defaultText, order)
 end
 
 local helpLabel = makeLabel(
-    "Load all six files from one tile: Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json. Biome and geology files add climate materials, strata, cave tunnels and overhangs. Native heightmap import remains surface-only.",
-    92,
+    "Load the six terrain files from one tile: Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json. Optionally include Instances.json for environment placement. Generate missing primitive starter assets or supply custom templates in ServerStorage/RBLXTerrainAssets.",
+    124,
     1
 )
 local importButton = makeButton("1. Select tile package files", 2)
@@ -119,13 +120,17 @@ local overhangInput = makeInput("Overhang geometry scale (0 disables, 1 = full)"
 local buildButton = makeButton("2. Write voxel Terrain", 6)
 local cancelButton = makeButton("Cancel current import", 7)
 cancelButton.BackgroundColor3 = Color3.fromRGB(115, 66, 58)
-local statusLabel = makeLabel("No tile loaded.", 64, 8)
+local environmentButton = makeButton("3. Place environment instances", 8)
+environmentButton.Active = false
+local generateAssetsButton = makeButton("4. Generate missing starter assets", 9)
+local statusLabel = makeLabel("No tile loaded.", 64, 10)
 
 local imported = nil
 local cancelRequested = false
 local importing = false
 local importWriteCount = 0
 local importCancelled = false
+local environmentWriteCount = 0
 
 local function setStatus(message)
     statusLabel.Text = message
@@ -208,6 +213,7 @@ local function prepareFiles(files)
     local paletteBytes = byName["palette.json"]
     local biomeBytes = byName["Biome.raw8"]
     local geologyBytes = byName["Geology.json"]
+    local instancesBytes = byName["Instances.json"]
     if not heightBytes or not colorBytes or not metadataBytes or not paletteBytes then
         error("Select Height.raw16, Colormap.raw24, Height.json, and palette.json from one tile folder")
     end
@@ -269,12 +275,128 @@ local function prepareFiles(files)
             end
         end
     end
+    local environment = nil
+    if instancesBytes then
+        environment = decodeJson(instancesBytes, "Instances.json")
+        local environmentVersion = tonumber(environment.format_version)
+        if (environmentVersion ~= 1 and environmentVersion ~= 2) or
+            type(environment.instances) ~= "table" or
+            type(environment.tile) ~= "table" or
+            type(environment.generation) ~= "table" or
+            type(environment.generation.counts) ~= "table" or
+            type(environment.asset_library) ~= "table" or
+            type(environment.asset_library.asset_keys) ~= "table" then
+            error("Instances.json has an unsupported or incomplete environment schema")
+        end
+        if #environment.instances > 50000 then
+            error("Instances.json exceeds the Studio companion limit of 50,000 placements per tile")
+        end
+        if environmentVersion == 2 then
+            local collision = environment.generation.collision
+            local ecology = environment.generation.ecology
+            local lod = environment.generation.lod
+            local margin = type(collision) == "table" and tonumber(collision.margin_studs) or nil
+            local years = type(ecology) == "table" and tonumber(ecology.simulation_years) or nil
+            if type(collision) ~= "table" or type(ecology) ~= "table" or type(lod) ~= "table" or
+                type(collision.enabled) ~= "boolean" or type(ecology.enabled) ~= "boolean" or
+                type(lod.enabled) ~= "boolean" or not margin or margin < 0 or margin > 8 or
+                not years or years < 0 or years > 300 or years % 1 ~= 0 then
+                error("Instances.json v2 has invalid collision, ecology or LOD settings")
+            end
+        end
+        local tile = environment.tile
+        local tileOriginX = tonumber(metadata.tile_origin_x_studs)
+        local tileOriginZ = tonumber(metadata.tile_origin_z_studs)
+        local tileWidth = tonumber(metadata.width_studs)
+        local tileDepth = tonumber(metadata.depth_studs)
+        if not tileOriginX or not tileOriginZ or not tileWidth or not tileDepth or
+            math.abs((tonumber(tile.origin_x_studs) or math.huge) - tileOriginX) > 0.01 or
+            math.abs((tonumber(tile.origin_z_studs) or math.huge) - tileOriginZ) > 0.01 or
+            math.abs((tonumber(tile.width_studs) or math.huge) - tileWidth) > 0.01 or
+            math.abs((tonumber(tile.depth_studs) or math.huge) - tileDepth) > 0.01 then
+            error("Instances.json tile bounds do not match Height.json")
+        end
+        if type(tile.name) ~= "string" or tile.name == "" or not tile.name:match("^[%w_%-]+$") then
+            error("Instances.json has an invalid tile name")
+        end
+        local knownAssets = {}
+        for _, assetKey in ipairs(environment.asset_library.asset_keys) do
+            if type(assetKey) ~= "string" or not assetKey:match("^[%w_%-]+$") then
+                error("Instances.json contains an invalid asset key")
+            end
+            knownAssets[assetKey] = true
+        end
+        local seenIds = {}
+        local minX, maxX = tileOriginX - tileWidth * 0.5, tileOriginX + tileWidth * 0.5
+        local minZ, maxZ = tileOriginZ - tileDepth * 0.5, tileOriginZ + tileDepth * 0.5
+        for index, placement in ipairs(environment.instances) do
+            if type(placement) ~= "table" or
+                type(placement.id) ~= "string" or placement.id == "" or seenIds[placement.id] or
+                type(placement.asset_key) ~= "string" or not knownAssets[placement.asset_key] or
+                (placement.category ~= "tree" and placement.category ~= "rock" and placement.category ~= "vegetation") or
+                type(placement.position) ~= "table" or #placement.position ~= 3 or
+                type(placement.normal) ~= "table" or #placement.normal ~= 3 then
+                error("Instances.json contains an invalid placement at index " .. tostring(index))
+            end
+            seenIds[placement.id] = true
+            for axis = 1, 3 do
+                local coordinate = placement.position[axis]
+                local normalValue = placement.normal[axis]
+                if type(coordinate) ~= "number" or coordinate ~= coordinate or
+                    coordinate == math.huge or coordinate == -math.huge or
+                    type(normalValue) ~= "number" or normalValue ~= normalValue or
+                    normalValue == math.huge or normalValue == -math.huge then
+                    error("Instances.json contains a non-finite transform at placement " .. tostring(index))
+                end
+            end
+            if placement.position[1] < minX - 1 or placement.position[1] > maxX + 1 or
+                placement.position[3] < minZ - 1 or placement.position[3] > maxZ + 1 then
+                error("Instances.json contains a placement outside the tile bounds")
+            end
+            if placement.position[2] < minHeight - 0.1 or placement.position[2] > maxHeight + 0.1 then
+                error("Instances.json contains a placement outside the imported elevation range")
+            end
+            local nx, ny, nz = placement.normal[1], placement.normal[2], placement.normal[3]
+            local normalLength = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if normalLength < 0.95 or normalLength > 1.05 or ny <= 0 then
+                error("Instances.json contains an invalid surface normal")
+            end
+            if type(placement.yaw_radians) ~= "number" or
+                placement.yaw_radians ~= placement.yaw_radians or
+                placement.yaw_radians == math.huge or placement.yaw_radians == -math.huge or
+                type(placement.scale) ~= "number" or placement.scale ~= placement.scale or
+                placement.scale == math.huge or placement.scale == -math.huge or
+                placement.scale < 0.25 or placement.scale > 2.5 then
+                error("Instances.json contains an invalid scale or yaw")
+            end
+            if environmentVersion == 2 then
+                local radius = tonumber(placement.collision_radius_studs)
+                local ecology = placement.ecology
+                if not radius or radius ~= radius or radius == math.huge or radius == -math.huge or
+                    radius <= 0 or radius > 64 or type(ecology) ~= "table" then
+                    error("Instances.json v2 placement is missing valid collision or ecology metadata")
+                end
+                for _, field in ipairs({"age_years", "growth", "health", "biomass", "shade"}) do
+                    local value = tonumber(ecology[field])
+                    if not value or value ~= value or value == math.huge or value == -math.huge then
+                        error("Instances.json contains invalid ecology metadata at placement " .. tostring(index))
+                    end
+                end
+                if ecology.age_years < 0 or ecology.age_years > 300 or ecology.age_years % 1 ~= 0 or
+                    ecology.growth < 0 or ecology.growth > 1 or ecology.health < 0 or ecology.health > 1 or
+                    ecology.biomass < 0 or ecology.biomass > 1 or ecology.shade < 0 or ecology.shade > 1 then
+                    error("Instances.json contains out-of-range ecology metadata at placement " .. tostring(index))
+                end
+            end
+        end
+    end
     return {
         heightBytes = heightBytes,
         colorBytes = colorBytes,
         biomeBytes = biomeBytes,
         geology = geology,
         metadata = metadata,
+        environment = environment,
         palette = palette,
         byColor = byColor,
         byName = byName,
@@ -1023,6 +1145,440 @@ local function buildVoxelTile(data, caveStrength, foundationDepth, overhangStren
     ))
 end
 
+
+local function environmentPlacementCFrame(placement)
+    local position = placement.position
+    local normal = placement.normal
+    local up = Vector3.new(normal[1], normal[2], normal[3]).Unit
+    local yaw = placement.yaw_radians
+    local forward = Vector3.new(math.sin(yaw), 0, math.cos(yaw))
+    forward = forward - up * forward:Dot(up)
+    if forward.Magnitude < 1e-4 then
+        forward = Vector3.new(0, 0, 1) - up * up.Z
+    end
+    forward = forward.Unit
+    local right = forward:Cross(up).Unit
+    return CFrame.fromMatrix(
+        Vector3.new(position[1], position[2], position[3]),
+        right,
+        up,
+        -forward
+    )
+end
+
+local function stripRuntimeScripts(instance)
+    for _, descendant in ipairs(instance:GetDescendants()) do
+        if descendant:IsA("Script") or descendant:IsA("LocalScript") or descendant:IsA("ModuleScript") then
+            descendant:Destroy()
+        end
+    end
+end
+
+local function anchorEnvironmentParts(instance)
+    if instance:IsA("BasePart") then
+        instance.Anchored = true
+    end
+    for _, descendant in ipairs(instance:GetDescendants()) do
+        if descendant:IsA("BasePart") then
+            descendant.Anchored = true
+        end
+    end
+end
+
+local function placeEnvironmentInstances(data)
+    local manifest = data.environment
+    if not manifest then
+        error("No Instances.json is loaded. Select it with the six terrain package files.")
+    end
+    if #manifest.instances == 0 then
+        setStatus("Instances.json contains no placements for this tile.")
+        return
+    end
+
+    local assetFolder = ServerStorage:FindFirstChild("RBLXTerrainAssets")
+    if not assetFolder or not assetFolder:IsA("Folder") then
+        error("Create ServerStorage/RBLXTerrainAssets and add the required Model or BasePart templates listed in EnvironmentAssets.json.")
+    end
+
+    local templates = {}
+    for _, assetKey in ipairs(manifest.asset_library.asset_keys) do
+        local template = assetFolder:FindFirstChild(assetKey)
+        if not template then
+            error("Missing environment template ServerStorage/RBLXTerrainAssets/" .. assetKey)
+        end
+        if not template:IsA("Model") and not template:IsA("BasePart") then
+            error("Environment template " .. assetKey .. " must be a Model or BasePart")
+        end
+        if not template.Archivable then
+            error("Environment template " .. assetKey .. " must have Archivable enabled")
+        end
+        templates[assetKey] = template
+    end
+
+    local tileName = manifest.tile.name
+    local environmentRoot = workspace:FindFirstChild("RBLX_Environment")
+    if environmentRoot and not environmentRoot:IsA("Folder") then
+        error("Workspace.RBLX_Environment already exists and is not a Folder")
+    end
+
+    local tileFolder = environmentRoot and environmentRoot:FindFirstChild(tileName)
+    if tileFolder and (
+        not tileFolder:IsA("Folder") or
+        tileFolder:GetAttribute("RBLXTerrainGenerated") ~= true
+    ) then
+        error("Workspace.RBLX_Environment/" .. tileName ..
+            " already exists but is not a generated environment folder. Rename or remove it before importing.")
+    end
+
+    local newRoot = nil
+    if not environmentRoot then
+        newRoot = Instance.new("Folder")
+        newRoot.Name = "RBLX_Environment"
+        newRoot:SetAttribute("RBLXTerrainGenerated", true)
+        newRoot.Parent = workspace
+        environmentRoot = newRoot
+        environmentWriteCount += 1
+    end
+    if tileFolder then
+        tileFolder:Destroy()
+        environmentWriteCount += 1
+    end
+
+    tileFolder = Instance.new("Folder")
+    tileFolder.Name = tileName
+    tileFolder:SetAttribute("RBLXTerrainGenerated", true)
+    tileFolder:SetAttribute("RBLXTerrainManifestVersion", manifest.format_version)
+    tileFolder:SetAttribute("RBLXTerrainSeed", tonumber(manifest.generation.seed) or 0)
+    tileFolder.Parent = environmentRoot
+    environmentWriteCount += 1
+
+    local total = #manifest.instances
+    local placed = 0
+    local batchSize = 100
+    for index, placement in ipairs(manifest.instances) do
+        if cancelRequested then
+            importCancelled = true
+            setStatus(string.format(
+                "Environment placement cancelled after %d/%d instances. One Studio Undo reverts this tile import.",
+                placed, total
+            ))
+            break
+        end
+        local template = templates[placement.asset_key]
+        local clone = template:Clone()
+        clone.Name = placement.asset_key .. "_" .. tostring(index)
+        stripRuntimeScripts(clone)
+        anchorEnvironmentParts(clone)
+        local scale = placement.scale
+        local target = environmentPlacementCFrame(placement)
+        if clone:IsA("Model") then
+            clone:ScaleTo(scale)
+            local lod = manifest.generation.lod
+            if lod then
+                local requestedLod = lod.enabled
+                    and Enum.ModelLevelOfDetail.SLIM
+                    or Enum.ModelLevelOfDetail.Disabled
+                pcall(function()
+                    clone.LevelOfDetail = requestedLod
+                end)
+            end
+        else
+            clone.Size = clone.Size * scale
+        end
+        for _, part in ipairs(clone:GetDescendants()) do
+            if part:IsA("MeshPart") then
+                pcall(function()
+                    part.RenderFidelity = Enum.RenderFidelity.Automatic
+                end)
+            end
+        end
+        if clone:IsA("MeshPart") then
+            pcall(function()
+                clone.RenderFidelity = Enum.RenderFidelity.Automatic
+            end)
+        end
+        clone:PivotTo(target)
+        clone:SetAttribute("RBLXTerrainGenerated", true)
+        clone:SetAttribute("RBLXTerrainAssetKey", placement.asset_key)
+        clone:SetAttribute("RBLXTerrainCategory", placement.category)
+        clone:SetAttribute("RBLXTerrainBiome", tostring(placement.biome or "UNKNOWN"))
+        clone:SetAttribute("RBLXTerrainPlacementId", placement.id)
+        if placement.ecology then
+            clone:SetAttribute("RBLXTerrainAgeYears", placement.ecology.age_years)
+            clone:SetAttribute("RBLXTerrainGrowth", placement.ecology.growth)
+            clone:SetAttribute("RBLXTerrainHealth", placement.ecology.health)
+            clone:SetAttribute("RBLXTerrainBiomass", placement.ecology.biomass)
+            clone:SetAttribute("RBLXTerrainShade", placement.ecology.shade)
+        end
+        if placement.collision_radius_studs then
+            clone:SetAttribute("RBLXTerrainCollisionRadiusStuds", placement.collision_radius_studs)
+        end
+        clone.Parent = tileFolder
+        placed += 1
+        environmentWriteCount += 1
+        if placed % batchSize == 0 then
+            setStatus(string.format(
+                "Placing environment instances: %d/%d (%.1f%%)",
+                placed, total, placed / total * 100
+            ))
+            task.wait()
+        end
+    end
+    if not importCancelled then
+        setStatus(string.format(
+            "Placed %d environment instances for %s (%d trees, %d rocks, %d vegetation).",
+            placed, tileName,
+            manifest.generation.counts.tree or 0,
+            manifest.generation.counts.rock or 0,
+            manifest.generation.counts.vegetation or 0
+        ))
+    end
+end
+
+
+local STARTER_ASSET_PRESETS = {
+    tree_deciduous = {kind="tree", radius=7.0, height=22, color=Color3.fromRGB(67,115,54)},
+    tree_pine = {kind="pine", radius=6.0, height=25, color=Color3.fromRGB(48,91,62)},
+    tree_tropical = {kind="tropical", radius=8.0, height=24, color=Color3.fromRGB(38,128,73)},
+    tree_willow = {kind="willow", radius=7.5, height=20, color=Color3.fromRGB(113,145,75)},
+    tree_dead = {kind="dead", radius=5.0, height=18, color=Color3.fromRGB(88,75,62)},
+    rock_boulder = {kind="rock", radius=4.0, color=Color3.fromRGB(105,108,111)},
+    rock_basalt = {kind="rock", radius=4.2, color=Color3.fromRGB(52,59,66)},
+    rock_scree = {kind="scree", radius=2.2, color=Color3.fromRGB(127,126,120)},
+    rock_sandstone = {kind="rock", radius=4.5, color=Color3.fromRGB(156,111,79)},
+    vegetation_bush = {kind="bush", radius=2.3, color=Color3.fromRGB(70,117,57)},
+    vegetation_fern = {kind="fern", radius=1.7, color=Color3.fromRGB(60,132,73)},
+    vegetation_reeds = {kind="reeds", radius=1.6, color=Color3.fromRGB(128,139,70)},
+    vegetation_grass = {kind="grass", radius=1.3, color=Color3.fromRGB(95,141,65)},
+    vegetation_cactus = {kind="cactus", radius=1.8, color=Color3.fromRGB(51,119,82)},
+    vegetation_tropical = {kind="bush", radius=2.1, color=Color3.fromRGB(44,137,82)},
+    vegetation_alpine = {kind="bush", radius=1.8, color=Color3.fromRGB(118,132,91)},
+    vegetation_volcanic = {kind="bush", radius=1.6, color=Color3.fromRGB(100,91,71)},
+}
+
+local function addStarterPart(model, name, size, cframe, color, material, shape, canCollide)
+    local part = Instance.new("Part")
+    part.Name = name
+    part.Size = size
+    part.CFrame = cframe
+    part.Color = color
+    part.Material = material
+    part.Shape = shape
+    part.Anchored = true
+    part.CanCollide = canCollide == true
+    part.CanTouch = false
+    part.CanQuery = canCollide == true
+    part.TopSurface = Enum.SurfaceType.Smooth
+    part.BottomSurface = Enum.SurfaceType.Smooth
+    part.Parent = model
+    return part
+end
+
+local function addLeaf(model, name, position, size, color)
+    addStarterPart(model, name, size, CFrame.new(position), color,
+        Enum.Material.Grass, Enum.PartType.Ball, false)
+end
+
+local function buildStarterAsset(assetKey, preset)
+    local model = Instance.new("Model")
+    model.Name = assetKey
+    model.Archivable = true
+    model:SetAttribute("RBLXTerrainGeneratedAsset", true)
+    model:SetAttribute("RBLXTerrainAssetKey", assetKey)
+    model:SetAttribute("RBLXTerrainAssetVersion", 1)
+    model:SetAttribute("RBLXTerrainCollisionRadiusStuds", preset.radius)
+    local pivot = addStarterPart(model, "GroundPivot", Vector3.new(0.2,0.2,0.2),
+        CFrame.new(), Color3.new(1,1,1), Enum.Material.SmoothPlastic,
+        Enum.PartType.Block, false)
+    pivot.Transparency = 1
+    model.PrimaryPart = pivot
+
+    if preset.kind == "tree" or preset.kind == "pine" or preset.kind == "tropical" or
+        preset.kind == "willow" or preset.kind == "dead" then
+        local height = preset.height
+        addStarterPart(model, "Trunk", Vector3.new(1.2,height,1.2),
+            CFrame.new(0,height*0.5,0), Color3.fromRGB(103,76,51),
+            Enum.Material.Wood, Enum.PartType.Block, true)
+        if preset.kind == "pine" then
+            for tier = 1, 4 do
+                local y = height * (0.30 + tier * 0.15)
+                local width = 11 * (1 - tier * 0.17)
+                addLeaf(model, "NeedleCanopy" .. tostring(tier), Vector3.new(0,y,0),
+                    Vector3.new(width,height*0.32,width), preset.color)
+            end
+        elseif preset.kind == "tropical" then
+            addLeaf(model, "CrownCenter", Vector3.new(0,height*0.84,0), Vector3.new(13,6,12), preset.color)
+            for index = 1, 5 do
+                local angle = index * math.pi * 2 / 5
+                addLeaf(model, "Crown" .. tostring(index),
+                    Vector3.new(math.cos(angle)*5,height*0.78,math.sin(angle)*5),
+                    Vector3.new(8,5,8), preset.color)
+            end
+        elseif preset.kind == "willow" then
+            addLeaf(model, "CrownCenter", Vector3.new(0,height*0.82,0), Vector3.new(11,5,10), preset.color)
+            for index = 1, 6 do
+                local angle = index * math.pi / 3
+                addLeaf(model, "DroopingCanopy" .. tostring(index),
+                    Vector3.new(math.cos(angle)*5,height*0.61,math.sin(angle)*5),
+                    Vector3.new(5,10,5), preset.color)
+            end
+        elseif preset.kind == "dead" then
+            for index = 1, 4 do
+                local sign = index % 2 == 0 and 1 or -1
+                addStarterPart(model, "DeadBranch" .. tostring(index), Vector3.new(0.55,8,0.55),
+                    CFrame.new(sign*2.8,height*(0.48+index*0.09),0) * CFrame.Angles(0,0,sign*0.46),
+                    Color3.fromRGB(88,69,51), Enum.Material.Wood, Enum.PartType.Block, true)
+            end
+        else
+            addLeaf(model, "CanopyCenter", Vector3.new(0,height*0.83,0), Vector3.new(10,9,10), preset.color)
+            addLeaf(model, "CanopyLeft", Vector3.new(-4.2,height*0.74,0.5), Vector3.new(7,7,7), preset.color)
+            addLeaf(model, "CanopyRight", Vector3.new(4,height*0.76,-0.3), Vector3.new(7,7,7), preset.color)
+        end
+    elseif preset.kind == "rock" or preset.kind == "scree" then
+        local size = preset.kind == "scree" and 3.4 or 7.5
+        for index = 1, 4 do
+            local angle = index * math.pi * 0.5
+            local offset = preset.kind == "scree" and 1.3 or 1.5
+            addStarterPart(model, "RockMass" .. tostring(index),
+                Vector3.new(size*(0.8+index*0.07),size*(0.65+index*0.04),size*(0.75+index*0.05)),
+                CFrame.new(math.cos(angle)*offset,size*0.38,math.sin(angle)*offset)
+                    * CFrame.Angles(index*0.17,angle,index*0.11),
+                preset.color, Enum.Material.Rock, Enum.PartType.Ball, true)
+        end
+    elseif preset.kind == "cactus" then
+        addStarterPart(model, "CactusBody", Vector3.new(1.4,7,1.4),
+            CFrame.new(0,3.5,0), preset.color, Enum.Material.Grass, Enum.PartType.Block, true)
+        addStarterPart(model, "CactusArmLeft", Vector3.new(0.8,2.4,0.8),
+            CFrame.new(-1.1,3.4,0), preset.color, Enum.Material.Grass, Enum.PartType.Block, false)
+        addStarterPart(model, "CactusArmRight", Vector3.new(0.8,2.6,0.8),
+            CFrame.new(1.1,4.3,0), preset.color, Enum.Material.Grass, Enum.PartType.Block, false)
+    else
+        local count = preset.kind == "reeds" and 8
+            or ((preset.kind == "grass" or preset.kind == "fern") and 7 or 5)
+        for index = 1, count do
+            local angle = index * math.pi * (3 - math.sqrt(5))
+            local radius = preset.radius * 0.72
+            local height = preset.kind == "reeds" and (4 + index % 4) or (2.2 + index % 3 * 0.45)
+            local x, z = math.cos(angle)*radius, math.sin(angle)*radius
+            if preset.kind == "grass" or preset.kind == "reeds" then
+                addStarterPart(model, "Blade" .. tostring(index), Vector3.new(0.22,height,0.22),
+                    CFrame.new(x,height*0.5,z), preset.color, Enum.Material.Grass, Enum.PartType.Block, false)
+            else
+                addLeaf(model, "LeafClump" .. tostring(index), Vector3.new(x,height*0.4,z),
+                    Vector3.new(2.8,1.8,2.8), preset.color)
+            end
+        end
+    end
+    return model
+end
+
+local function generateMissingStarterAssets()
+    if importing then
+        return
+    end
+    local assetFolder = ServerStorage:FindFirstChild("RBLXTerrainAssets")
+    if assetFolder and not assetFolder:IsA("Folder") then
+        setStatus("ServerStorage/RBLXTerrainAssets exists but is not a Folder. Nothing was generated.")
+        return
+    end
+    local recording = ChangeHistoryService:TryBeginRecording(
+        "RBLXTerrainEnvironmentAssetGeneration",
+        "Generate RBLX Terrain Starter Environment Assets"
+    )
+    if not recording then
+        setStatus("Could not start an Undo recording. No starter assets were generated.")
+        return
+    end
+    local created, skipped, writes = 0, 0, 0
+    local ok, err = pcall(function()
+        if not assetFolder then
+            assetFolder = Instance.new("Folder")
+            assetFolder.Name = "RBLXTerrainAssets"
+            assetFolder.Parent = ServerStorage
+            writes += 1
+        end
+        for assetKey, preset in pairs(STARTER_ASSET_PRESETS) do
+            if assetFolder:FindFirstChild(assetKey) then
+                skipped += 1
+            else
+                local model = buildStarterAsset(assetKey, preset)
+                model.Parent = assetFolder
+                created += 1
+                writes += 1
+            end
+        end
+    end)
+    local finishOperation = writes > 0
+        and Enum.FinishRecordingOperation.Commit
+        or Enum.FinishRecordingOperation.Cancel
+    local finishOk, finishError = pcall(function()
+        ChangeHistoryService:FinishRecording(recording, finishOperation)
+    end)
+    if not finishOk then
+        setStatus("Starter assets were generated, but Studio could not finalize Undo: " .. tostring(finishError))
+    elseif not ok then
+        setStatus("Starter asset generation failed after " .. tostring(created) .. " Models: " .. tostring(err) ..
+            ". One Studio Undo reverts partial changes.")
+    else
+        setStatus(string.format(
+            "Generated %d starter Models; preserved %d existing templates. Replace the primitive placeholders with custom meshes and textures when ready.",
+            created, skipped
+        ))
+    end
+end
+
+generateAssetsButton.Activated:Connect(generateMissingStarterAssets)
+
+environmentButton.Activated:Connect(function()
+    if importing then
+        return
+    end
+    if not imported or not imported.environment then
+        setStatus("Select Instances.json together with the matching terrain tile files.")
+        return
+    end
+    importing = true
+    cancelRequested = false
+    importCancelled = false
+    environmentWriteCount = 0
+    generateAssetsButton.Active = false
+    importButton.Active = false
+    buildButton.Active = false
+    environmentButton.Active = false
+    generateAssetsButton.Active = false
+    local recording = ChangeHistoryService:TryBeginRecording(
+        "RBLXTerrainStudioEnvironmentImport",
+        "Place RBLX Terrain Environment Instances"
+    )
+    if not recording then
+        importing = false
+        importButton.Active = true
+        buildButton.Active = true
+        environmentButton.Active = true
+        generateAssetsButton.Active = true
+        setStatus("Could not start a Studio undo recording. No environment instances were placed.")
+        return
+    end
+    local ok, err = pcall(placeEnvironmentInstances, imported)
+    local finishOperation = environmentWriteCount > 0
+        and Enum.FinishRecordingOperation.Commit
+        or Enum.FinishRecordingOperation.Cancel
+    local finishOk, finishError = pcall(function()
+        ChangeHistoryService:FinishRecording(recording, finishOperation)
+    end)
+    if not finishOk then
+        setStatus("Environment placement finished, but Studio could not finalize its undo record: " .. tostring(finishError))
+    elseif not ok then
+        setStatus("Environment placement failed after " .. tostring(environmentWriteCount) ..
+            " change(s): " .. tostring(err) .. ". Use one Undo to revert partial changes.")
+    end
+    importing = false
+    importButton.Active = true
+    buildButton.Active = true
+    environmentButton.Active = imported ~= nil and imported.environment ~= nil
+    generateAssetsButton.Active = true
+end)
+
 importButton.Activated:Connect(function()
     if importing then
         return
@@ -1041,14 +1597,20 @@ importButton.Activated:Connect(function()
     local success, prepared = pcall(prepareFiles, files)
     if not success then
         imported = nil
+        environmentButton.Active = false
         setStatus(tostring(prepared))
         return
     end
     imported = prepared
+    environmentButton.Active = prepared.environment ~= nil
+    local environmentNote = prepared.environment
+        and string.format(" %d environment placements available.", #prepared.environment.instances)
+        or " No Instances.json selected."
     setStatus(string.format(
-        "Loaded %d × %d pixels (%d × %d studs). Ready for voxel import.",
+        "Loaded %d × %d pixels (%d × %d studs). Ready for voxel import.%s",
         prepared.width, prepared.depth,
-        prepared.metadata.width_studs, prepared.metadata.depth_studs
+        prepared.metadata.width_studs, prepared.metadata.depth_studs,
+        environmentNote
     ))
 end)
 
@@ -1111,7 +1673,7 @@ end)
 cancelButton.Activated:Connect(function()
     if importing then
         cancelRequested = true
-        setStatus("Cancellation requested; stopping after the current voxel write.")
+        setStatus("Cancellation requested; stopping after the current write batch.")
     end
 end)
 
