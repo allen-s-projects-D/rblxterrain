@@ -1241,9 +1241,40 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 paint = chunk.data.color_attributes.get("RBLX_MaterialPaint")
                 if paint is not None and (paint.domain != "POINT" or paint.data_type != "FLOAT_COLOR" or len(paint.data) != len(world_positions)):
                     raise ValueError("%s has an invalid RBLX_MaterialPaint attribute" % chunk.name)
+                biome_paint = chunk.data.color_attributes.get("RBLX_BiomePaint")
+                if biome_paint is not None and (
+                    biome_paint.domain != "POINT" or biome_paint.data_type != "FLOAT_COLOR" or
+                    len(biome_paint.data) != len(world_positions)
+                ):
+                    raise ValueError("%s has an invalid RBLX_BiomePaint attribute" % chunk.name)
+                biome_ids = None
+                if biome_paint is not None:
+                    biome_colors = [
+                        [biome_paint.data[z * nx + x].color for x in range(nx)]
+                        for z in range(nz)
+                    ]
+                    biome_ids = biome_paint_grid_to_ids(biome_colors)
+                biome_materials = {
+                    BIOME_IDS["GRASSLAND"]: "Grass",
+                    BIOME_IDS["TEMPERATE_FOREST"]: "LeafyGrass",
+                    BIOME_IDS["WETLAND"]: "Mud",
+                    BIOME_IDS["DESERT"]: "Sand",
+                    BIOME_IDS["TROPICAL_FOREST"]: "LeafyGrass",
+                    BIOME_IDS["ALPINE"]: "Snow",
+                    BIOME_IDS["TUNDRA"]: "Ground",
+                    BIOME_IDS["VOLCANIC"]: "Basalt",
+                    BIOME_IDS["COASTAL"]: "Sand",
+                }
                 colors = []
                 for vertex_index in range(len(world_positions)):
-                    if paint is None:
+                    row, column = divmod(vertex_index, nx)
+                    biome_id = biome_ids[row][column] if biome_ids is not None else 0
+                    if biome_id:
+                        material_name = biome_materials[biome_id]
+                        if biome_id == BIOME_IDS["COASTAL"] and world_positions[vertex_index][1] <= float(s.sea_level_y):
+                            material_name = "Water"
+                        rgb = palette_rgb.get(material_name, fallback_rgb)
+                    elif paint is None:
                         rgb = fallback_rgb
                     else:
                         color = paint.data[vertex_index].color
