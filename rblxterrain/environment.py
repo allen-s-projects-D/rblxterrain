@@ -216,8 +216,10 @@ def _footprints_overlap(left, right, margin_studs):
         raise ValueError("Collision footprint yaw must be finite")
 
     def basis(yaw):
+        # Match environmentPlacementCFrame(): local X is the right vector
+        # and local Z is the back vector, using its +Z-facing yaw convention.
         cosine, sine = math.cos(yaw), math.sin(yaw)
-        return ((cosine, sine), (-sine, cosine))
+        return ((cosine, -sine), (sine, cosine))
 
     left_axes, right_axes = basis(left_yaw), basis(right_yaw)
     for axis in left_axes + right_axes:

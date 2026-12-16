@@ -227,6 +227,18 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         }
         self.assertTrue(_footprints_overlap(long_left, rotated_crossing, 1.0))
 
+        angle = math.pi / 6.0
+        along_local_x = {
+            "position": (8.0 * math.cos(angle), 0.0, -8.0 * math.sin(angle)),
+            "yaw_radians": angle,
+            "collision_footprint_half_extents_studs": [5.0, 1.0],
+        }
+        rotated_parallel = {
+            "position": (0.0, 0.0, 0.0), "yaw_radians": angle,
+            "collision_footprint_half_extents_studs": [5.0, 1.0],
+        }
+        self.assertTrue(_footprints_overlap(rotated_parallel, along_local_x, 1.0))
+
     def test_ecology_can_be_disabled(self):
         height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
         enabled = scatter(height, slope, biome, 32, 32, 0, 0, 192, 192)
