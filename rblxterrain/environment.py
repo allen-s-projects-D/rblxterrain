@@ -345,7 +345,6 @@ def _generate_seed_dispersal_candidates(
             cell_key = (math.floor(world_x / 12.0), math.floor(world_z / 12.0))
             if cell_key in occupied:
                 continue
-            occupied.add(cell_key)
             biome_id = int(_nearest_grid(
                 biome_grid, world_x, world_z, origin_x, origin_z, sample_width, sample_depth
             ))
@@ -403,6 +402,7 @@ def _generate_seed_dispersal_candidates(
             ) * scale
             seed_cell_x = math.floor(world_x / 12.0)
             seed_cell_z = math.floor(world_z / 12.0)
+            occupied.add(cell_key)
             result.append({
                 "_priority": _hash32(seed_cell_x, seed_cell_z, seed, salt + 9),
                 "_cell_x": seed_cell_x, "_cell_z": seed_cell_z, "_seed": seed,
@@ -853,9 +853,9 @@ def build_environment_manifest(
                 remaining_budget, (work_min_x, work_max_x, work_min_z, work_max_z),
                 generation_index, seed_dispersal_generations, occupied_seed_cells,
             )
-            seedling_generation_counts.append(len(generation_candidates))
             if not generation_candidates:
                 break
+            seedling_generation_counts.append(len(generation_candidates))
             seedling_candidates.extend(generation_candidates)
 
             # A descendant only reproduces after its current cohort survives
