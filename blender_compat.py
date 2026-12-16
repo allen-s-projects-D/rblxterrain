@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: MIT
+"""The only module that contains Blender-version checks and compatibility helpers."""
+import bpy
+
+MIN_SUPPORTED_VERSION = (4, 2, 0)
+MAX_SUPPORTED_VERSION = None  # Deliberately open-ended.
+BLENDER_VERSION = tuple(bpy.app.version)
+
+def require_supported_version():
+    if BLENDER_VERSION < MIN_SUPPORTED_VERSION:
+        raise RuntimeError(
+            "RBLX Terrain Studio requires Blender 4.2.0 or newer; detected %s.%s.%s"
+            % BLENDER_VERSION[:3]
+        )
+
+def register_classes(classes):
+    require_supported_version()
+    registered = []
+    try:
+        for cls in classes:
+            bpy.utils.register_class(cls)
+            registered.append(cls)
+    except Exception:
+        for cls in reversed(registered):
+            try:
+                bpy.utils.unregister_class(cls)
+            except RuntimeError:
+                pass
+        raise
+
+def unregister_classes(classes):
+    for cls in reversed(tuple(classes)):
+        try:
+            bpy.utils.unregister_class(cls)
+        except RuntimeError:
+            pass
+
+def create_point_float_attribute(mesh, name, values):
+    """Create a point-domain float attribute using the stable Blender mesh API."""
+    existing = mesh.attributes.get(name)
+    if existing is not None:
+        mesh.attributes.remove(existing)
+    attribute = mesh.attributes.new(name=name, type="FLOAT", domain="POINT")
+    if len(values) != len(mesh.vertices):
+        raise ValueError("%s must contain one value per mesh vertex" % name)
+    attribute.data.foreach_set("value", values)
+    return attribute
+
+def copy_point_float_attribute(source_mesh, target_mesh, name, source_indices):
+    source = source_mesh.attributes.get(name)
+    if source is None or source.domain != "POINT" or source.data_type != "FLOAT":
+        return None
+    values = [source.data[index].value for index in source_indices]
+    return create_point_float_attribute(target_mesh, name, values)
