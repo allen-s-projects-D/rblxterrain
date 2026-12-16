@@ -8,8 +8,8 @@ from dataclasses import replace
 from .engine import generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion
 from .hydrology import apply_river_carving
 from .materials import load_palette
-from .biomes import build_biome_fields
-from .caves import build_geology_features, add_tile_boundary_cave_connections
+from .biomes import build_biome_fields, apply_biome_id_overrides
+from .caves import build_geology_features, add_tile_boundary_cave_connections, clip_cave_segments_to_rect
 from .strata import build_strata_profiles
 from .environment import (
     ENVIRONMENT_HALO_PIXELS, build_environment_manifest, asset_catalog_manifest
@@ -114,6 +114,46 @@ def _sample_grid_world(source_grid, source_min_x, source_min_z, source_width, so
                 bottom = float(source_grid[z1][x0]) * (1.0 - tx) + float(source_grid[z1][x1]) * tx
                 out_row.append(top * (1.0 - tz) + bottom * tz)
             result.append(out_row)
+        return result
+
+
+def _sample_categorical_grid_world(source_grid, source_min_x, source_min_z,
+                                      source_width, source_depth, target_x0, target_z0,
+                                      target_width, target_height, sample_spacing=STUDS_PER_PIXEL):
+    """Nearest-neighbor sample a categorical field at target pixel centers."""
+    rows = len(source_grid)
+    columns = len(source_grid[0]) if rows else 0
+    if rows < 2 or columns < 2 or any(len(row) != columns for row in source_grid):
+        raise ValueError("Categorical source grid must be rectangular and at least 2x2")
+    if min(float(source_width), float(source_depth), float(sample_spacing)) <= 0:
+        raise ValueError("Categorical sampling extents must be positive")
+    try:
+        import numpy as np
+        source = np.asarray(source_grid, dtype=np.uint8)
+        world_x = float(target_x0) + (np.arange(int(target_width)) + 0.5) * float(sample_spacing)
+        world_z = float(target_z0) + (np.arange(int(target_height)) + 0.5) * float(sample_spacing)
+        x_index = np.rint(np.clip(
+            (world_x - float(source_min_x)) * (columns - 1) / float(source_width),
+            0.0, columns - 1.0,
+        )).astype(np.intp)
+        z_index = np.rint(np.clip(
+            (world_z - float(source_min_z)) * (rows - 1) / float(source_depth),
+            0.0, rows - 1.0,
+        )).astype(np.intp)
+        return source[z_index[:, None], x_index[None, :]]
+    except ImportError:
+        result = []
+        for row in range(int(target_height)):
+            world_z = float(target_z0) + (row + 0.5) * float(sample_spacing)
+            fz = max(0.0, min(rows - 1.0, (world_z - source_min_z) * (rows - 1.0) / source_depth))
+            source_z = min(rows - 1, int(math.floor(fz + 0.5)))
+            output = []
+            for column in range(int(target_width)):
+                world_x = float(target_x0) + (column + 0.5) * float(sample_spacing)
+                fx = max(0.0, min(columns - 1.0, (world_x - source_min_x) * (columns - 1.0) / source_width))
+                source_x = min(columns - 1, int(math.floor(fx + 0.5)))
+                output.append(int(source_grid[source_z][source_x]))
+            result.append(output)
         return result
 
 
@@ -269,7 +309,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                         environment_collision_enabled=True,
                         environment_collision_margin_studs=1.0,
                         environment_ecology_enabled=True, environment_ecology_years=30,
-                        environment_lod_enabled=True):
+                        environment_lod_enabled=True, biome_paint_grid=None,
+                        manual_cave_segments=None):
     """Generate a tiled, fixed-scale, 4-stud-per-pixel Roblox import package.
 
     cfg.width/depth describe the full map; cfg.origin_x/origin_y are its world-space
@@ -298,6 +339,15 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         if (sculpt_width < 2 or sculpt_height < 2 or
                 any(len(row) != sculpt_width for row in sculpt_delta_grid)):
             raise ValueError("Sculpt delta field must be a rectangular grid of at least 2x2")
+    if biome_paint_grid is not None:
+        paint_height = len(biome_paint_grid)
+        paint_width = len(biome_paint_grid[0]) if paint_height else 0
+        if (paint_width < 2 or paint_height < 2 or
+                any(len(row) != paint_width for row in biome_paint_grid)):
+            raise ValueError("Biome paint field must be a rectangular grid of at least 2x2")
+        if any(int(value) != value or value < 0 or value > 9
+               for row in biome_paint_grid for value in row):
+            raise ValueError("Biome paint field contains an unsupported biome ID")
     heightmap_min_y = float(sea_level_y - cfg.ocean_depth * cfg.height)
     heightmap_max_y = float(sea_level_y + cfg.height)
     erosion_delta = _build_export_erosion_delta(cfg)
@@ -383,6 +433,14 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 moisture_offset=biome_moisture_offset,
                 pixel_centers=True, palette=palette,
             )
+            if biome_paint_grid is not None:
+                biome_overrides = _sample_categorical_grid_world(
+                    biome_paint_grid, world_min_x, world_min_z, cfg.width, cfg.depth,
+                    halo_x0, halo_z0, len(halo_grid[0]), len(halo_grid), STUDS_PER_PIXEL,
+                )
+                apply_biome_id_overrides(
+                    biome_halo_fields, biome_overrides, halo_grid, slope_halo, palette,
+                )
             biome_fields = {
                 key: (_crop_halo(value, halo_padding_pixels) if key in (
                     "temperature", "moisture", "biome_ids", "materials"
@@ -434,6 +492,16 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 connect_south=row > 0, connect_north=row < rows - 1,
                 sample_spacing=STUDS_PER_PIXEL,
             )
+            authored_segments = clip_cave_segments_to_rect(
+                manual_cave_segments or [], tile_x0, tile_z0,
+                tile_x0 + tile_width, tile_z0 + tile_depth,
+            )
+            if len(geology.get("cave_segments", [])) + len(authored_segments) > 96:
+                raise ValueError(
+                    "%s has too many cave path segments; reduce authored curve detail or generated cave count" % tile_name
+                )
+            geology["cave_segments"].extend(authored_segments)
+            geology["manual_cave_segment_count"] = len(authored_segments)
             geology["biome_id_map"] = {
                 str(value): name for value, name in biome_fields["biome_names"].items()
             }
