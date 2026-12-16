@@ -1465,6 +1465,144 @@ local function anchorEnvironmentParts(instance)
     end
 end
 
+
+local CLIENT_ENVIRONMENT_LOD_CONTROLLER_SOURCE = [==[
+local CollectionService = game:GetService("CollectionService")
+local TAG = "RBLXTerrainEnvironmentLODGroup"
+local states = {}
+local function collectParts(group)
+    local parts = {}
+    if group:IsA("BasePart") then table.insert(parts, group) end
+    for _, descendant in ipairs(group:GetDescendants()) do
+        if descendant:IsA("BasePart") then table.insert(parts, descendant) end
+    end
+    return parts
+end
+local function setTier(state, tier)
+    for index, parts in ipairs(state.parts) do
+        local visible = (index - 1) == tier
+        for _, part in ipairs(parts) do
+            if part and part.Parent then part.LocalTransparencyModifier = visible and 0 or 1 end
+        end
+    end
+    state.tier = tier
+end
+local function attach(model)
+    if states[model] or not model:IsA("Model") then return end
+    local groups = {
+        model:FindFirstChild("RBLXTerrainLOD0"),
+        model:FindFirstChild("RBLXTerrainLOD1"),
+        model:FindFirstChild("RBLXTerrainLOD2"),
+    }
+    if not groups[1] or not groups[2] or not groups[3] then return end
+    local parts = {collectParts(groups[1]), collectParts(groups[2]), collectParts(groups[3])}
+    if #parts[1] == 0 or #parts[2] == 0 or #parts[3] == 0 then return end
+    local boundsCFrame, boundsSize = model:GetBoundingBox()
+    states[model] = {
+        parts = parts, center = boundsCFrame.Position, radius = boundsSize.Magnitude * 0.5,
+        medium = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODMedium")) or 320,
+        low = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODLow")) or 900,
+        hysteresis = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODHysteresis")) or 40,
+        tier = -1,
+    }
+    setTier(states[model], 0)
+end
+local function detach(model)
+    local state = states[model]
+    if not state then return end
+    for _, groupParts in ipairs(state.parts) do
+        for _, part in ipairs(groupParts) do
+            if part and part.Parent then part.LocalTransparencyModifier = 0 end
+        end
+    end
+    states[model] = nil
+end
+for _, model in ipairs(CollectionService:GetTagged(TAG)) do task.spawn(attach, model) end
+CollectionService:GetInstanceAddedSignal(TAG):Connect(function(model) task.spawn(attach, model) end)
+CollectionService:GetInstanceRemovedSignal(TAG):Connect(detach)
+while true do
+    local camera = workspace.CurrentCamera
+    if camera then
+        local position = camera.CFrame.Position
+        for model, state in pairs(states) do
+            if not model.Parent then
+                states[model] = nil
+            else
+                local distance = math.max(0, (position - state.center).Magnitude - state.radius)
+                local tier = state.tier
+                if tier == 0 then
+                    if distance > state.low + state.hysteresis then tier = 2
+                    elseif distance > state.medium + state.hysteresis then tier = 1 end
+                elseif tier == 1 then
+                    if distance < state.medium - state.hysteresis then tier = 0
+                    elseif distance > state.low + state.hysteresis then tier = 2 end
+                elseif tier == 2 then
+                    if distance < state.medium - state.hysteresis then tier = 0
+                    elseif distance < state.low - state.hysteresis then tier = 1 end
+                end
+                if tier ~= state.tier then setTier(state, tier) end
+            end
+        end
+    end
+    task.wait(0.2)
+end
+]==]
+
+local function ensureEnvironmentLodController()
+    local scripts = StarterPlayer:FindFirstChildOfClass("StarterPlayerScripts")
+    if not scripts then
+        scripts = Instance.new("StarterPlayerScripts")
+        scripts.Parent = StarterPlayer
+        environmentWriteCount += 1
+    end
+    local existing = scripts:FindFirstChild("RBLXTerrainEnvironmentLODController")
+    if existing and (
+        not existing:IsA("LocalScript") or existing:GetAttribute("RBLXTerrainGenerated") ~= true
+    ) then
+        error("StarterPlayerScripts.RBLXTerrainEnvironmentLODController already exists and is not managed by the terrain plugin.")
+    end
+    local controller = existing
+    if not controller then
+        controller = Instance.new("LocalScript")
+        controller.Name = "RBLXTerrainEnvironmentLODController"
+        controller:SetAttribute("RBLXTerrainGenerated", true)
+        controller.Parent = scripts
+        environmentWriteCount += 1
+    end
+    controller.Source = CLIENT_ENVIRONMENT_LOD_CONTROLLER_SOURCE
+    return controller
+end
+
+local function collectEnvironmentLodParts(group)
+    local parts = {}
+    if group:IsA("BasePart") then table.insert(parts, group) end
+    for _, descendant in ipairs(group:GetDescendants()) do
+        if descendant:IsA("BasePart") then table.insert(parts, descendant) end
+    end
+    return parts
+end
+
+local function getCustomEnvironmentLodGroups(template)
+    if not template:IsA("Model") then return false end
+    local names = {"RBLXTerrainLOD0", "RBLXTerrainLOD1", "RBLXTerrainLOD2"}
+    local found = 0
+    for _, name in ipairs(names) do if template:FindFirstChild(name) then found += 1 end end
+    if found == 0 then return false end
+    if found ~= 3 then
+        error(template:GetFullName() .. " has an incomplete custom LOD chain. Add all three child Models RBLXTerrainLOD0/1/2 or remove the partial chain.")
+    end
+    for _, name in ipairs(names) do
+        local group = template:FindFirstChild(name)
+        if not group:IsA("Model") and not group:IsA("BasePart") then
+            error(template:GetFullName() .. "/" .. name .. " must be a Model or BasePart.")
+        end
+        if #collectEnvironmentLodParts(group) == 0 then
+            error(template:GetFullName() .. "/" .. name .. " has no renderable BaseParts.")
+        end
+    end
+    return true
+end
+
 local function placeEnvironmentInstances(data)
     local manifest = data.environment
     if not manifest then
@@ -1481,6 +1619,8 @@ local function placeEnvironmentInstances(data)
     end
 
     local templates = {}
+    local templateCustomLod = {}
+    local hasCustomEnvironmentLod = false
     for _, assetKey in ipairs(manifest.asset_library.asset_keys) do
         local template = assetFolder:FindFirstChild(assetKey)
         if not template then
@@ -1493,6 +1633,13 @@ local function placeEnvironmentInstances(data)
             error("Environment template " .. assetKey .. " must have Archivable enabled")
         end
         templates[assetKey] = template
+        local hasCustomLod = getCustomEnvironmentLodGroups(template)
+        templateCustomLod[assetKey] = hasCustomLod
+        hasCustomEnvironmentLod = hasCustomEnvironmentLod or hasCustomLod
+    end
+    local environmentLod = manifest.generation.lod or {}
+    if environmentLod.enabled and hasCustomEnvironmentLod then
+        ensureEnvironmentLodController()
     end
 
     local tileName = manifest.tile.name
@@ -1555,7 +1702,7 @@ local function placeEnvironmentInstances(data)
             clone:ScaleTo(scale)
             local lod = manifest.generation.lod
             if lod then
-                local requestedLod = lod.enabled
+                local requestedLod = (lod.enabled and not templateCustomLod[placement.asset_key])
                     and Enum.ModelLevelOfDetail.SLIM
                     or Enum.ModelLevelOfDetail.Disabled
                 pcall(function()
@@ -1583,6 +1730,35 @@ local function placeEnvironmentInstances(data)
         clone:SetAttribute("RBLXTerrainCategory", placement.category)
         clone:SetAttribute("RBLXTerrainBiome", tostring(placement.biome or "UNKNOWN"))
         clone:SetAttribute("RBLXTerrainPlacementId", placement.id)
+        if clone:IsA("Model") and templateCustomLod[placement.asset_key] then
+            if environmentLod.enabled then
+                clone:SetAttribute("RBLXTerrainEnvironmentLODMedium",
+                    tonumber(environmentLod.custom_medium_distance_studs) or 320)
+                clone:SetAttribute("RBLXTerrainEnvironmentLODLow",
+                    tonumber(environmentLod.custom_low_distance_studs) or 900)
+                clone:SetAttribute("RBLXTerrainEnvironmentLODHysteresis",
+                    tonumber(environmentLod.custom_hysteresis_studs) or 40)
+                for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
+                    local group = clone:FindFirstChild(name)
+                    for _, part in ipairs(collectEnvironmentLodParts(group)) do
+                        part.CanCollide = false
+                        part.CanTouch = false
+                        part.CanQuery = false
+                    end
+                end
+                CollectionService:AddTag(clone, "RBLXTerrainEnvironmentLODGroup")
+            else
+                for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
+                    local group = clone:FindFirstChild(name)
+                    for _, part in ipairs(collectEnvironmentLodParts(group)) do
+                        part.Transparency = 1
+                        part.CanCollide = false
+                        part.CanTouch = false
+                        part.CanQuery = false
+                    end
+                end
+            end
+        end
         if placement.ecology then
             clone:SetAttribute("RBLXTerrainAgeYears", placement.ecology.age_years)
             clone:SetAttribute("RBLXTerrainGrowth", placement.ecology.growth)
@@ -2694,6 +2870,44 @@ local function buildStarterAsset(assetKey, preset)
         end
     end
     model:SetAttribute("RBLXTerrainPartCount", #model:GetDescendants())
+    local lod0 = Instance.new("Model")
+    lod0.Name = "RBLXTerrainLOD0"
+    for _, child in ipairs(model:GetChildren()) do
+        if child ~= pivot then child.Parent = lod0 end
+    end
+    lod0.Parent = model
+    local lod1 = Instance.new("Model")
+    lod1.Name = "RBLXTerrainLOD1"
+    lod1.Parent = model
+    local lod2 = Instance.new("Model")
+    lod2.Name = "RBLXTerrainLOD2"
+    lod2.Parent = model
+    local height = preset.height or 8
+    if preset.kind == "tree" or preset.kind == "pine" or preset.kind == "tropical" or
+        preset.kind == "willow" or preset.kind == "dead" then
+        addStarterPart(lod1, "Trunk", Vector3.new(1.1,height,1.1),
+            CFrame.new(0,height*0.5,0), Color3.fromRGB(103,76,51),
+            Enum.Material.Wood, Enum.PartType.Block, true)
+        addLeaf(lod1, "Canopy", Vector3.new(0,height*0.78,0),
+            Vector3.new(preset.radius*2.1,height*0.48,preset.radius*2.1), preset.color)
+        addStarterPart(lod2, "Trunk", Vector3.new(1.4,height*0.75,1.4),
+            CFrame.new(0,height*0.375,0), Color3.fromRGB(103,76,51),
+            Enum.Material.Wood, Enum.PartType.Block, false)
+        addLeaf(lod2, "Canopy", Vector3.new(0,height*0.79,0),
+            Vector3.new(preset.radius*2.4,height*0.42,preset.radius*2.4), preset.color)
+    elseif preset.kind == "rock" or preset.kind == "scree" then
+        local size = preset.kind == "scree" and 3.4 or 7.5
+        addStarterPart(lod1, "Rock", Vector3.new(size*1.8,size*1.15,size*1.55),
+            CFrame.new(0,size*0.52,0), preset.color, Enum.Material.Rock, Enum.PartType.Ball, false)
+        addStarterPart(lod2, "Rock", Vector3.new(size*2.0,size*0.85,size*1.7),
+            CFrame.new(0,size*0.42,0), preset.color, Enum.Material.Rock, Enum.PartType.Ball, false)
+    else
+        local size = math.max(1.5, preset.radius * (preset.kind == "grass" and 1.1 or 1.5))
+        addLeaf(lod1, "Foliage", Vector3.new(0,size*0.5,0),
+            Vector3.new(size*1.5,size,size*1.5), preset.color)
+        addLeaf(lod2, "Foliage", Vector3.new(0,size*0.38,0),
+            Vector3.new(size*1.8,size*0.72,size*1.8), preset.color)
+    end
     return model
 end
 local function generateMissingStarterAssets()
@@ -2722,7 +2936,14 @@ local function generateMissingStarterAssets()
             writes += 1
         end
         for assetKey, preset in pairs(STARTER_ASSET_PRESETS) do
-            if assetFolder:FindFirstChild(assetKey) then
+            local existing = assetFolder:FindFirstChild(assetKey)
+            if existing and existing:GetAttribute("RBLXTerrainGeneratedAsset") == true and
+                (tonumber(existing:GetAttribute("RBLXTerrainAssetVersion")) or 0) < 2 then
+                existing:Destroy()
+                existing = nil
+                writes += 1
+            end
+            if existing then
                 skipped += 1
             else
                 local model = buildStarterAsset(assetKey, preset)

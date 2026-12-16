@@ -513,6 +513,9 @@ def build_environment_manifest(
     fire_return_interval_years=60, seed_dispersal_enabled=True,
     seed_dispersal_probability=0.32, seed_dispersal_distance_studs=48.0,
     max_seedlings_per_tile=5000,
+    lod_medium_distance_studs=320.0,
+    lod_low_distance_studs=900.0,
+    lod_hysteresis_studs=40.0,
 ):
     """Build a tile manifest after resolving interactions in a world-space halo.
 
@@ -560,6 +563,14 @@ def build_environment_manifest(
     fire_return_interval_years = _finite(fire_return_interval_years, "Fire return interval")
     seed_dispersal_probability = _finite(seed_dispersal_probability, "Seed dispersal probability")
     seed_dispersal_distance_studs = _finite(seed_dispersal_distance_studs, "Seed dispersal distance")
+    lod_medium_distance_studs = _finite(lod_medium_distance_studs, "Environment medium LOD distance")
+    lod_low_distance_studs = _finite(lod_low_distance_studs, "Environment low LOD distance")
+    lod_hysteresis_studs = _finite(lod_hysteresis_studs, "Environment LOD hysteresis")
+    if (lod_medium_distance_studs < 50.0 or
+            lod_low_distance_studs <= lod_medium_distance_studs + lod_hysteresis_studs * 2.0 or
+            lod_low_distance_studs > 10000.0 or
+            lod_hysteresis_studs < 5.0 or lod_hysteresis_studs > 500.0):
+        raise ValueError("Environment LOD distances must be ordered and hysteresis must be 5-500 studs")
     max_seedlings_per_tile = int(max_seedlings_per_tile)
     if not 0.0 <= soil_fertility <= 1.0:
         raise ValueError("Soil fertility must be between 0 and 1")
@@ -741,8 +752,19 @@ def build_environment_manifest(
                 ),
                 "rejected_candidates": ecology_rejected,
             },
-            "lod": {"enabled": bool(lod_enabled), "model_level_of_detail": "SLIM",
-                    "requires_instance_streaming": True, "meshpart_render_fidelity": "Automatic"},
+            "lod": {
+                "enabled": bool(lod_enabled),
+                "model_level_of_detail": "SLIM",
+                "requires_instance_streaming": True,
+                "meshpart_render_fidelity": "Automatic",
+                "custom_template_lod_convention": [
+                    "RBLXTerrainLOD0", "RBLXTerrainLOD1", "RBLXTerrainLOD2"
+                ],
+                "custom_medium_distance_studs": lod_medium_distance_studs,
+                "custom_low_distance_studs": lod_low_distance_studs,
+                "custom_hysteresis_studs": lod_hysteresis_studs,
+                "custom_fallback": "Roblox SLIM/Automatic when a template has no complete custom LOD chain",
+            },
             "max_interaction_buffer_studs": buffer_studs,
             "candidate_count_before_budget": before_budget, "counts": counts,
             "categories": settings,

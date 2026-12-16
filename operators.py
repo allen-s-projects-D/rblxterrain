@@ -183,7 +183,10 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     environment_seed_dispersal_probability: FloatProperty(name="Seed Dispersal Probability", default=0.32, min=0.0, max=1.0)
     environment_seed_dispersal_distance: FloatProperty(name="Seed Dispersal Distance (studs)", default=48.0, min=8.0, max=64.0)
     environment_max_seedlings: IntProperty(name="Maximum New Seedlings per Tile", default=5000, min=0, max=10000)
-    environment_lod_enabled: BoolProperty(name="Use Roblox Model LOD", default=True)
+    environment_lod_enabled: BoolProperty(name="Use Environment LOD", default=True)
+    environment_lod_medium_distance: FloatProperty(name="Environment LOD Medium Distance", default=320.0, min=50.0, max=5000.0)
+    environment_lod_low_distance: FloatProperty(name="Environment LOD Low Distance", default=900.0, min=100.0, max=10000.0)
+    environment_lod_hysteresis: FloatProperty(name="Environment LOD Hysteresis", default=40.0, min=5.0, max=500.0)
     mesh_lod_enabled: BoolProperty(name="Export three mesh LOD tiers", default=True)
     mesh_collision_enabled: BoolProperty(name="Export watertight volumetric collision", default=True)
     mesh_collision_stride: IntProperty(name="Collision Grid Stride", default=4, min=2, max=8, step=2)
@@ -1048,6 +1051,9 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     environment_seed_dispersal_distance=s.environment_seed_dispersal_distance,
                     environment_max_seedlings=s.environment_max_seedlings,
                     environment_lod_enabled=s.environment_lod_enabled,
+                    environment_lod_medium_distance=s.environment_lod_medium_distance,
+                    environment_lod_low_distance=s.environment_lod_low_distance,
+                    environment_lod_hysteresis=s.environment_lod_hysteresis,
                 )
                 s.package_directory = self.directory
                 self.report({"INFO"}, "Exported %s Roblox terrain tiles to %s" % (

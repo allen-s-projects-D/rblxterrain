@@ -278,7 +278,10 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                         environment_seed_dispersal_probability=0.32,
                         environment_seed_dispersal_distance=48.0,
                         environment_max_seedlings=5000,
-                        environment_lod_enabled=True):
+                        environment_lod_enabled=True,
+                        environment_lod_medium_distance=320.0,
+                        environment_lod_low_distance=900.0,
+                        environment_lod_hysteresis=40.0):
     """Generate a tiled, fixed-scale, 4-stud-per-pixel Roblox import package.
 
     cfg.width/depth describe the full map; cfg.origin_x/origin_y are its world-space
@@ -468,6 +471,9 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                     seed_dispersal_distance_studs=environment_seed_dispersal_distance,
                     max_seedlings_per_tile=environment_max_seedlings,
                     lod_enabled=environment_lod_enabled,
+                    lod_medium_distance_studs=environment_lod_medium_distance,
+                    lod_low_distance_studs=environment_lod_low_distance,
+                    lod_hysteresis_studs=environment_lod_hysteresis,
                     interaction_buffer_studs=64.0,
                 )
                 environment["tile"]["name"] = tile_name
