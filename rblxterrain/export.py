@@ -96,7 +96,8 @@ def write_rgb_png(path, rows_rgb):
 
 def write_heightmap_metadata(path, grid, width_studs, depth_studs, vertical_scale_studs, seed,
                              world_span_studs=0.0, origin_x_studs=0.0, origin_y_studs=0.0,
-                             sea_level_y=0.0, minimum_height=None, maximum_height=None):
+                             sea_level_y=0.0, minimum_height=None, maximum_height=None,
+                             value_scale=1.0, value_offset=0.0):
     """Write a sidecar JSON describing the exact Studio selection settings."""
     height, width = len(grid), len(grid[0]) if grid else 0
     observed_min = min(min(float(v) for v in row) for row in grid) if height else 0.0
@@ -118,8 +119,8 @@ def write_heightmap_metadata(path, grid, width_studs, depth_studs, vertical_scal
         "sea_level_y_studs": float(sea_level_y),
         "heightmap_minimum_y_studs": float(minimum_height if minimum_height is not None else sea_level_y),
         "heightmap_maximum_y_studs": float(maximum_height if maximum_height is not None else sea_level_y + vertical_scale_studs),
-        "observed_minimum_y_studs": float(observed_min + sea_level_y),
-        "observed_maximum_y_studs": float(observed_max + sea_level_y),
+        "observed_minimum_y_studs": float(observed_min * value_scale + value_offset),
+        "observed_maximum_y_studs": float(observed_max * value_scale + value_offset),
         "seed": int(seed),
         "axes": {"blender_x": "roblox_x", "blender_y": "roblox_z", "blender_z": "roblox_y"},
         "image_orientation": "left_to_right is negative-to-positive X; top_to_bottom is positive-to-negative Z",
