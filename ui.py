@@ -137,7 +137,7 @@ class RBLX_PT_terrain(bpy.types.Panel):
         if s.mesh_collision_enabled:
             row=box.row(align=True); row.prop(s,"mesh_collision_voxel_size"); row.prop(s,"mesh_collision_bottom_depth")
             box.prop(s,"mesh_collision_fidelity")
-            box.label(text="Exports a closed collision volume with generated cave tunnels, chambers and cliff shelves. X/Z terrain vertices must remain on the regular height grid.",icon="INFO")
+            box.label(text="Exports individually closed collision pieces with generated or authored caves/chambers. Horizontal sculpting is rasterized when single-valued; folds and holes are rejected.",icon="INFO")
         box.prop(s,"mesh_render_fidelity"); box.prop(s,"mesh_cast_shadows")
         box.operator("rblx_terrain.preflight",icon="CHECKMARK")
         box.operator("rblx_terrain.chunk_mesh",icon="MOD_DECIM")
