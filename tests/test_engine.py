@@ -25,7 +25,10 @@ class TerrainEngineTests(unittest.TestCase):
         self.assertTrue(all(v>=0 for row in grid for v in row))
     def test_river_carving_preserves_shape_and_nonnegative_heights(self):
         grid=generate_heightfield(TerrainConfig(resolution=33))
+        before=sum(sum(row) for row in grid)
         apply_river_carving(grid,strength=0.05,threshold_ratio=0.001)
+        after=sum(sum(row) for row in grid)
+        self.assertLess(after,before)
         self.assertEqual(len(grid),33)
         self.assertTrue(all(v>=0 for row in grid for v in row))
     def test_heightmap_is_16bit_png(self):
