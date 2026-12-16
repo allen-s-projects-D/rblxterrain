@@ -237,7 +237,7 @@ local function meshBinaryInfo(bytes, label)
             end
         end
     end
-    local triangleOffset = 20 + vertexCount * 15
+    local triangleOffset = 20 + vertexCount * vertexStride
     for index = 0, triangleCount - 1 do
         local offset = triangleOffset + index * 12
         local a = buffer.readu32(data, offset)
@@ -1619,7 +1619,7 @@ end
 local retainedEditableMeshes = {}
 local retainedEditableImages = {}
 
-local function createEditableImageFromTexture(texture)
+local function createEditableImageFromTexture(texture, retain)
     local size = Vector2.new(texture.width, texture.height)
     local editableImage = AssetService:CreateEditableImage({Size = size})
     if not editableImage then
@@ -1632,7 +1632,9 @@ local function createEditableImageFromTexture(texture)
         pcall(function() editableImage:Destroy() end)
         error("Editable terrain texture creation failed: " .. tostring(err))
     end
-    table.insert(retainedEditableImages, editableImage)
+    if retain ~= false then
+        table.insert(retainedEditableImages, editableImage)
+    end
     return editableImage
 end
 
@@ -1927,7 +1929,7 @@ local function publishMeshPackage(data)
         if texture then
             if stopIfCancelled() then return false end
             local key = meshAssetKey(chunk.id, "Texture", 0)
-            local editableImage = createEditableImageFromTexture(texture)
+            local editableImage = createEditableImageFromTexture(texture, false)
             local existingId = meshAssetRegistryId(data, key)
             local existingNumericId = existingId and tonumber(existingId) or nil
             if existingId and (
@@ -2339,6 +2341,10 @@ local function placeMeshPackage(data)
             tiers = {0}
         end
 
+        local localTextureImage = nil
+        if data.textures[chunk.id] and not textureAssetId then
+            localTextureImage = createEditableImageFromTexture(data.textures[chunk.id])
+        end
         for _, tier in ipairs(tiers) do
             local lodEntry = chunk.lods[tostring(tier)]
             local partName = isDynamicPackage and ("RenderLOD" .. tostring(tier)) or
@@ -2357,8 +2363,7 @@ local function placeMeshPackage(data)
                 if textureAssetId then
                     renderPart.TextureContent = Content.fromAssetId(textureAssetId)
                 else
-                    local editableImage = createEditableImageFromTexture(texture)
-                    renderPart.TextureContent = Content.fromObject(editableImage)
+                    renderPart.TextureContent = Content.fromObject(localTextureImage)
                 end
             end
             renderPart:SetAttribute("RBLXTerrainGenerated", true)
