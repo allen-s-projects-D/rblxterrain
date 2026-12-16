@@ -61,7 +61,7 @@ These are Blender inspection tools. The stepped preview is not native voxel Terr
 
 ### Mesh output
 
-Regular terrain meshes can be split into chunks with shared border vertices and exported as real Roblox MeshPart payloads. The mesh package includes optional full/medium/low LOD tiers, a separate decimated collision proxy, palette-derived vertex colors, render fidelity and shadow controls, plus cancellable Studio placement. See docs/MESH_EXPORT.md.
+Regular terrain meshes split into bounded chunks and export actual Roblox MeshPart payloads. Version-2 packages include High/Medium/Low render tiers with local camera-distance switching and hysteresis, watertight signed-distance collision volumes built from the heightfield plus generated cave/chamber/overhang descriptors, palette-derived vertex colors, and collision/render fidelity controls. The Studio companion can explicitly publish each LOD and collision mesh as persistent Roblox Mesh assets and store their IDs in the place. Version-1 packages remain importable. See docs/MESH_EXPORT.md.
 
 ## Installation
 
@@ -73,7 +73,7 @@ python scripts/build_extension.py
 
 For Blender 4.5 LTS and newer, choose **Edit → Preferences → Get Extensions → Install from Disk** and select:
 
-`dist/rblx_terrain_studio-0.10.0.zip`
+`dist/rblx_terrain_studio-0.11.0.zip`
 
 The script also produces a manual add-on ZIP for environments that use the legacy add-on installer. It does **not** restore Blender 3.6 compatibility.
 
@@ -98,12 +98,12 @@ The default Roblox export tile ceiling is 8,192 studs. The exporter balances til
 ## Mesh chunk workflow
 
 1. Generate the terrain and click Create Roblox Mesh Chunks.
-2. Configure LOD, collision, render-fidelity and shadow settings, then click Export Roblox Mesh Package.
+2. Configure camera-distance LOD thresholds, volumetric collision voxel size/depth, collision fidelity, render fidelity and shadows. Export the Roblox Mesh Package.
 3. Keep MeshPackage.json and every referenced .meshbin file together.
-4. In the Studio companion, select the manifest and all referenced binary files, choose an LOD tier and collision settings, then click Place mesh chunks.
-5. The companion creates anchored MeshParts under Workspace/RBLX_TerrainMeshes. One Studio Undo reverts the package import.
+4. In the Studio companion, select the manifest and all referenced binaries, then click Place mesh chunks with dynamic LOD. The plugin adds a LocalScript to StarterPlayerScripts and creates all three render variants per chunk.
+5. For persistent reuse, click Publish/update persistent mesh assets. Set the asset name prefix and User/Group creator details. Roblox asset IDs and versions are registered under ReplicatedStorage/RBLXTerrainMeshAssets; save the place to keep the registry.
 
-The mesh route uses Studio EditableMesh generation (normally available to plugins in edit mode; Team Create or in-experience use may require the Mesh & Image API permission). It is separate from native Terrain/voxel import and does not publish reusable mesh assets to the Roblox asset inventory. The three exported tiers are selected package-wide rather than camera-switched; Roblox Model SLIM provides an additional streaming-based far-field representation.
+The mesh path uses EditableMesh construction and CreateMeshPartAsync. Asset publishing is a separate explicit operation and depends on a locally loaded Studio plugin plus Roblox asset-creation API availability and permissions; partial uploads are not undone by Studio Undo. Version-2 collision meshes are closed volume geometry with generated cave and overhang descriptors, but Roblox still approximates MeshPart physics collision. Hidden render LOD tiers remain in the DataModel and consume memory even when not visible. Version-1 packages remain importable with the legacy package-wide tier selector. See docs/MESH_EXPORT.md.
 
 ## Build the Studio companion
 

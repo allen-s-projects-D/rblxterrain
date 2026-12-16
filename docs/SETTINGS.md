@@ -104,11 +104,17 @@ Generated meshes carry `RBLX_Elevation`, `RBLX_BaseElevation`, `RBLX_Slope`, `RB
 
 | Setting | Default | Meaning |
 |---|---:|---|
-| Export three mesh LOD tiers | On | Writes full, half-resolution and quarter-resolution regular-grid render meshes for each chunk. Studio selects one tier package-wide; it is not camera-switched. |
-| Export simplified collision proxy | On | Writes a separate decimated collision surface. Studio can disable the proxy at import time. |
-| Collision Grid Stride | 4 | Retains every Nth grid sample for collision; the last row/column is always retained. Higher values reduce collision geometry. |
-| Collision Fidelity | Default | Roblox MeshPart collision approximation for the proxy: Box, Hull, Default or PreciseConvexDecomposition. |
-| Render Fidelity | Performance | Roblox MeshPart render detail setting. Automatic uses distance-dependent fidelity; Performance prioritizes lower render cost. |
-| Terrain Meshes Cast Shadows | On | Controls shadow casting on the visible MeshParts. Collision proxies never cast shadows. |
+| Export three mesh LOD tiers | On | Writes full, half-resolution and quarter-resolution render meshes for every chunk. Studio switches tiers locally using camera distance. |
+| LOD High → Medium Distance | 600 studs | Bounding-sphere distance at which the client switches from full to half-resolution, with hysteresis applied. |
+| LOD Medium → Low Distance | 1,600 studs | Bounding-sphere distance at which the client switches from half to quarter-resolution. Must exceed the High → Medium distance. |
+| LOD Distance Hysteresis | 100 studs | Adds/removes a dead band around each threshold to prevent rapid tier toggling. |
+| Export watertight volumetric collision | On | Builds a closed solid collision volume from the chunk heightfield and generated cave/chamber/overhang descriptors. |
+| Collision Volume Voxel Size | 16 studs | Minimum signed-distance extraction interval. The exporter adapts upward to source mesh spacing (up to 128 studs) to avoid oversampling; the effective per-chunk interval is in MeshPackage.json. |
+| Collision Volume Bottom Depth | 256 studs | Extends the collision solid below the lowest surface sample. Reduce it or increase voxel size if the signed field exceeds its 1.5-million-point per-chunk limit. |
+| Collision Fidelity | Default | Roblox MeshPart physics approximation: Box, Hull, Default or PreciseConvexDecomposition. These modes are not exact triangle collision. |
+| Render Fidelity | Performance | Roblox MeshPart render detail setting. Automatic adds engine-managed distance-based fidelity. |
+| Terrain Meshes Cast Shadows | On | Controls shadow casting on visible render MeshParts. Collision pieces never cast shadows. |
 
-Create chunks before exporting. The Studio companion exposes selected LOD tier, collision enable/disable, collision fidelity and chunk batch size. It uses EditableMesh APIs and requires Studio Mesh & Image API permission. See docs/MESH_EXPORT.md.
+Create chunks before exporting. Studio places every exported render tier, then a generated LocalScript switches the visible tier per chunk at runtime. All render tiers remain as MeshParts in the DataModel; hidden tiers are not unloaded from memory. Version 1 packages remain importable with the legacy package-wide tier selector. Version 2 packages use camera-distance transitions and a multi-piece collision volume.
+
+The Studio companion can explicitly publish every LOD and collision payload as Roblox Mesh assets. It stores the resulting asset IDs under ReplicatedStorage/RBLXTerrainMeshAssets; save the place to retain that registry. Asset publishing is a separate action from placement and requires Studio asset-publishing API availability and permissions. See docs/MESH_EXPORT.md.
