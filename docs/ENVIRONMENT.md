@@ -11,7 +11,7 @@ In RBLX Terrain → Environmental Generation, enable Generate Environmental Inst
 | Tree / Rock / Ground Vegetation Density | Candidate probability multiplier, then weighted by biome and slope. |
 | Category Scatter Spacing | World-space candidate lattice spacing for that category. |
 | Minimum / Maximum Instance Scale | Seeded uniform scale range before simulated growth. |
-| Maximum Instances per Tile | Deterministic per-tile output budget; zero disables it. |
+| Maximum Instances per Tile | Hard deterministic per-tile output budget from 1 to 50,000 placements. |
 | Avoid Environment Collisions | Applies deterministic footprint exclusion before output. |
 | Collision Clearance | Extra separation between estimated circular footprints. |
 | Simulate Ecological Growth | Enables deterministic age, maturity, competition, shade and survival calculations. |
@@ -30,19 +30,19 @@ Collision radii are conservative authoring estimates, not exact Roblox bounding-
 
 When enabled, each candidate receives a deterministic age cohort derived from the seed and its world cell. Species-specific maturity curves estimate growth and biomass. Trees compete with nearby trees for growing space; surviving canopies provide distance-weighted shade to ground vegetation. Shade tolerance, environmental suitability and competition affect health, size and deterministic mortality. Rocks are unaffected.
 
-This is a reproducible ecological snapshot at a selected maximum age, not a continuously running live ecosystem or a calibrated biological forecast. It does not simulate climate history, soil nutrients, water tables, fire spread, seasonal cycles, reproduction, seed dispersal or species-specific field research. Change the seed, age or biome profile to produce a different stand.
+This is a reproducible offline landscape-succession forecast, not a continuously running in-experience ecosystem or a calibrated biological forecast. It includes age cohorts, maturity, competition, shade and deterministic mortality but does not attempt to reproduce climate history, detailed soil microbiology, seasonal fire dynamics, species reproduction or field-validated population models.
 
 ## Vegetation LOD
 
 The companion marks static environment Models with Model.LevelOfDetail = SLIM and MeshParts with RenderFidelity = Automatic. SLIM requires Workspace.StreamingEnabled in the experience; it generates distance-scaled composite representations for static Models. Roblox's generated SLIM representation does not provide physics, collision detection or raycasting. Do not use it as gameplay collision or a hitbox. Animated or runtime-mutated models should not use static SLIM. MeshPart automatic fidelity uses Roblox's native distance-based render detail.
 
-The Blender package does not generate a custom LOD mesh chain or impostors. LOD creation, streaming behavior and final visual quality are handled by Roblox's engine and should be reviewed in a published/play-tested experience.
+The Blender package still delegates environment-object LOD generation to Roblox Model SLIM and MeshPart Automatic fidelity; it does not generate a separate custom LOD chain or impostor geometry for the vegetation catalog. Review streaming and visual quality in a published/play-tested experience.
 
 ## Automatic starter asset generation
 
 In the Studio companion, click Generate missing starter assets. It creates primitive Model templates for all 17 catalog keys under ServerStorage/RBLXTerrainAssets: five trees, four rocks and eight vegetation clumps. Each model has a ground-contact pivot, basic material/color variation, anchored parts and a collision-radius attribute. The operation is undoable.
 
-The generator never overwrites a child that already uses the requested key, so custom Models/BaseParts are preserved. These are functional placeholders for layout and pipeline testing, not final production art. They do not include authored MeshParts, texture maps, SurfaceAppearance, custom silhouettes, optimized collision meshes or artist-authored LODs. Replace generated models with custom direct-child Models/BaseParts when those assets are ready. Keep local +Y as up and the pivot at the ground contact point.
+The generator never overwrites a child that already uses the requested key, so custom Models/BaseParts are preserved. These are replaceable parametric reference assets, not artist-authored final art. They do not include studio-authored mesh silhouettes, bespoke texture maps, PBR SurfaceAppearance or custom authored LOD chains. Replace generated models with custom direct-child Models/BaseParts when production assets are available. Keep local +Y as up and the pivot at the ground contact point.
 
 ## Package and asset contract
 
@@ -66,4 +66,4 @@ The placement stage can run separately from voxel Terrain writing. The native He
 
 ## Remaining limitations
 
-This is a surface-based, static-world workflow. Collision uses configurable estimated circular radii; ecology is an offline snapshot approximation; LOD depends on Roblox streaming and its SLIM service; starter geometry is deliberately primitive. It is not a real-time ecological simulation, a full 3D collision solver, an automatic mesh/texture authoring tool or a substitute for manual Studio acceptance testing. High instance counts can still exceed practical memory/render budgets after collision filtering; use grouped vegetation clumps, moderate densities and manageable tile sizes.
+This is a surface-based static-world scatter workflow. Collision avoidance uses configurable estimated circular radii; ecological growth is an offline succession approximation; environmental LOD uses Roblox SLIM/Automatic fidelity rather than custom generated impostors; the starter asset generator creates replaceable parametric references rather than final studio art. Real-time ecosystem behavior and 3D model/physics collision are outside the package-generation model.

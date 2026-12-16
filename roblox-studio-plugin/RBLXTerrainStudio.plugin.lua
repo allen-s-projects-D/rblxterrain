@@ -154,7 +154,7 @@ local assetCreatorIdInput = makeInput("Creator ID (blank = logged-in user)", "",
 local publishMeshButton = makeButton("7. Publish/update persistent mesh assets", 20)
 publishMeshButton.Active = false
 local meshAssetHelpLabel = makeLabel(
-    "Publishing uploads mesh assets to Roblox. It is a separate explicit action; Studio asset publishing permissions and beta availability apply.",
+    "Publishing uploads mesh and image assets to Roblox. It is a separate explicit action and requires the locally loaded plugin to have asset-creation permission for the selected creator.",
     64,
     21
 )

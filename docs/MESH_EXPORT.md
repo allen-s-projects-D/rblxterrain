@@ -1,6 +1,6 @@
 # Mesh chunk export and world optimization
 
-The mesh path supports camera-distance LOD, volumetric collision meshes and reusable Roblox mesh assets. The package manifest is version 2; the Studio companion continues to accept version 1 packages for backward compatibility.
+The mesh path supports camera-distance LOD, volumetric collision meshes and reusable Roblox mesh assets. The current mesh package manifest is version 3; the Studio companion continues to accept version 1 and 2 packages for backward compatibility.
 
 ## Blender export
 
@@ -8,7 +8,7 @@ The mesh path supports camera-distance LOD, volumetric collision meshes and reus
 2. Choose **Create Roblox Mesh Chunks**. Each patch retains shared border samples and stays within the 19,998-triangle and 2,048-stud horizontal-side limits.
 3. Sculpt the chunk objects as needed. Vertical and horizontal edits are carried into render output. Collision rasterizes the edited X/Z surface back onto a regular grid; it rejects holes, folds and overlapping projections because the volume model requires one elevation per X/Z coordinate. Use native voxel Terrain for arbitrary underground caves or freeform overhang meshes.
 4. Configure the render LOD distances and volumetric collision settings, then choose **Export Roblox Mesh Package**.
-5. Keep `MeshPackage.json` and every referenced `.meshbin` file together. Each binary has a versioned 20-byte header, 15-byte vertex records (float32 local Roblox X/Y/Z and uint8 sRGB RGB), and 12-byte triangle records (three uint32 zero-based indices).
+5. Keep `MeshPackage.json`, every referenced `.meshbin` file and each chunk's `.rgba` sidecar together. Render binaries use a 20-byte header, 23-byte vertex records (float32 local Roblox X/Y/Z, uint8 sRGB RGB and float32 UV), and 12-byte triangle records. Collision binaries retain 15-byte vertex records.
 
 The exporter validates regular-grid topology and transforms before writing the package. LOD meshes retain the last row and column even when the source sample count is not divisible by the reduction stride.
 
@@ -38,19 +38,19 @@ The closed collision surface is spatially partitioned at signed-field planes. Ea
 
 **Collision Volume Voxel Size** is the minimum extraction interval (default 16 studs). The exporter adapts it to the chunk's source X/Z sample spacing, up to 128 studs, so collision sampling does not needlessly exceed the source mesh detail. The effective interval is recorded per chunk in MeshPackage.json. **Collision Volume Bottom Depth** controls how far the solid extends below the lowest terrain sample (default 256 studs). The extractor caps each chunk's signed-field grid at 1.5 million sample points to bound Blender memory use. If a chunk exceeds the cap, increase voxel size or reduce bottom depth and export again. Horizontal vertex movement is supported when the edited surface remains fully covered and single-valued in X/Z. The exporter rasterizes the projected triangles onto a regular collision grid; it rejects folds, overlapping projections and uncovered samples. Use the native voxel route for arbitrary sculpted caves and overhangs.
 
-This is a volume derived from the regular heightfield and the generated cave/chamber/overhang descriptors, not a reconstruction of arbitrary manually sculpted underground cavities. A custom mesh edited into a cave or overhang that has no corresponding geology descriptor will not automatically become a carved collision feature. Roblox still approximates MeshPart collision according to the selected fidelity; PreciseConvexDecomposition is not an exact triangle-for-triangle physics surface. The volume improves closed boundaries and cave passage geometry, but cannot guarantee exact collision for every concave shape.
+This is a volume derived from a single-valued heightfield plus generated or manually authored cave/chamber/overhang descriptors, not a reconstruction of arbitrary freeform underground topology. A custom mesh edited into a cave or overhang that has no corresponding descriptor will not automatically become a carved collision feature. Roblox still approximates MeshPart collision according to the selected fidelity; PreciseConvexDecomposition is not an exact triangle-for-triangle physics surface. The volume improves closed boundaries and cave passage geometry, but cannot guarantee exact collision for every concave shape.
 
 ## Persistent Roblox mesh assets
 
 The Studio companion separates asset publishing from placement:
 
-1. Select the version 2 package and its referenced binary files.
+1. Select the version 3 package, every referenced mesh binary and every referenced RGBA texture sidecar.
 2. Enter an asset-name prefix and choose User or Group ownership. Leave Creator ID blank for the logged-in Studio user, or enter a group/user ID as appropriate.
 3. Click **Publish/update persistent mesh assets**. The plugin uploads every render LOD and collision piece, creates new Mesh assets when no registry entry exists, and creates a new version for an existing registered asset.
 4. The returned asset IDs are stored as StringValues under `ReplicatedStorage/RBLXTerrainMeshAssets/<package>`. Save the place to preserve the registry.
 5. Click **Place mesh chunks**. The importer uses registered asset IDs when available and falls back to the package binaries when an asset is not registered or cannot be loaded.
 
-Publishing is an explicit operation; importing or placing a package does not upload assets. The companion must be installed as a locally loaded Studio plugin (not only loaded from the Creator Store) for these APIs. The current compatibility path uses `AssetService:CreateAssetAsync()` and `CreateAssetVersionAsync()` with the `AssetCreateUpdate` capability. Roblox currently documents restrictions for these methods: they must be called from a locally loaded Studio plugin, and Studio asset-publishing beta/permission availability can affect whether a publish succeeds. The companion catches API failures and preserves the successful IDs in the place registry. If an upload fails partway through, already-uploaded assets remain in the creator inventory even if the place changes are undone. Studio Undo only reverts the local registry changes; it cannot delete uploaded inventory assets.
+Publishing is an explicit operation; importing or placing a package does not upload assets. The companion must be installed as a locally loaded Studio plugin (not only loaded from the Creator Store) for these APIs. The current compatibility path uses `AssetService:CreateAssetAsync()` and `CreateAssetVersionAsync()` with the `AssetCreateUpdate` capability. These methods require a locally loaded Studio plugin and asset-creation permission for the selected creator. Studio may prompt for access or reject uploads when the signed-in account lacks the required permission. The companion catches API failures and preserves the successful IDs in the place registry. If an upload fails partway through, already-uploaded assets remain in the creator inventory even if the place changes are undone. Studio Undo only reverts the local registry changes; it cannot delete uploaded inventory assets.
 
 Asset ownership and sharing still apply when a place later loads the persistent mesh IDs. Keep the registry folder with the place and ensure the experience owner can use the published assets.
 
@@ -66,6 +66,6 @@ Render fidelity supports Roblox `Automatic` or `Performance`. Performance is the
 
 ## Performance guidance
 
-Keep chunks geographically bounded and avoid using maximum triangle counts as a target. The exporter and importer share hard limits of 1,000 chunks per package and 128 collision pieces per chunk. A dynamic package contains three render MeshParts per chunk plus the independent collision pieces, so very fine chunking can raise instance counts even though only one render tier is visible on each client. Use the coarsest collision voxel size that preserves the needed walkable/cave geometry. For very large open worlds, stream chunks and profile client part counts, draw calls, collision cost and memory in the target experience.
+Keep chunks geographically bounded and avoid using maximum triangle counts as a target. The exporter and importer share hard limits of 1,000 chunks per package and 128 collision pieces per chunk. A package without registered render assets contains three render MeshParts per chunk plus the independent collision pieces. Asset-backed LOD loading keeps one render MeshPart active per chunk after each successful transition. All packages remain subject to instance, collision, draw-call and memory budgets. Use the coarsest collision voxel size that preserves the needed walkable/cave geometry. For very large open worlds, stream chunks and profile client part counts, draw calls, collision cost and memory in the target experience.
 
 The native Terrain/voxel workflow remains the recommended route when Roblox Terrain streaming, voxel material behavior or complex cave topology is the priority. Mesh chunks are an alternative for editable custom terrain geometry.

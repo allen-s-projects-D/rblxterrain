@@ -62,7 +62,7 @@ During Roblox export, painted colors are quantized back to exact palette RGB key
 | Ground Vegetation Density | 0.012 | Shrub/fern/reed/grass/plant-clump candidate probability multiplier. |
 | Vegetation Scatter Spacing | 28 studs | World-anchored ground-cover candidate cell size. |
 | Minimum / Maximum Instance Scale | 0.78 / 1.28 | Seeded uniform scale range for each placement. |
-| Maximum Instances per Tile | 12,000 | Deterministic candidate budget; zero disables the budget. |
+| Maximum Instances per Tile | 12,000 | Deterministic hard limit from 1 to 50,000 placements per tile. |
 | Avoid Environment Collisions | On | Removes nearby candidates whose estimated circular footprints overlap. |
 | Collision Clearance | 1 stud | Extra gap between estimated asset footprints. |
 | Simulate Ecological Growth | On | Applies age-cohort growth, competition, canopy shade, health and deterministic mortality. |

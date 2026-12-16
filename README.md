@@ -18,14 +18,14 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - Biome-driven surface materials and per-biome topsoil, subsoil, fractured-rock and bedrock strata.
 - Deterministic connected cave networks with chambers and cliff-shelf overhang descriptors; the Studio companion writes them as 3D voxel occupancy.
 - Biome- and slope-aware environmental scatter with deterministic collision-footprint exclusion, ecological age/growth cohorts, tree competition, canopy shade and tile-stable interaction halos.
-- Roblox-native vegetation LOD settings and a Studio companion generator for 17 replaceable primitive starter Models; developer assets can replace them without changing placement manifests.
+- Roblox-native vegetation LOD settings and a Studio companion generator for 17 replaceable parametric reference Models; custom developer assets can replace them without changing placement manifests.
 - NumPy-accelerated rectangular heightfield generation when NumPy is available; a pure-Python fallback is retained for portability.
 
 ### Non-destructive editing
 
 - Generated meshes include elevation, base elevation, slope, biome ID, temperature, moisture and material-paint attributes.
 - Sculpt offsets are stored relative to the unsculpted procedural base and reapplied on regeneration.
-- Material paint is stored separately, survives regeneration and is carried into mesh chunks.
+- Material paint and categorical biome-transition overrides are stored separately, survive regeneration and are carried into mesh chunks and tile exports.
 - The material paint layer can be painted using Blender Vertex Paint Mode with a palette-driven brush.
 - Regeneration preservation requires the regular grid topology. Do not enable Dyntopo or remesh the generated source before regeneration; those operations change vertex topology.
 
@@ -61,7 +61,7 @@ These are Blender inspection tools. The stepped preview is not native voxel Terr
 
 ### Mesh output
 
-Regular terrain meshes split into bounded chunks and export actual Roblox MeshPart payloads. Version-2 packages include High/Medium/Low render tiers with local camera-distance switching and hysteresis, watertight signed-distance collision volumes built from the heightfield plus generated cave/chamber/overhang descriptors, palette-derived vertex colors, and collision/render fidelity controls. The Studio companion can explicitly publish each LOD and collision mesh as persistent Roblox Mesh assets and store their IDs in the place. Version-1 packages remain importable. See docs/MESH_EXPORT.md.
+Regular terrain meshes split into bounded chunks and export actual Roblox MeshPart payloads. Version-3 packages include High/Medium/Low render tiers with local camera-distance switching and hysteresis, asset-backed on-demand tier loading, individually watertight signed-distance collision volumes, manually authored cave/chamber descriptors, normalized UVs and per-chunk RGBA color atlases, and collision/render fidelity controls. The Studio companion can explicitly publish each LOD and collision mesh as persistent Roblox Mesh assets and store their IDs in the place. Version-1 packages remain importable. See docs/MESH_EXPORT.md.
 
 ## Installation
 
@@ -87,7 +87,7 @@ The default Roblox export tile ceiling is 8,192 studs. The exporter balances til
 
 ## Roblox export workflow
 
-1. Generate the terrain and use Sculpt Mode / Vertex Paint as needed.
+1. Generate the terrain, paint optional biome transitions and use Sculpt Mode / Vertex Paint as needed.
 2. Choose the material palette and set its paint brush from the sidebar.
 3. Use **Export Roblox Terrain Package**.
 4. Import large heightmap/colormap tiles through **Terrain Editor → Create → Import**. Follow each tile's `Studio.txt` values exactly.
@@ -103,7 +103,7 @@ The default Roblox export tile ceiling is 8,192 studs. The exporter balances til
 4. In the Studio companion, select the manifest and all referenced binaries, then click Place mesh chunks with dynamic LOD. The plugin adds a LocalScript to StarterPlayerScripts. When all three render meshes have been published and registered, only the active tier is loaded per chunk; otherwise it retains the three-tier visibility fallback.
 5. For persistent reuse, click Publish/update persistent mesh assets. Set the asset name prefix and User/Group creator details. Roblox asset IDs and versions are registered under ReplicatedStorage/RBLXTerrainMeshAssets; save the place to keep the registry.
 
-The mesh path uses EditableMesh construction and CreateMeshPartAsync. Asset publishing is a separate explicit operation and depends on a locally loaded Studio plugin plus Roblox asset-creation API availability and permissions; partial uploads are not undone by Studio Undo. Version-2 collision meshes are partitioned into individually closed volume pieces and use generated or manually authored cave descriptors, but Roblox still approximates MeshPart physics collision. Published and registered render assets can be loaded on demand so inactive tiers are not retained; packages without all registered render assets use the three-part visibility fallback. Version-1 packages remain importable with the legacy package-wide tier selector. See docs/MESH_EXPORT.md.
+The mesh path uses EditableMesh construction and CreateMeshPartAsync. Asset publishing is a separate explicit operation and depends on a locally loaded Studio plugin plus Roblox asset-creation API availability and permissions; partial uploads are not undone by Studio Undo. Version-3 render meshes contain normalized UVs and per-chunk RGBA atlases; collision meshes are partitioned into individually closed volume pieces and use generated or manually authored cave descriptors, but Roblox still approximates MeshPart physics collision. Published and registered render assets can be loaded on demand so inactive tiers are not retained; packages without all registered render assets use the three-part visibility fallback. Version-1 packages remain importable with the legacy package-wide tier selector. See docs/MESH_EXPORT.md.
 
 ## Build the Studio companion
 
@@ -142,7 +142,7 @@ The geometry and package pipeline is implemented, but several behaviors remain p
 - Memory-optimized client LOD requires all three render tiers to be published and registered as persistent mesh assets. Without that registry, the importer keeps the compatibility mode with all three parts in the DataModel. The client loads an asset on transition; a failed load retains the last working tier.
 - Mesh asset publishing depends on Roblox Studio's current API capability and permissions. External asset uploads cannot be reverted with Studio Undo.
 - Environmental placement still uses deterministic offline ecology approximations and primitive replacement templates. Custom production models remain artist-supplied, and ecology is not a continuously running in-experience climate or soil simulation.
-- A dedicated UV texture authoring/baking and texture-asset publishing pipeline is not yet included. Mesh vertex colors and material palette quantization remain supported.
+- The render texture pipeline currently bakes one palette-derived RGBA color atlas per chunk. Dedicated PBR channels, texture painting, multiple material layers and advanced UV unwrapping are not yet included.
 - GitHub tests can validate Python logic, Luau syntax and package construction, but only a real Blender/Roblox Studio session can verify physics cooking, client streaming, mesh asset permissions and large-world performance.
 
 The native voxel workflow remains the supported route for non-heightfield caves, overhangs and multi-valued underground geometry. See `docs/STUDIO_VALIDATION.md` for the runtime acceptance cases.
