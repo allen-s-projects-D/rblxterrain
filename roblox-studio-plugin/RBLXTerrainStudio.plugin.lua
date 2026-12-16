@@ -1,8 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- RBLX Terrain Studio companion plugin for Roblox Studio.
--- Import the four files from one tile folder:
---   Height.raw16, Colormap.raw24, Height.json, palette.json
--- These raw streams preserve the exact sample bytes used by the PNG exporters.
+-- Import the tile's raw height/material/biome streams, metadata, palette and geology sidecar.
+-- Legacy four-file packages remain supported; Biome.raw8 and Geology.json are optional as a pair.
 
 local ChangeHistoryService = game:GetService("ChangeHistoryService")
 local HttpService = game:GetService("HttpService")
@@ -22,9 +21,9 @@ local widgetInfo = DockWidgetPluginGuiInfo.new(
     false,
     true,
     440,
-    400,
+    600,
     340,
-    300
+    420
 )
 local widget = plugin:CreateDockWidgetPluginGui("RBLXTerrainStudioWidget", widgetInfo)
 widget.Title = "RBLX Terrain Studio"
@@ -109,17 +108,18 @@ local function makeInput(labelText, defaultText, order)
 end
 
 local helpLabel = makeLabel(
-    "Load all four files from one tile. For custom palettes, prepare the slots before importing Height.png and Colormap.png through Terrain Editor. The native importer is recommended for large maps.",
-    70,
+    "Load all six files from one tile: Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json. Biome and geology files add climate materials, strata, cave tunnels and overhangs. Native heightmap import remains surface-only.",
+    92,
     1
 )
 local importButton = makeButton("1. Select tile package files", 2)
-local caveInput = makeInput("Cave tunnel strength (0 disables, 0.0–0.20)", "0.00", 3)
+local caveInput = makeInput("Legacy noise cave strength (old packages only)", "0.00", 3)
 local foundationInput = makeInput("Solid foundation below sea level (studs)", "64", 4)
-local buildButton = makeButton("2. Write voxel Terrain", 5)
-local cancelButton = makeButton("Cancel current import", 6)
+local overhangInput = makeInput("Overhang geometry scale (0 disables, 1 = full)", "1.00", 5)
+local buildButton = makeButton("2. Write voxel Terrain", 6)
+local cancelButton = makeButton("Cancel current import", 7)
 cancelButton.BackgroundColor3 = Color3.fromRGB(115, 66, 58)
-local statusLabel = makeLabel("No tile loaded.", 56, 7)
+local statusLabel = makeLabel("No tile loaded.", 64, 8)
 
 local imported = nil
 local cancelRequested = false
@@ -206,8 +206,13 @@ local function prepareFiles(files)
     local colorBytes = byName["Colormap.raw24"]
     local metadataBytes = byName["Height.json"]
     local paletteBytes = byName["palette.json"]
+    local biomeBytes = byName["Biome.raw8"]
+    local geologyBytes = byName["Geology.json"]
     if not heightBytes or not colorBytes or not metadataBytes or not paletteBytes then
         error("Select Height.raw16, Colormap.raw24, Height.json, and palette.json from one tile folder")
+    end
+    if (biomeBytes and not geologyBytes) or (geologyBytes and not biomeBytes) then
+        error("Biome.raw8 and Geology.json must be selected together; re-export the tile package")
     end
 
     local metadata = decodeJson(metadataBytes, "Height.json")
@@ -235,9 +240,40 @@ local function prepareFiles(files)
         error("Colormap.raw24 byte count does not match metadata dimensions")
     end
     local byColor, byName = buildPalette(palette)
+    local geology = nil
+    if biomeBytes and geologyBytes then
+        if #biomeBytes ~= width * depth then
+            error("Biome.raw8 byte count does not match metadata dimensions")
+        end
+        geology = decodeJson(geologyBytes, "Geology.json")
+        if tonumber(geology.format_version) ~= 1 or
+            type(geology.biome_id_map) ~= "table" or
+            type(geology.strata_profiles) ~= "table" or
+            type(geology.cave_segments) ~= "table" or
+            type(geology.cave_chambers) ~= "table" or
+            type(geology.overhangs) ~= "table" then
+            error("Geology.json has an unsupported or incomplete feature schema")
+        end
+        if #geology.cave_segments > 96 or #geology.cave_chambers > 64 or #geology.overhangs > 48 then
+            error("Geology.json exceeds the supported cave or overhang feature limits")
+        end
+        for index = 1, #biomeBytes do
+            local biomeId = string.byte(biomeBytes, index)
+            if not geology.biome_id_map[tostring(biomeId)] then
+                error("Biome.raw8 contains an ID absent from Geology.json at sample " .. tostring(index))
+            end
+        end
+        for biomeId, biomeName in pairs(geology.biome_id_map) do
+            if type(biomeName) ~= "string" or type(geology.strata_profiles[biomeName]) ~= "table" then
+                error("Geology.json is missing a valid strata profile for biome ID " .. tostring(biomeId))
+            end
+        end
+    end
     return {
         heightBytes = heightBytes,
         colorBytes = colorBytes,
+        biomeBytes = biomeBytes,
+        geology = geology,
         metadata = metadata,
         palette = palette,
         byColor = byColor,
@@ -386,6 +422,196 @@ local function prepareMaterialSlots(data, usedNames)
     return true, slots
 end
 
+local function isFiniteNumber(value)
+    return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+end
+
+local function readBiomeId(data, pixelX, pixelZ)
+    if not data.biomeBytes then
+        return nil
+    end
+    local imageRow = data.depth - pixelZ
+    return string.byte(data.biomeBytes, imageRow * data.width + pixelX)
+end
+
+local function materialForDepth(data, pixelX, pixelZ, depth, surfaceEntry)
+    if not data.geology or not data.biomeBytes or depth <= 4.0 then
+        return surfaceEntry
+    end
+    local biomeId = readBiomeId(data, pixelX, pixelZ)
+    local biomeName = biomeId and data.geology.biome_id_map[tostring(biomeId)]
+    local profile = biomeName and data.geology.strata_profiles[biomeName]
+    if type(profile) ~= "table" then
+        return surfaceEntry
+    end
+    for _, layer in ipairs(profile) do
+        local maximumDepth = tonumber(layer.max_depth_studs)
+        if isFiniteNumber(maximumDepth) and depth <= maximumDepth then
+            local materialName = layer.material
+            if materialName == nil then
+                return surfaceEntry
+            end
+            local entry = data.byName[materialName]
+            if not entry then
+                error("Geology strata references a material missing from palette.json: " .. tostring(materialName))
+            end
+            return entry
+        end
+    end
+    return surfaceEntry
+end
+
+local function bucketKey(bucketX, bucketZ)
+    return tostring(bucketX) .. ":" .. tostring(bucketZ)
+end
+
+local function addSpatialFeature(buckets, kind, feature, worldMinX, worldMinZ, width, depth)
+    if feature._maxX < worldMinX or feature._minX > worldMinX + width * 4 or
+        feature._maxZ < worldMinZ or feature._minZ > worldMinZ + depth * 4 then
+        return
+    end
+    local minX = math.clamp(math.floor((feature._minX - worldMinX) / 4), 0, width - 1)
+    local maxX = math.clamp(math.floor((feature._maxX - worldMinX) / 4), 0, width - 1)
+    local minZ = math.clamp(math.floor((feature._minZ - worldMinZ) / 4), 0, depth - 1)
+    local maxZ = math.clamp(math.floor((feature._maxZ - worldMinZ) / 4), 0, depth - 1)
+    if maxX < minX or maxZ < minZ then
+        return
+    end
+    for bx = math.floor(minX / 128), math.floor(maxX / 128) do
+        for bz = math.floor(minZ / 128), math.floor(maxZ / 128) do
+            local key = bucketKey(bx, bz)
+            local bucket = buckets[key]
+            if not bucket then
+                bucket = { caves = {}, chambers = {}, overhangs = {} }
+                buckets[key] = bucket
+            end
+            table.insert(bucket[kind], feature)
+        end
+    end
+end
+
+local function buildGeologyBuckets(data, worldMinX, worldMinZ)
+    local buckets = {}
+    local geology = data.geology
+    if not geology then
+        return buckets
+    end
+    for _, segment in ipairs(geology.cave_segments) do
+        local a, b = segment.start, segment["end"]
+        local radius = tonumber(segment.radius)
+        if type(a) ~= "table" or type(b) ~= "table" or
+            #a ~= 3 or #b ~= 3 or not isFiniteNumber(radius) or radius <= 0 then
+            error("Geology contains an invalid cave segment")
+        end
+        for i = 1, 3 do
+            if not isFiniteNumber(a[i]) or not isFiniteNumber(b[i]) then
+                error("Geology cave coordinates must be finite")
+            end
+        end
+        segment._minX = math.min(a[1], b[1]) - radius
+        segment._maxX = math.max(a[1], b[1]) + radius
+        segment._minZ = math.min(a[3], b[3]) - radius
+        segment._maxZ = math.max(a[3], b[3]) + radius
+        addSpatialFeature(buckets, "caves", segment, worldMinX, worldMinZ, data.width, data.depth)
+    end
+    for _, chamber in ipairs(geology.cave_chambers) do
+        local center = chamber.center
+        local radius = tonumber(chamber.radius)
+        if type(center) ~= "table" or #center ~= 3 or not isFiniteNumber(radius) or radius <= 0 then
+            error("Geology contains an invalid cave chamber")
+        end
+        for i = 1, 3 do
+            if not isFiniteNumber(center[i]) then
+                error("Geology chamber coordinates must be finite")
+            end
+        end
+        chamber._minX = center[1] - radius
+        chamber._maxX = center[1] + radius
+        chamber._minZ = center[3] - radius
+        chamber._maxZ = center[3] + radius
+        addSpatialFeature(buckets, "chambers", chamber, worldMinX, worldMinZ, data.width, data.depth)
+    end
+    for _, shelf in ipairs(geology.overhangs) do
+        local origin, direction = shelf.origin, shelf.direction
+        local length = tonumber(shelf.length)
+        local halfWidth = tonumber(shelf.half_width)
+        local thickness = tonumber(shelf.thickness)
+        if type(origin) ~= "table" or #origin ~= 3 or type(direction) ~= "table" or #direction ~= 2 or
+            not isFiniteNumber(length) or length <= 0 or
+            not isFiniteNumber(halfWidth) or halfWidth <= 0 or
+            not isFiniteNumber(thickness) or thickness <= 0 then
+            error("Geology contains an invalid overhang descriptor")
+        end
+        local directionLength = math.sqrt(direction[1] * direction[1] + direction[2] * direction[2])
+        if directionLength < 0.99 or directionLength > 1.01 then
+            error("Geology overhang direction must be normalized")
+        end
+        shelf._minX = origin[1] - math.abs(direction[1]) * length - math.abs(direction[2]) * halfWidth
+        shelf._maxX = origin[1] + math.abs(direction[1]) * length + math.abs(direction[2]) * halfWidth
+        shelf._minZ = origin[3] - math.abs(direction[2]) * length - math.abs(direction[1]) * halfWidth
+        shelf._maxZ = origin[3] + math.abs(direction[2]) * length + math.abs(direction[1]) * halfWidth
+        addSpatialFeature(buckets, "overhangs", shelf, worldMinX, worldMinZ, data.width, data.depth)
+    end
+    return buckets
+end
+
+local function pointSegmentDistanceSquared(px, py, pz, startPoint, endPoint)
+    local ax, ay, az = startPoint[1], startPoint[2], startPoint[3]
+    local bx, by, bz = endPoint[1], endPoint[2], endPoint[3]
+    local dx, dy, dz = bx - ax, by - ay, bz - az
+    local lengthSquared = dx * dx + dy * dy + dz * dz
+    local t = 0
+    if lengthSquared > 1e-9 then
+        t = math.clamp(((px - ax) * dx + (py - ay) * dy + (pz - az) * dz) / lengthSquared, 0, 1)
+    end
+    local nx, ny, nz = ax + dx * t, ay + dy * t, az + dz * t
+    local ox, oy, oz = px - nx, py - ny, pz - nz
+    return ox * ox + oy * oy + oz * oz
+end
+
+local function isInsideCave(bucket, worldX, worldY, worldZ)
+    if not bucket then
+        return false
+    end
+    for _, segment in ipairs(bucket.caves) do
+        local radius = tonumber(segment.radius)
+        if pointSegmentDistanceSquared(worldX, worldY, worldZ, segment.start, segment["end"]) <= radius * radius then
+            return true
+        end
+    end
+    for _, chamber in ipairs(bucket.chambers) do
+        local center = chamber.center
+        local dx, dy, dz = worldX - center[1], worldY - center[2], worldZ - center[3]
+        local radius = tonumber(chamber.radius)
+        if dx * dx + dy * dy + dz * dz <= radius * radius then
+            return true
+        end
+    end
+    return false
+end
+
+local function overhangOccupancy(bucket, worldX, worldZ, cellBottom, cellTop, surfaceY, scale)
+    if not bucket or scale <= 0 then
+        return 0
+    end
+    local best = 0
+    for _, shelf in ipairs(bucket.overhangs) do
+        local origin, direction = shelf.origin, shelf.direction
+        local dx, dz = worldX - origin[1], worldZ - origin[3]
+        local along = dx * direction[1] + dz * direction[2]
+        local across = -dx * direction[2] + dz * direction[1]
+        local length = shelf.length * scale
+        local halfWidth = shelf.half_width * scale
+        local top = origin[2]
+        local bottom = top - shelf.thickness * scale
+        if along >= 0 and along <= length and math.abs(across) <= halfWidth and surfaceY < top - 4 then
+            local overlap = math.max(0, math.min(cellTop, top) - math.max(cellBottom, bottom))
+            best = math.max(best, math.clamp(overlap / 4, 0, 1))
+        end
+    end
+    return best
+end
+
 local function validateVoxelReadback(data, columns, minX, minZ, yMin, yCells,
                                    fallbackEntry, rockEntry, seaLevel, useMaterialSlots, materialSlots)
     local width, depth = data.width, data.depth
@@ -439,7 +665,11 @@ local function validateVoxelReadback(data, columns, minX, minZ, yMin, yCells,
             elseif chosen.name == "Air" then
                 chosen = fallbackEntry
             end
-            if surface.height - cellBottom > 8 then
+            if data.geology then
+                chosen = materialForDepth(
+                    data, pixelX, pixelZ, surface.height - (cellBottom + 2), chosen
+                )
+            elseif surface.height - cellBottom > 8 then
                 chosen = rockEntry
             end
             if useMaterialSlots then
@@ -491,7 +721,7 @@ local function validateVoxelReadback(data, columns, minX, minZ, yMin, yCells,
     return verified, #samples
 end
 
-local function buildVoxelTile(data, caveStrength, foundationDepth)
+local function buildVoxelTile(data, caveStrength, foundationDepth, overhangStrength)
     local meta = data.metadata
     local studsPerPixel = tonumber(meta.studs_per_pixel) or 4
     if studsPerPixel ~= 4 then
@@ -568,6 +798,22 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
     if usedNames.Water then
         usedNames[waterBedEntry.name] = true
     end
+    if data.geology then
+        for biomeName, profile in pairs(data.geology.strata_profiles) do
+            if type(profile) ~= "table" then
+                error("Geology strata profile is invalid for biome " .. tostring(biomeName))
+            end
+            for _, layer in ipairs(profile) do
+                local materialName = layer.material
+                if materialName ~= nil then
+                    if type(materialName) ~= "string" or not data.byName[materialName] then
+                        error("Geology strata references an unknown palette material: " .. tostring(materialName))
+                    end
+                    usedNames[materialName] = true
+                end
+            end
+        end
+    end
     local useMaterialSlots, materialSlots = prepareMaterialSlots(data, usedNames)
     local fallbackMaterial = enumMaterial(fallbackEntry, Enum.Material.Ground)
     local rockMaterial = enumMaterial(rockEntry, fallbackMaterial)
@@ -580,6 +826,7 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
     local maxChunkXY = 128
     local maxVoxelsPerWrite = 4000000
     local chunkY = math.max(1, math.floor(maxVoxelsPerWrite / (maxChunkXY * maxChunkXY)))
+    local geologyBuckets = buildGeologyBuckets(data, minX, minZ)
     local chunkCountX = math.ceil(data.width / maxChunkXY)
     local chunkCountZ = math.ceil(data.depth / maxChunkXY)
     local chunkCountY = math.ceil(yCells / chunkY)
@@ -608,6 +855,7 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
 
                 for localX = 1, sizeX do
                     local pixelX = xStart + localX - 1
+                    local pixelWorldX = minX + (pixelX - 0.5) * 4
                     local matX = table.create(sizeY)
                     local occX = table.create(sizeY)
                     local liquidX = table.create(sizeY)
@@ -619,6 +867,7 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
                         local liquidY = table.create(sizeZ)
                         for localZ = 1, sizeZ do
                             local pixelZ = zStart + localZ - 1
+                            local pixelWorldZ = minZ + (pixelZ - 0.5) * 4
                             local column = columns[pixelX][pixelZ]
                             local surfaceY = column.height
                             local cellTop = cellBottom + 4
@@ -633,7 +882,11 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
                             end
                             local materialName = "Air"
                             local materialValue = airMaterial
-                            if solidOccupancy > 0 and (surfaceY - cellBottom) > 8 then
+                            local depthBelowSurface = surfaceY - (cellBottom + 2)
+                            if data.geology and depthBelowSurface > 4 then
+                                chosenEntry = materialForDepth(data, pixelX, pixelZ, depthBelowSurface, chosenEntry)
+                            end
+                            if solidOccupancy > 0 and (surfaceY - cellBottom) > 8 and not data.geology then
                                 materialName = rockEntry.name
                                 materialValue = rockMaterial
                             elseif chosenEntry and chosenEntry.name ~= "Water" and chosenEntry.name ~= "Air" then
@@ -644,20 +897,32 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
                                 materialValue = fallbackMaterial
                             end
 
-                            if caveStrength > 0 and solidOccupancy > 0 and
+                            local worldY = cellBottom + 2
+                            local bucketX = math.floor((pixelX - 1) / maxChunkXY)
+                            local bucketZ = math.floor((pixelZ - 1) / maxChunkXY)
+                            local geologyBucket = geologyBuckets[bucketKey(bucketX, bucketZ)]
+                            local shelfFill = overhangOccupancy(
+                                geologyBucket, pixelWorldX, pixelWorldZ,
+                                cellBottom, cellBottom + 4, surfaceY, overhangStrength
+                            )
+                            if shelfFill > solidOccupancy then
+                                solidOccupancy = shelfFill
+                                materialName = rockEntry.name
+                                materialValue = rockMaterial
+                            end
+                            if data.geology and isInsideCave(geologyBucket, pixelWorldX, worldY, pixelWorldZ) then
+                                solidOccupancy = 0
+                            elseif not data.geology and caveStrength > 0 and solidOccupancy > 0 and
                                 surfaceY - cellBottom > 24 then
-                                local worldX = minX + (pixelX - 0.5) * 4
-                                local worldZ = minZ + (pixelZ - 0.5) * 4
-                                local worldY = cellBottom + 2
                                 local caveField = math.abs(math.noise(
-                                    worldX * 0.0018,
+                                    pixelWorldX * 0.0018,
                                     worldY * 0.0018,
-                                    worldZ * 0.0018
+                                    pixelWorldZ * 0.0018
                                 ))
                                 local caveGate = math.noise(
-                                    worldX * 0.00055 + 14,
+                                    pixelWorldX * 0.00055 + 14,
                                     worldY * 0.00055,
-                                    worldZ * 0.00055 - 8
+                                    pixelWorldZ * 0.00055 - 8
                                 )
                                 if caveField < caveStrength * 0.35 and caveGate > -0.05 then
                                     solidOccupancy = 0
@@ -740,7 +1005,7 @@ importButton.Activated:Connect(function()
         return
     end
     local ok, files = pcall(function()
-        return StudioService:PromptImportFilesAsync({"raw16", "raw24", "json"})
+        return StudioService:PromptImportFilesAsync({"raw16", "raw24", "raw8", "json"})
     end)
     if not ok then
         setStatus("File import failed: " .. tostring(files))
@@ -774,8 +1039,10 @@ buildButton.Activated:Connect(function()
     end
     local caveStrength = tonumber(caveInput.Text) or 0
     local foundationDepth = tonumber(foundationInput.Text) or 64
+    local overhangStrength = tonumber(overhangInput.Text) or 1.0
     caveStrength = math.clamp(caveStrength, 0, 0.20)
     foundationDepth = math.clamp(foundationDepth, 0, 2048)
+    overhangStrength = math.clamp(overhangStrength, 0, 2.0)
     if foundationDepth % 4 ~= 0 then
         setStatus("Foundation depth must be divisible by 4 studs.")
         return
@@ -798,7 +1065,7 @@ buildButton.Activated:Connect(function()
         return
     end
 
-    local ok, err = pcall(buildVoxelTile, imported, caveStrength, foundationDepth)
+    local ok, err = pcall(buildVoxelTile, imported, caveStrength, foundationDepth, overhangStrength)
     local finishOperation = importWriteCount > 0
         and Enum.FinishRecordingOperation.Commit
         or Enum.FinishRecordingOperation.Cancel

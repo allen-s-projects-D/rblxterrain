@@ -65,4 +65,30 @@ class TerrainEngineTests(unittest.TestCase):
             with open(sidecar,encoding="utf-8") as f: metadata=f.read()
             self.assertIn('"maximum_elevation_studs": 500.0',metadata)
 
+    def test_thermal_erosion_conserves_material_and_relaxes_a_peak(self):
+        grid = [[0.0 for _ in range(9)] for _ in range(9)]
+        grid[4][4] = 1.0
+        before = sum(sum(row) for row in grid)
+        apply_thermal_erosion(grid, iterations=2, talus=0.01, strength=0.3)
+        after = sum(sum(row) for row in grid)
+        self.assertAlmostEqual(after, before, places=10)
+        self.assertLess(grid[4][4], 1.0)
+        self.assertGreater(sum(sum(row) for row in grid), 0.0)
+        self.assertTrue(all(math.isfinite(value) for row in grid for value in row))
+
+    def test_hydraulic_erosion_is_deterministic_and_tracks_removed_sediment(self):
+        base = [
+            [max(0.0, 1.0 - 0.03 * math.sqrt((x - 12) ** 2 + (y - 12) ** 2)) for x in range(25)]
+            for y in range(25)
+        ]
+        first = [row[:] for row in base]
+        second = [row[:] for row in base]
+        before = sum(sum(row) for row in base)
+        apply_hydraulic_erosion(first, iterations=500, rain=0.035, seed=19)
+        apply_hydraulic_erosion(second, iterations=500, rain=0.035, seed=19)
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, base)
+        self.assertAlmostEqual(sum(sum(row) for row in first), before, places=6)
+        self.assertTrue(all(math.isfinite(value) for row in first for value in row))
+
 if __name__ == "__main__": unittest.main()

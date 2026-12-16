@@ -4,6 +4,7 @@ import bpy
 import importlib
 import importlib.util
 import json
+import math
 import sys
 import tempfile
 from pathlib import Path
@@ -43,6 +44,11 @@ try:
     assert obj.data.attributes.get("RBLX_Elevation") is not None
     assert obj.data.attributes.get("RBLX_BaseElevation") is not None
     assert obj.data.attributes.get("RBLX_Slope") is not None
+    for attribute_name in ("RBLX_BiomeId", "RBLX_Temperature", "RBLX_Moisture"):
+        attribute = obj.data.attributes.get(attribute_name)
+        assert attribute is not None and attribute.data_type == "FLOAT"
+        assert len(attribute.data) == len(obj.data.vertices)
+        assert all(math.isfinite(item.value) for item in attribute.data)
     paint = obj.data.attributes.get("RBLX_MaterialPaint")
     assert paint is not None and paint.data_type == "FLOAT_COLOR"
     original_base = obj.data.attributes.get("RBLX_BaseElevation").data[0].value
@@ -241,6 +247,13 @@ try:
         tile = package["tiles"][0]
         assert (Path(export_directory) / tile["height_raw16"]).is_file()
         assert (Path(export_directory) / tile["colormap_raw24"]).is_file()
+        assert (Path(export_directory) / tile["biome_raw8"]).is_file()
+        assert (Path(export_directory) / tile["geology_json"]).is_file()
+        with open(Path(export_directory) / tile["geology_json"], encoding="utf-8") as stream:
+            geology = json.load(stream)
+        assert geology["format_version"] == 1
+        assert "GRASSLAND" in geology["strata_profiles"]
+        assert "cave_segments" in geology and "overhangs" in geology
 
     print("RBLX Terrain Studio Blender smoke test passed:", bpy.app.version_string)
 finally:

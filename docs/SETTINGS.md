@@ -18,7 +18,7 @@
 
 **Legends of War Region** applies a regional multiplier for Custom, Snowy Mountains, Highlands, River Valley, Western Plains, Swamplands, Southern Coast and Volcanic Ranges.
 
-**Climate Profile** adjusts terrain response for Temperate, Alpine, Arid, Tropical or Volcanic conditions.
+**Climate Profile** selects the base climate for Temperate, Alpine, Arid, Tropical or Volcanic conditions. **Temperature Bias** and **Moisture Bias** shift the climate fields for warmer/colder or wetter/drier regional variants. The biome classifier also accounts for world-coordinate latitude, elevation and slope to assign Grassland, Temperate Forest, Wetland, Desert, Tropical Forest, Alpine, Tundra, Volcanic or Coastal cells.
 
 Land Coverage and Continent Shape control the broad land mask. Continent Scale changes the size of landform variation. Coastal Shelf controls near-shore rise. Edge Falloff softens the configured world envelope.
 
@@ -37,9 +37,13 @@ Land Coverage and Continent Shape control the broad land mask. Continent Scale c
 
 ## Erosion and drainage
 
-Hydraulic Droplets controls the local droplet erosion count. Erosion Rain, Sediment Capacity and Deposition shape its response. River Carving and River Flow Threshold control the D8 drainage pass. Thermal Passes, Talus Threshold and Thermal Strength relax steep slopes. On high-resolution Roblox exports, these operations run on a bounded coarse field and transfer their broad elevation delta.
+Hydraulic Droplets controls the advected-droplet count. Erosion Rain, Sediment Capacity, Deposition, Droplet Inertia, Water Evaporation and Minimum Droplet Slope control sediment pickup, transport and deposition. River Carving and Drainage Accumulation Threshold control Priority-Flood depression handling and multiple-flow-direction drainage. Thermal Passes, Talus Threshold and Thermal Strength conserve and redistribute material while relaxing steep slopes. On high-resolution Roblox exports, these operations run on a bounded coarse field and transfer their broad elevation delta.
 
 ## Material painting
+
+Topsoil Depth and Subsoil Depth set the upper depth bands for each biome's topsoil and subsoil; fractured rock extends three subsoil depths below the topsoil, with bedrock beneath. The surface voxel continues to use the colormap material. These depth bands are applied by the Studio companion only.
+
+Cave Networks controls the number of seeded tunnel networks per tile, and Cave Radius sets their base tunnel radius. Overhang Density controls how frequently steep elevated faces receive a ledge descriptor; Overhang Length controls the shelf projection. The Studio companion writes tunnels, chambers and ledges as 3D voxel occupancy. Cave and overhang generation is disabled when either tile dimension is below 256 studs. These features do not appear in native heightmap imports; direct voxel imports are subject to the 30-million-cell cap.
 
 The Material Palette JSON points to the editable Roblox stock/custom palette. The Paint Material selector is populated from the active palette. Click **Use Selected Terrain Material**, then paint the `RBLX_MaterialPaint` vertex-color layer in Blender Vertex Paint Mode. The brush uses the selected palette material's sRGB key converted into Blender's linear working color.
 
@@ -55,7 +59,7 @@ For multi-tile edits, select every adjoining generated terrain mesh that the ope
 - Rivers first cut a recessed cross-section using **River Channel Depth** and **River Bank Width**, then simulate flow through channel reaches. **River Discharge** and **Manning Roughness** control the hydraulic capacity; **Time Step** and **Simulation Steps** bound the run; **Sediment Capacity**, **Bed Erosion** and **Sediment Deposition** control sediment transport and bed changes. Water and sediment input/output/storage totals are saved as custom properties on the curve for review.
 - The road profile is an authoring grade solution, not a stamped civil-engineering design. River flow is a 1D reach approximation, not a 2D fluid/particle simulation or visible water object. The curve remains editable and the terrain edit is stored separately from its procedural baseline.
 - Place the 3D cursor at the brush center, choose **Brush Mode**, set **Brush Radius**, **Brush Strength** and **Brush Falloff**, then choose **Apply Terrain Deformation Brush**. Modes are Raise, Lower, Smooth and Flatten. Flatten uses the elevation under the cursor; Smooth blends toward a local weighted average.
-- Set the hydraulic, D8 river and thermal controls in **Erosion**, select all adjoining tiles, and choose **Run Connected Erosion**. Each enabled pass runs over one assembled terrain mosaic, allowing drainage and material transfer to cross selected tile seams. Erosion controls are normalized to the generated elevation range.
+- Set the hydraulic, Priority-Flood/MFD drainage and thermal controls in **Erosion**, select all adjoining tiles, and choose **Run Connected Erosion**. Each enabled pass runs over one assembled terrain mosaic, allowing drainage and material transfer to cross selected tile seams. Inertia, evaporation and minimum slope are shared with single-tile generation and export; all erosion controls are normalized to the generated elevation range.
 
 ## Preview and scale analysis
 
@@ -65,7 +69,7 @@ For multi-tile edits, select every adjoining generated terrain mesh that the ope
 
 ## Mesh and Roblox output
 
-Generated meshes carry `RBLX_Elevation`, `RBLX_BaseElevation`, `RBLX_Slope` and `RBLX_MaterialPaint` point attributes, plus custom properties for seed, scale, tile origin and profiles.
+Generated meshes carry `RBLX_Elevation`, `RBLX_BaseElevation`, `RBLX_Slope`, `RBLX_BiomeId`, `RBLX_Temperature`, `RBLX_Moisture` and `RBLX_MaterialPaint` point attributes, plus custom properties for seed, scale, tile origin and profiles.
 
 **Create Roblox Mesh Chunks** splits regular grid meshes into patches under 20,000 triangles and 2,048 studs per horizontal side. **Validate Roblox Export** checks triangle count, dimensions, unapplied transform, material slot count, palette names and paint attribute format.
 

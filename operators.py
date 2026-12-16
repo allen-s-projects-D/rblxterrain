@@ -11,6 +11,7 @@ from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute, create_point_color_attribute, copy_point_attribute
 from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid
 from .rblxterrain.materials import load_palette, classify_material_name, palette_color_linear, paint_color_grid_to_material_names
+from .rblxterrain.biomes import build_biome_fields, paint_colors_from_material_grid
 
 _PAINT_ITEM_CACHE = []
 
@@ -39,6 +40,7 @@ def _terrain_field_signature(cfg, sea_level_y):
         "erosion_iterations", "erosion_rain", "erosion_capacity",
         "erosion_deposition", "river_strength", "river_threshold",
         "thermal_iterations", "thermal_talus", "thermal_strength",
+        "erosion_inertia", "erosion_evaporation", "erosion_min_slope",
     ):
         payload.pop(key, None)
     payload["sea_level_y_studs"] = float(sea_level_y)
@@ -131,13 +133,24 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     coastal_shelf: FloatProperty(name="Coastal Shelf", default=0.12, min=0.01, max=0.5)
     erosion_iterations: IntProperty(name="Hydraulic Droplets", default=0, min=0, max=200000)
     erosion_rain: FloatProperty(name="Erosion Rain", default=0.035, min=0.001, max=0.2)
+    erosion_inertia: FloatProperty(name="Droplet Inertia", default=0.32, min=0.0, max=0.95)
+    erosion_evaporation: FloatProperty(name="Water Evaporation", default=0.015, min=0.0, max=0.95)
+    erosion_min_slope: FloatProperty(name="Minimum Droplet Slope", default=0.01, min=0.0001, max=0.25)
     erosion_capacity: FloatProperty(name="Sediment Capacity", default=3.0, min=0.1, max=10)
     erosion_deposition: FloatProperty(name="Deposition", default=0.3, min=0, max=1)
+    biome_temperature_offset: FloatProperty(name="Temperature Bias", default=0.0, min=-0.5, max=0.5)
+    biome_moisture_offset: FloatProperty(name="Moisture Bias", default=0.0, min=-0.5, max=0.5)
+    topsoil_depth_studs: FloatProperty(name="Topsoil Depth (studs)", default=8.0, min=4.0, max=256.0)
+    subsoil_depth_studs: FloatProperty(name="Subsoil Depth (studs)", default=32.0, min=4.0, max=512.0)
+    cave_count: IntProperty(name="Cave Networks", default=2, min=0, max=8)
+    cave_radius_studs: FloatProperty(name="Cave Radius (studs)", default=12.0, min=4.0, max=64.0)
+    overhang_density: FloatProperty(name="Overhang Density", default=0.22, min=0.0, max=1.0)
+    overhang_length_studs: FloatProperty(name="Overhang Length (studs)", default=48.0, min=8.0, max=128.0)
     thermal_iterations: IntProperty(name="Thermal Passes", default=0, min=0, max=100)
     thermal_talus: FloatProperty(name="Talus Threshold", default=0.035, min=0, max=0.5)
     thermal_strength: FloatProperty(name="Thermal Strength", default=0.18, min=0, max=1)
     river_strength: FloatProperty(name="River Carving", default=0.025, min=0, max=0.2)
-    river_threshold: FloatProperty(name="River Flow Threshold", default=0.002, min=0.0001, max=0.1)
+    river_threshold: FloatProperty(name="Drainage Accumulation Threshold", default=0.002, min=0.0001, max=0.1)
     edge_falloff: FloatProperty(name="Edge Falloff", default=0.10, min=0.01, max=0.8)
     region_profile: EnumProperty(name="Legends of War Region", items=[
         ("CUSTOM","Custom","Use the climate and individual controls without a regional multiplier"),
@@ -187,7 +200,11 @@ def _config(s):
         erosion_rain=s.erosion_rain, erosion_capacity=s.erosion_capacity,
         erosion_deposition=s.erosion_deposition, thermal_iterations=s.thermal_iterations,
         thermal_talus=s.thermal_talus, thermal_strength=s.thermal_strength, edge_falloff=s.edge_falloff,
-        river_strength=s.river_strength*_region_river_scale(s), river_threshold=s.river_threshold)
+        river_strength=s.river_strength*_region_river_scale(s), river_threshold=s.river_threshold,
+        biome=s.biome, biome_temperature_offset=s.biome_temperature_offset,
+        biome_moisture_offset=s.biome_moisture_offset,
+        erosion_inertia=s.erosion_inertia, erosion_evaporation=s.erosion_evaporation,
+        erosion_min_slope=s.erosion_min_slope)
 
 
 def _palette_for_settings(settings):
@@ -409,6 +426,14 @@ def _flat_rgba(color_grid):
     except ImportError:
         return [channel for row in color_grid for color in row for channel in color]
 
+
+def _flat_numeric(grid):
+    try:
+        import numpy as np
+        return np.ascontiguousarray(np.asarray(grid, dtype=np.float32).reshape(-1))
+    except ImportError:
+        return [float(value) for row in grid for value in row]
+
 class RBLX_OT_generate(bpy.types.Operator):
     bl_idname = "rblx_terrain.generate"
     bl_label = "Generate Terrain"
@@ -493,8 +518,11 @@ class RBLX_OT_generate(bpy.types.Operator):
         cfg = _config(s)
         grid = generate_heightfield(cfg)
         if s.erosion_iterations:
-            apply_hydraulic_erosion(grid, s.erosion_iterations, s.erosion_rain,
-                                    s.erosion_capacity, s.erosion_deposition, s.seed)
+            apply_hydraulic_erosion(
+                grid, s.erosion_iterations, s.erosion_rain,
+                s.erosion_capacity, s.erosion_deposition, s.seed,
+                s.erosion_inertia, s.erosion_evaporation, s.erosion_min_slope,
+            )
         if s.river_strength:
             apply_river_carving(grid, s.river_strength*_region_river_scale(s), s.river_threshold)
         if s.thermal_iterations:
@@ -544,12 +572,13 @@ class RBLX_OT_generate(bpy.types.Operator):
         if s.smooth_shading:
             for poly in mesh.polygons:
                 poly.use_smooth = True
-        obj["rblxterrain_version"] = "0.7.0"
+        obj["rblxterrain_version"] = "0.8.0"
         obj["rblxterrain_config_signature"] = _terrain_config_signature(cfg, s.sea_level_y)
         obj["rblxterrain_field_signature"] = _terrain_field_signature(cfg, s.sea_level_y)
         obj["rblxterrain_seed"] = s.seed
         obj["rblxterrain_region_profile"] = s.region_profile
         obj["rblxterrain_climate_profile"] = s.biome
+        obj["rblxterrain_biome_model"] = "temperature-moisture-elevation-slope-v1"
         obj["rblxterrain_width_studs"] = s.width
         obj["rblxterrain_depth_studs"] = s.depth
         obj["rblxterrain_world_span_studs"] = s.world_span
@@ -577,7 +606,16 @@ class RBLX_OT_generate(bpy.types.Operator):
                 slopes.append(min(1.0, math.atan(math.sqrt(gx*gx+gy*gy)) / (math.pi*0.5)))
         slope_grid = [slopes[row * n:(row + 1) * n] for row in range(n)]
         palette = _palette_for_settings(s)
-        automatic_paint = _automatic_paint_colors(grid, slope_grid, palette)
+        biome_fields = build_biome_fields(
+            grid, slope_grid, seed=s.seed, world_span=s.world_span,
+            origin_x=s.origin_x, origin_z=s.origin_y,
+            width_studs=s.width, depth_studs=s.depth,
+            climate_profile=s.biome,
+            temperature_offset=s.biome_temperature_offset,
+            moisture_offset=s.biome_moisture_offset,
+            palette=palette,
+        )
+        automatic_paint = paint_colors_from_material_grid(biome_fields["materials"], palette)
         if previous_paint_grid is not None:
             paint_colors = resample_color_grid(previous_paint_grid, n, n)
         else:
@@ -585,6 +623,9 @@ class RBLX_OT_generate(bpy.types.Operator):
         create_point_float_attribute(mesh, "RBLX_Elevation", elevations)
         create_point_float_attribute(mesh, "RBLX_BaseElevation", base_elevations)
         create_point_float_attribute(mesh, "RBLX_Slope", slopes)
+        create_point_float_attribute(mesh, "RBLX_BiomeId", _flat_numeric(biome_fields["biome_ids"]))
+        create_point_float_attribute(mesh, "RBLX_Temperature", _flat_numeric(biome_fields["temperature"]))
+        create_point_float_attribute(mesh, "RBLX_Moisture", _flat_numeric(biome_fields["moisture"]))
         create_point_color_attribute(mesh, "RBLX_MaterialPaint", _flat_rgba(paint_colors))
         mesh.color_attributes.active_color = mesh.color_attributes.get("RBLX_MaterialPaint")
         bpy.ops.object.select_all(action="DESELECT")
@@ -611,7 +652,11 @@ class RBLX_OT_export_heightmap(bpy.types.Operator):
         cfg = _config(s)
         grid = generate_heightfield(cfg)
         if s.erosion_iterations:
-            apply_hydraulic_erosion(grid,s.erosion_iterations,s.erosion_rain,s.erosion_capacity,s.erosion_deposition,s.seed)
+            apply_hydraulic_erosion(
+                grid, s.erosion_iterations, s.erosion_rain,
+                s.erosion_capacity, s.erosion_deposition, s.seed,
+                s.erosion_inertia, s.erosion_evaporation, s.erosion_min_slope,
+            )
         if s.river_strength:
             apply_river_carving(grid,s.river_strength*_region_river_scale(s),s.river_threshold)
         if s.thermal_iterations:
@@ -711,6 +756,14 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     s.sea_level_y, (bpy.path.abspath(s.palette_file) if s.palette_file else None),
                     update_progress, True, painted_material_grid,
                     sculpt_delta_grid=sculpt_delta_grid,
+                    biome_temperature_offset=s.biome_temperature_offset,
+                    biome_moisture_offset=s.biome_moisture_offset,
+                    cave_count=s.cave_count,
+                    cave_radius_studs=s.cave_radius_studs,
+                    overhang_density=s.overhang_density,
+                    overhang_length_studs=s.overhang_length_studs,
+                    topsoil_depth_studs=s.topsoil_depth_studs,
+                    subsoil_depth_studs=s.subsoil_depth_studs,
                 )
                 s.package_directory = self.directory
                 self.report({"INFO"}, "Exported %s Roblox terrain tiles to %s" % (

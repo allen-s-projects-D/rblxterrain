@@ -769,7 +769,8 @@ def apply_connected_erosion(grid, hydraulic_iterations=0, rain=0.035, capacity=3
                             deposition=0.3, seed=42, river_strength=0.0,
                             river_threshold=0.002, thermal_iterations=0,
                             thermal_talus=0.035, thermal_strength=0.18,
-                            height_scale=1.0, height_offset=0.0):
+                            height_scale=1.0, height_offset=0.0,
+                            inertia=0.32, evaporation=0.015, min_slope=0.01):
     """Run enabled erosion passes once over the complete shared heightfield.
 
     Hydraulic and thermal parameters are normalized terrain-height fractions.
@@ -788,7 +789,8 @@ def apply_connected_erosion(grid, hydraulic_iterations=0, rain=0.035, capacity=3
     ]
     if hydraulic_iterations:
         apply_hydraulic_erosion(
-            normalized, hydraulic_iterations, rain, capacity, deposition, seed
+            normalized, hydraulic_iterations, rain, capacity, deposition, seed,
+            inertia, evaporation, min_slope,
         )
     if river_strength:
         apply_river_carving(normalized, river_strength, river_threshold)

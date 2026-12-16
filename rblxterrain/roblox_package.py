@@ -8,10 +8,14 @@ from dataclasses import replace
 from .engine import generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion
 from .hydrology import apply_river_carving
 from .materials import load_palette
+from .biomes import build_biome_fields
+from .caves import build_geology_features
+from .strata import build_strata_profiles
 from .export import (
     write_heightmap_png, write_heightmap_png_8bit, write_material_colormap_from_fields,
     write_roblox_studio_instructions, write_heightmap_metadata, write_colormap_png,
-    write_heightmap_raw16, write_material_raw24_from_fields, write_material_raw24_grid
+    write_heightmap_raw16, write_material_raw24_from_fields, write_material_raw24_grid,
+    write_biome_raw8
 )
 
 STUDS_PER_PIXEL = 4
@@ -134,6 +138,7 @@ def _build_export_erosion_delta(cfg):
         apply_hydraulic_erosion(
             coarse, min(int(cfg.erosion_iterations), 50000),
             cfg.erosion_rain, cfg.erosion_capacity, cfg.erosion_deposition, cfg.seed,
+            cfg.erosion_inertia, cfg.erosion_evaporation, cfg.erosion_min_slope,
         )
     if cfg.river_strength:
         apply_river_carving(coarse, cfg.river_strength, cfg.river_threshold)
@@ -242,7 +247,11 @@ def write_orientation_test(output_dir, palette):
 
 def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_level_y=0.0,
                         palette_path=None, progress=None, include_orientation_test=True,
-                        painted_material_grid=None, sculpt_delta_grid=None):
+                        painted_material_grid=None, sculpt_delta_grid=None,
+                        biome_temperature_offset=0.0, biome_moisture_offset=0.0,
+                        cave_count=2, cave_radius_studs=12.0, overhang_density=0.22,
+                        overhang_length_studs=48.0, topsoil_depth_studs=8.0,
+                        subsoil_depth_studs=32.0):
     """Generate a tiled, fixed-scale, 4-stud-per-pixel Roblox import package.
 
     cfg.width/depth describe the full map; cfg.origin_x/origin_y are its world-space
@@ -338,11 +347,34 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
             slope_halo = compute_slope_field(halo_grid, cfg.height, STUDS_PER_PIXEL)
             grid = _crop_halo(halo_grid)
             slope = _crop_halo(slope_halo)
+            biome_fields = build_biome_fields(
+                grid, slope, seed=cfg.seed, world_span=cfg.world_span,
+                origin_x=center_x, origin_z=center_z,
+                width_studs=tile_width, depth_studs=tile_depth,
+                climate_profile=cfg.biome,
+                temperature_offset=biome_temperature_offset,
+                moisture_offset=biome_moisture_offset,
+                pixel_centers=True, palette=palette,
+            )
+            geology = build_geology_features(
+                grid, slope, tile_width, tile_depth, center_x, center_z,
+                cfg.height, sea_level_y, cfg.seed, cave_count,
+                cave_radius_studs, overhang_density, overhang_length_studs,
+                pixel_centers=True,
+            )
+            geology["biome_id_map"] = {
+                str(value): name for value, name in biome_fields["biome_names"].items()
+            }
+            geology["strata_profiles"] = build_strata_profiles(
+                palette, topsoil_depth_studs, subsoil_depth_studs
+            )
             height_path = os.path.join(tile_dir, "Height.png")
             fallback_height_path = os.path.join(tile_dir, "Height8.png")
             color_path = os.path.join(tile_dir, "Colormap.png")
             raw_height_path = os.path.join(tile_dir, "Height.raw16")
             raw_color_path = os.path.join(tile_dir, "Colormap.raw24")
+            biome_path = os.path.join(tile_dir, "Biome.raw8")
+            geology_path = os.path.join(tile_dir, "Geology.json")
             studio_path = os.path.join(tile_dir, "Studio.txt")
             metadata_path = os.path.join(tile_dir, "metadata.json")
             write_heightmap_png(
@@ -381,7 +413,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                     tile_materials.append(row_materials)
                 write_colormap_png(color_path, tile_materials, palette)
             else:
-                write_material_colormap_from_fields(color_path, grid, slope, palette)
+                tile_materials = biome_fields["materials"]
+                write_colormap_png(color_path, tile_materials, palette)
             write_heightmap_raw16(
                 raw_height_path, grid,
                 minimum=heightmap_min_y, maximum=heightmap_max_y,
@@ -391,6 +424,10 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 write_material_raw24_grid(raw_color_path, tile_materials, palette)
             else:
                 write_material_raw24_from_fields(raw_color_path, grid, slope, palette)
+            write_biome_raw8(biome_path, biome_fields["biome_ids"])
+            with open(geology_path, "w", encoding="utf-8") as stream:
+                json.dump(geology, stream, indent=2)
+                stream.write("\n")
             write_roblox_studio_instructions(
                 studio_path, tile_width, tile_depth, heightmap_max_y - heightmap_min_y,
                 center_x, center_z, sea_level_y, tile_name,
@@ -420,6 +457,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 "colormap": os.path.relpath(color_path, output_dir).replace("\\", "/"),
                 "height_raw16": os.path.relpath(raw_height_path, output_dir).replace("\\", "/"),
                 "colormap_raw24": os.path.relpath(raw_color_path, output_dir).replace("\\", "/"),
+                "biome_raw8": os.path.relpath(biome_path, output_dir).replace("\\", "/"),
+                "geology_json": os.path.relpath(geology_path, output_dir).replace("\\", "/"),
                 "studio_instructions": os.path.relpath(studio_path, output_dir).replace("\\", "/"),
                 "metadata": os.path.relpath(os.path.splitext(height_path)[0] + ".json", output_dir).replace("\\", "/"),
                 "width_pixels": pixel_width,
@@ -455,7 +494,11 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         "tile_count": len(tiles),
         "tiles": tiles,
         "palette_file": "per-tile palette.json",
-        "material_source": "preserved Blender vertex paint" if painted_material_grid is not None else "automatic height-and-slope classification",
+        "material_source": "preserved Blender vertex paint" if painted_material_grid is not None else "world-coordinate climate biomes",
+        "biome_model": "world-coordinate temperature-moisture-elevation-slope-v1",
+        "biome_map": "per-tile unsigned 8-bit Biome.raw8",
+        "geology_model": "seeded cave graph, chambers, ledge overhangs and per-biome strata",
+        "geology_file": "per-tile Geology.json",
         "sculpted_elevation_applied": sculpt_delta_grid is not None,
         "erosion_mode": "single shared world-domain erosion field with one-sample tile halos",
         "axis_mapping": {"Blender X": "Roblox X", "Blender Y": "Roblox Z", "Blender Z": "Roblox Y"},

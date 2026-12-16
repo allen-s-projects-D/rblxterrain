@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Color-management-independent PNG encoders for Roblox terrain interchange."""
 import json
+import math
 import os
 import struct
 import zlib
@@ -115,6 +116,24 @@ def write_colormap_png(path, material_grid, palette):
             yield bytes(raw)
     _write_png(path, width, height, 8, 2, rows())
     return {"width": width, "height": height, "bit_depth": 8, "color_type": "RGB"}
+
+def write_biome_raw8(path, biome_grid):
+    """Write top-down unsigned-byte biome IDs for the companion voxel importer."""
+    height = len(biome_grid)
+    width = len(biome_grid[0]) if height else 0
+    if width < 2 or height < 2 or any(len(row) != width for row in biome_grid):
+        raise ValueError("Biome map must be a rectangular grid of at least 2x2")
+    with open(path, "wb") as stream:
+        for row in reversed(biome_grid):
+            values = []
+            for value in row:
+                numeric = float(value)
+                if not math.isfinite(numeric) or int(numeric) != numeric or numeric < 0 or numeric > 255:
+                    raise ValueError("Biome IDs must be finite unsigned bytes")
+                values.append(int(numeric))
+            stream.write(bytes(values))
+    return {"width": width, "height": height, "encoding": "unsigned 8-bit biome IDs"}
+
 
 def write_rgb_png(path, rows_rgb):
     """Write explicit RGB tuples, useful for diagnostics and exact-color test fixtures."""
@@ -260,8 +279,17 @@ def write_roblox_studio_instructions(path, width_studs, depth_studs, vertical_ra
         "Sampling: 1 pixel = 4 x 4 studs (one Roblox terrain voxel per pixel).",
         "Image axes: left-to-right = negative-to-positive X; top-to-bottom = positive-to-negative Z.",
         "Blender axes: X -> Roblox X, Y -> Roblox Z, Z -> Roblox Y.",
-        "Do not resize or resample either PNG before import."
+        "Do not resize or resample either PNG before import.",
+        "",
+        "STUDIO COMPANION - DIRECT VOXEL IMPORT",
+        "Select these six files from this same tile folder:",
+        "Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json.",
+        "This path writes 4-stud voxels with biome surface materials, depth-based strata, caves, chambers and overhang shelves.",
+        "The native PNG heightmap/colormap path above is surface-only and cannot represent caves or overhangs.",
+        "Direct voxel import is limited to 30 million cells per tile."
     ]
+    if min(float(width_studs), float(depth_studs)) < 256.0:
+        content.append("Geology note: this tile is smaller than 256 studs on an axis; cave and overhang generation is disabled.")
     if fallback_heightmap:
         content.insert(6, "Compatibility fallback heightmap (same elevation range): " + str(fallback_heightmap))
     with open(path, "w", encoding="utf-8") as stream:
