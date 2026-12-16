@@ -109,6 +109,15 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     river_sediment_capacity: FloatProperty(name="Sediment Capacity", default=0.15, min=0.0, max=2.0)
     river_erosion_rate_m_per_hour: FloatProperty(name="Bed Erosion (m/hour)", default=2.0, min=0.0, max=100.0)
     river_deposition_rate_m_per_hour: FloatProperty(name="Sediment Deposition (m/hour)", default=2.0, min=0.0, max=100.0)
+    surface_rainfall_mm_per_hour: FloatProperty(name="Surface Rainfall (mm/hour)", default=25.0, min=0.0, max=500.0)
+    surface_infiltration_mm_per_hour: FloatProperty(name="Soil Infiltration (mm/hour)", default=2.0, min=0.0, max=500.0)
+    surface_hydrology_duration_seconds: FloatProperty(name="Hydrology Duration (seconds)", default=300.0, min=1.0, max=86400.0)
+    surface_hydrology_time_step_seconds: FloatProperty(name="Hydrology Time Step (seconds)", default=15.0, min=0.1, max=600.0)
+    surface_hydrology_roughness: FloatProperty(name="Surface Manning Roughness", default=0.035, min=0.005, max=0.2)
+    surface_hydrology_sediment_capacity: FloatProperty(name="Surface Sediment Capacity", default=0.15, min=0.0, max=2.0)
+    surface_hydrology_erosion_mm_per_hour: FloatProperty(name="Surface Erosion (mm/hour)", default=2.0, min=0.0, max=100.0)
+    surface_hydrology_deposition_mm_per_hour: FloatProperty(name="Surface Deposition (mm/hour)", default=2.0, min=0.0, max=100.0)
+    surface_hydrology_open_boundary: BoolProperty(name="Drain at World Boundary", default=True)
     deform_mode: EnumProperty(name="Brush Mode", items=[
         ("RAISE", "Raise", "Raise terrain"),
         ("LOWER", "Lower", "Lower terrain"),

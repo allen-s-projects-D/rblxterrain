@@ -5,6 +5,7 @@ import math
 import bpy
 from mathutils import Vector
 
+from .rblxterrain.hydrology import simulate_2d_surface_hydrology
 from .rblxterrain.shaping import (
     build_heightfield_mosaic,
     apply_building_pad,
@@ -356,6 +357,53 @@ class RBLX_OT_deform_terrain_brush(bpy.types.Operator):
             return {"CANCELLED"}
 
 
+
+
+class RBLX_OT_simulate_2d_surface_hydrology(bpy.types.Operator):
+    bl_idname = "rblx_terrain.simulate_2d_surface_hydrology"
+    bl_label = "Run 2D Surface Hydrology"
+    bl_description = "Simulate rainfall runoff, overland flow and sediment exchange across selected adjacent terrain tiles"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        settings = context.scene.rblx_terrain
+        try:
+            _, mosaic = _collect_selected_tiles(context)
+            stats = simulate_2d_surface_hydrology(
+                mosaic["grid"],
+                mosaic["spacing_x"],
+                mosaic["spacing_y"],
+                rainfall_mm_per_hour=settings.surface_rainfall_mm_per_hour,
+                infiltration_mm_per_hour=settings.surface_infiltration_mm_per_hour,
+                duration_seconds=settings.surface_hydrology_duration_seconds,
+                time_step_seconds=settings.surface_hydrology_time_step_seconds,
+                manning_roughness=settings.surface_hydrology_roughness,
+                sediment_capacity=settings.surface_hydrology_sediment_capacity,
+                erosion_rate_mm_per_hour=settings.surface_hydrology_erosion_mm_per_hour,
+                deposition_rate_mm_per_hour=settings.surface_hydrology_deposition_mm_per_hour,
+                open_boundary=settings.surface_hydrology_open_boundary,
+            )
+            _write_mosaic(mosaic, "HYDROLOGY_2D")
+            active = context.active_object
+            if active is not None and active.type == "CURVE":
+                for key, value in stats.items():
+                    if isinstance(value, (int, float, bool)):
+                        active["rblxterrain_hydrology_2d_" + key] = value
+            self.report({"INFO"}, (
+                "2D runoff completed: %.3f m³ rain, %.3f m³ infiltrated, %.3f m³ outlet flow; "
+                "eroded %.6f m³ and deposited %.6f m³ sediment."
+                % (
+                    stats["water_input_m3"], stats["water_infiltrated_m3"],
+                    stats["water_outlet_m3"], stats["sediment_eroded_m3"],
+                    stats["sediment_deposited_m3"],
+                )
+            ))
+            return {"FINISHED"}
+        except (ValueError, RuntimeError, TypeError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+
 class RBLX_OT_connected_erosion(bpy.types.Operator):
     bl_idname = "rblx_terrain.connected_erosion"
     bl_label = "Run Connected Erosion"
@@ -404,6 +452,7 @@ class RBLX_OT_connected_erosion(bpy.types.Operator):
 CLASSES = (
     RBLX_OT_flatten_building_pad,
     RBLX_OT_apply_path_shaping,
+    RBLX_OT_simulate_2d_surface_hydrology,
     RBLX_OT_deform_terrain_brush,
     RBLX_OT_connected_erosion,
 )
