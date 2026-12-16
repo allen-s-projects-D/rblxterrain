@@ -2,6 +2,8 @@
 import math
 import unittest
 
+from rblxterrain.pbr import bake_pbr_texture_maps
+from rblxterrain.materials import validate_palette
 from rblxterrain.mesh_export import (
     MESH_HEADER,
     MESH_MAGIC,
@@ -86,6 +88,57 @@ class MeshExportTests(unittest.TestCase):
         self.assertEqual(len(payload), width * height * 4)
         self.assertEqual(tuple(payload[:4]), (0, 0, 30, 255))
         self.assertEqual(tuple(payload[-4:]), (30, 40, 30, 255))
+
+    def test_palette_preserves_validated_pbr_overrides(self):
+        palette = validate_palette({
+            "materials": [{
+                "name": "CustomStone",
+                "rgb": [12, 34, 56],
+                "pbr": {"roughness": 0.37, "metalness": 0.12, "normal_strength": 0.8},
+            }]
+        })
+        self.assertEqual(palette["materials"][0]["pbr"], {
+            "roughness": 0.37, "metalness": 0.12, "normal_strength": 0.8,
+        })
+
+    def test_palette_rejects_invalid_or_unknown_pbr_values(self):
+        for pbr in ({"roughness": 1.1}, {"metalness": -0.1},
+                    {"normal_strength": float("nan")}, {"specular": 0.5}):
+            with self.subTest(pbr=pbr):
+                with self.assertRaises(ValueError):
+                    validate_palette({
+                        "materials": [{"name": "CustomStone", "rgb": [12, 34, 56], "pbr": pbr}]
+                    })
+
+    def test_pbr_baker_emits_aligned_deterministic_maps_with_palette_overrides(self):
+        names = ["Grass", "Rock", "Rock", "Grass"]
+        positions = [
+            (0.0, 10.0, 0.0), (4.0, 10.0, 0.0),
+            (0.0, 10.0, 4.0), (4.0, 10.0, 4.0),
+        ]
+        overrides = {"Rock": {"roughness": 0.42, "metalness": 0.2, "normal_strength": 0.9}}
+        first = bake_pbr_texture_maps(names, 2, 2, positions, overrides)
+        self.assertEqual(first, bake_pbr_texture_maps(names, 2, 2, positions, overrides))
+        self.assertEqual(set(first), {"normal", "roughness", "metalness"})
+        for payload, width, height in first.values():
+            self.assertEqual((width, height), (2, 2))
+            self.assertEqual(len(payload), 16)
+        roughness, _, _ = first["roughness"]
+        metalness, _, _ = first["metalness"]
+        self.assertEqual(roughness[4:8], bytes((107, 107, 107, 255)))
+        self.assertEqual(metalness[4:8], bytes((51, 51, 51, 255)))
+        normal, _, _ = first["normal"]
+        self.assertTrue(any(normal[i:i + 3] != bytes((127, 127, 255))
+                            for i in range(0, len(normal), 4)))
+
+    def test_pbr_baker_rejects_invalid_world_coordinates_and_dimensions(self):
+        with self.assertRaisesRegex(ValueError, "matching material"):
+            bake_pbr_texture_maps(["Grass"], 2, 2, [(0, 0, 0)] * 4)
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            bake_pbr_texture_maps(
+                ["Grass"] * 4, 2, 2,
+                [(0, 0, 0), (1, 0, 0), (0, 0, 1), (float("inf"), 0, 1)],
+            )
 
     def test_lod_preserves_both_grid_edges_for_non_divisible_strides(self):
         lod = grid_lod_indices(8, 7, 4)

@@ -15,6 +15,7 @@ from .rblxterrain.mesh_export import (
     validate_mesh_package_budgets,
 )
 from .rblxterrain.mesh_volume import build_collision_volume, rasterize_displaced_heightfield
+from .rblxterrain.pbr import bake_pbr_texture_maps
 from .rblxterrain.caves import build_geology_features, clip_manual_cave_features
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MAX_MESH_CHUNKS
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute, create_point_color_attribute, copy_point_attribute
@@ -1313,14 +1314,15 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 if paint is not None and (paint.domain != "POINT" or paint.data_type != "FLOAT_COLOR" or len(paint.data) != len(world_positions)):
                     raise ValueError("%s has an invalid RBLX_MaterialPaint attribute" % chunk.name)
                 colors = []
+                material_names = []
                 for vertex_index in range(len(world_positions)):
                     if paint is None:
-                        rgb = fallback_rgb
+                        material_name = fallback_entry["name"]
                     else:
                         color = paint.data[vertex_index].color
                         material_name = nearest_palette_material_name(color, palette)
-                        rgb = palette_rgb[material_name]
-                    colors.append(rgb)
+                    material_names.append(material_name)
+                    colors.append(palette_rgb[material_name])
 
                 chunk_record = {
                     "id": index,
@@ -1348,6 +1350,36 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     "bytes": texture_stats["bytes"],
                     "format": "RGBA8",
                     "origin": "top-left",
+                }
+                pbr_maps = bake_pbr_texture_maps(
+                    material_names, nx, nz, world_positions,
+                    material_overrides={
+                        entry["name"]: entry.get("pbr", {})
+                        for entry in palette["materials"]
+                    },
+                )
+                pbr_records = {}
+                for map_name, (map_payload, map_width, map_height) in pbr_maps.items():
+                    map_filename = "%s_Chunk_%04d_%s.rgba" % (
+                        safe_prefix, index, map_name.title()
+                    )
+                    with open(os.path.join(self.directory, map_filename), "wb") as map_stream:
+                        map_stream.write(map_payload)
+                    total_texture_payload_bytes += len(map_payload)
+                    validate_mesh_package_budgets(
+                        total_mesh_payload_bytes, total_texture_payload_bytes
+                    )
+                    pbr_records[map_name] = {
+                        "file": map_filename,
+                        "width": map_width,
+                        "height": map_height,
+                        "bytes": len(map_payload),
+                        "format": "RGBA8",
+                        "origin": "top-left",
+                    }
+                chunk_record["pbr"] = {
+                    "normal_encoding": "Roblox tangent-space RGB; neutral=(127,127,255)",
+                    "maps": pbr_records,
                 }
                 uv_grid = [
                     (x / float(nx - 1), 1.0 - z / float(nz - 1))
@@ -1510,7 +1542,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     "collision_vertex_record_bytes": 15,
                     "triangle_record_bytes": 12,
                     "render_uv_encoding": "two little-endian float32 values per vertex, normalized 0..1",
-                    "texture_encoding": "RGBA8 top-down; one shared 256-pixel maximum atlas per chunk",
+                    "texture_encoding": "RGBA8 top-down; aligned color, normal, roughness and metalness maps, maximum 256 pixels per side",
                     "position_encoding": "little-endian float32 local XYZ",
                     "color_encoding": "sRGB uint8 RGB per vertex",
                     "triangle_encoding": "little-endian uint32 zero-based indices; front faces point toward positive Roblox Y",
@@ -1551,6 +1583,12 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     "fidelity": s.mesh_render_fidelity,
                     "cast_shadows": bool(s.mesh_cast_shadows),
                     "streaming_model_lod": "Legacy version-1 imports only; version-2 uses custom client camera-distance LOD",
+                },
+                "material_pipeline": {
+                    "model": "palette-driven procedural PBR",
+                    "maps": ["color", "normal", "roughness", "metalness"],
+                    "normal_space": "Roblox tangent-space, U=+world X and V=-world Z",
+                    "custom_palette_overrides": ["roughness", "metalness", "normal_strength"],
                 },
                 "chunk_count": len(package_chunks),
                 "chunks": package_chunks,
