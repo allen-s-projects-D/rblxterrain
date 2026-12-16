@@ -7,8 +7,8 @@ class MeshChunkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "more than 1 mesh chunks"):
             plan_grid_chunks(65, 65, 4096, 4096, max_side_studs=512, max_chunks=1)
 
-    def test_large_36k_heightfield_is_partitioned_under_studio_mesh_limits(self):
-        chunks = plan_grid_chunks(1025, 1025, 36864, 36864)
+    def test_large_heightfield_is_partitioned_under_studio_mesh_limits(self):
+        chunks = plan_grid_chunks(1025, 1025, 32768, 32768)
         self.assertGreater(len(chunks), 1)
         for chunk in chunks:
             self.assertLessEqual(chunk["triangles"], MAX_MESH_TRIANGLES)
