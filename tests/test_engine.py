@@ -4,7 +4,7 @@ import sys
 import tempfile
 import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-from rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion
+from rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion, apply_river_carving
 from rblxterrain.export import write_heightmap_png
 
 class TerrainEngineTests(unittest.TestCase):
@@ -21,6 +21,11 @@ class TerrainEngineTests(unittest.TestCase):
         grid=generate_heightfield(TerrainConfig(resolution=33))
         apply_hydraulic_erosion(grid,iterations=25)
         apply_thermal_erosion(grid,iterations=2)
+        self.assertEqual(len(grid),33)
+        self.assertTrue(all(v>=0 for row in grid for v in row))
+    def test_river_carving_preserves_shape_and_nonnegative_heights(self):
+        grid=generate_heightfield(TerrainConfig(resolution=33))
+        apply_river_carving(grid,strength=0.05,threshold_ratio=0.001)
         self.assertEqual(len(grid),33)
         self.assertTrue(all(v>=0 for row in grid for v in row))
     def test_heightmap_is_16bit_png(self):
