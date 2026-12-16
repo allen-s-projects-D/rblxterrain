@@ -493,6 +493,13 @@ def simulate_river_hydrology(grid, min_x, min_y, spacing_x, spacing_y, points,
     channel bed and excess load deposits into it.
     """
     points = _normalize_polyline(points)
+    if (len(grid) < 2 or not grid[0] or
+            any(len(row) != len(grid[0]) for row in grid)):
+        raise ValueError("River hydrology requires a rectangular heightfield of at least 2 x 2 samples")
+    spacing_x = _finite(spacing_x, "River X sample spacing")
+    spacing_y = _finite(spacing_y, "River Y sample spacing")
+    if spacing_x <= 0.0 or spacing_y <= 0.0:
+        raise ValueError("River sample spacing must be positive")
     width = _finite(width, "River width")
     discharge = _finite(discharge_m3_s, "River discharge")
     roughness = _finite(roughness, "Manning roughness")
