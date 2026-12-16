@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: MIT
+"""Blender operators and scene settings."""
+import bpy
+from bpy.props import IntProperty, FloatProperty, EnumProperty, StringProperty, BoolProperty
+from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion
+from .rblxterrain.export import write_heightmap_png
+
+class RBLXTerrainSettings(bpy.types.PropertyGroup):
+    width: FloatProperty(name="World Width (studs)", default=4096, min=64, max=65536)
+    depth: FloatProperty(name="World Depth (studs)", default=4096, min=64, max=65536)
+    height: FloatProperty(name="Vertical Range (studs)", default=900, min=1, max=16384)
+    resolution: IntProperty(name="Grid Resolution", default=257, min=17, max=1025)
+    seed: IntProperty(name="Random Seed", default=42, min=0, max=2147483647)
+    landmass: FloatProperty(name="Land Coverage", default=0.48, min=0.05, max=1.0)
+    continent_scale: FloatProperty(name="Continent Scale", default=1.25, min=0.1, max=8)
+    continent_power: FloatProperty(name="Continent Shape", default=1.7, min=0.2, max=4)
+    warp_strength: FloatProperty(name="Domain Warp", default=0.18, min=0, max=1.5)
+    macro_amplitude: FloatProperty(name="Macro Relief", default=0.42, min=0, max=1.5)
+    hills_amplitude: FloatProperty(name="Hill Relief", default=0.11, min=0, max=0.8)
+    detail_amplitude: FloatProperty(name="Surface Detail", default=0.018, min=0, max=0.2)
+    mountain_amplitude: FloatProperty(name="Mountain Height", default=0.68, min=0, max=2)
+    mountain_scale: FloatProperty(name="Ridge Scale", default=2.8, min=0.2, max=12)
+    mountain_ridge_width: FloatProperty(name="Ridge Sharpness", default=0.58, min=0.25, max=1.5)
+    range_angle: FloatProperty(name="Range Direction", default=28, min=-180, max=180)
+    range_frequency: FloatProperty(name="Range Frequency", default=2.4, min=0.2, max=10)
+    valley_strength: FloatProperty(name="Valley Definition", default=0.32, min=0, max=1)
+    plateau_strength: FloatProperty(name="Plateau Blend", default=0, min=0, max=1)
+    terrace_steps: IntProperty(name="Terrace Steps (0=off)", default=0, min=0, max=64)
+    coastal_shelf: FloatProperty(name="Coastal Shelf", default=0.12, min=0.01, max=0.5)
+    erosion_iterations: IntProperty(name="Hydraulic Droplets", default=0, min=0, max=200000)
+    erosion_rain: FloatProperty(name="Erosion Rain", default=0.035, min=0.001, max=0.2)
+    erosion_capacity: FloatProperty(name="Sediment Capacity", default=3.0, min=0.1, max=10)
+    erosion_deposition: FloatProperty(name="Deposition", default=0.3, min=0, max=1)
+    thermal_iterations: IntProperty(name="Thermal Passes", default=0, min=0, max=100)
+    thermal_talus: FloatProperty(name="Talus Threshold", default=0.035, min=0, max=0.5)
+    thermal_strength: FloatProperty(name="Thermal Strength", default=0.18, min=0, max=1)
+    edge_falloff: FloatProperty(name="Edge Falloff", default=0.10, min=0.01, max=0.8)
+    biome: EnumProperty(name="Climate Profile", items=[
+        ("TEMPERATE","Temperate","Balanced hills, forests and mountains"),
+        ("ALPINE","Alpine","Sharper high relief and broad mountain systems"),
+        ("ARID","Arid","Broad dry basins and subdued surface detail"),
+        ("TROPICAL","Tropical","Rolling humid lowlands and rugged uplands"),
+        ("VOLCANIC","Volcanic","High-contrast ridges and volcanic massifs")], default="TEMPERATE")
+    output_name: StringProperty(name="Object Name", default="RBLX_Terrain")
+    smooth_shading: BoolProperty(name="Smooth Shading", default=True)
+
+def _config(s):
+    preset = {"TEMPERATE":(1,1,1),"ALPINE":(1.22,1.15,1.0),"ARID":(0.62,0.8,0.65),
+              "TROPICAL":(0.78,1.0,1.25),"VOLCANIC":(1.35,1.2,0.8)}[s.biome]
+    return TerrainConfig(width=s.width, depth=s.depth, height=s.height, resolution=s.resolution,
+        seed=s.seed, landmass=s.landmass, continent_scale=s.continent_scale,
+        continent_power=s.continent_power, warp_strength=s.warp_strength,
+        macro_amplitude=s.macro_amplitude*preset[0], hills_amplitude=s.hills_amplitude*preset[1],
+        detail_amplitude=s.detail_amplitude*preset[2], mountain_amplitude=s.mountain_amplitude*preset[0],
+        mountain_scale=s.mountain_scale, mountain_ridge_width=s.mountain_ridge_width,
+        range_angle=s.range_angle, range_frequency=s.range_frequency, valley_strength=s.valley_strength,
+        plateau_strength=s.plateau_strength, terrace_steps=s.terrace_steps,
+        coastal_shelf=s.coastal_shelf, erosion_iterations=s.erosion_iterations,
+        erosion_rain=s.erosion_rain, erosion_capacity=s.erosion_capacity,
+        erosion_deposition=s.erosion_deposition, thermal_iterations=s.thermal_iterations,
+        thermal_talus=s.thermal_talus, thermal_strength=s.thermal_strength, edge_falloff=s.edge_falloff)
+
+class RBLX_OT_generate(bpy.types.Operator):
+    bl_idname = "rblx_terrain.generate"
+    bl_label = "Generate Terrain"
+    bl_description = "Generate a deterministic terrain mesh from the current settings"
+    bl_options = {"REGISTER", "UNDO"}
+    def execute(self, context):
+        s = context.scene.rblx_terrain
+        n = s.resolution + (1 if s.resolution % 2 == 0 else 0)
+        if n*n > 600000:
+            self.report({"ERROR"}, "Resolution exceeds the safe 600k-vertex preview budget")
+            return {"CANCELLED"}
+        cfg = _config(s)
+        grid = generate_heightfield(cfg)
+        if s.erosion_iterations:
+            apply_hydraulic_erosion(grid, s.erosion_iterations, s.erosion_rain,
+                                    s.erosion_capacity, s.erosion_deposition, s.seed)
+        if s.thermal_iterations:
+            apply_thermal_erosion(grid, s.thermal_iterations, s.thermal_talus, s.thermal_strength)
+        n = len(grid)
+        verts = []
+        faces = []
+        for y,row in enumerate(grid):
+            py = (y/(n-1)-0.5)*s.depth
+            for x,value in enumerate(row):
+                px = (x/(n-1)-0.5)*s.width
+                verts.append((px, py, value*s.height))
+        for y in range(n-1):
+            base = y*n
+            for x in range(n-1):
+                a=base+x
+                faces.append((a,a+1,a+n+1,a+n))
+        mesh = bpy.data.meshes.new(s.output_name+"_Mesh")
+        mesh.from_pydata(verts, [], faces)
+        mesh.update()
+        obj = bpy.data.objects.new(s.output_name, mesh)
+        context.collection.objects.link(obj)
+        if s.smooth_shading:
+            for poly in mesh.polygons: poly.use_smooth = True
+        obj["rblxterrain_version"] = "0.1.0"
+        obj["rblxterrain_seed"] = s.seed
+        obj["rblxterrain_width_studs"] = s.width
+        obj["rblxterrain_depth_studs"] = s.depth
+        obj["rblxterrain_height_studs"] = s.height
+        obj["rblxterrain_resolution"] = n
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
+        self.report({"INFO"}, "Generated %s x %s terrain grid" % (n,n))
+        return {"FINISHED"}
+
+class RBLX_OT_export_heightmap(bpy.types.Operator):
+    bl_idname = "rblx_terrain.export_heightmap"
+    bl_label = "Export 16-bit Heightmap"
+    bl_description = "Export a 16-bit grayscale PNG heightmap"
+    bl_options = {"REGISTER"}
+    filepath: StringProperty(subtype="FILE_PATH")
+    def invoke(self, context, event):
+        self.filepath = bpy.path.abspath("//terrain_heightmap.png")
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+    def execute(self, context):
+        s = context.scene.rblx_terrain
+        cfg = _config(s)
+        grid = generate_heightfield(cfg)
+        if s.erosion_iterations:
+            apply_hydraulic_erosion(grid,s.erosion_iterations,s.erosion_rain,s.erosion_capacity,s.erosion_deposition,s.seed)
+        if s.thermal_iterations:
+            apply_thermal_erosion(grid,s.thermal_iterations,s.thermal_talus,s.thermal_strength)
+        try:
+            write_heightmap_png(self.filepath,grid)
+        except (OSError,ValueError) as exc:
+            self.report({"ERROR"},str(exc))
+            return {"CANCELLED"}
+        self.report({"INFO"},"16-bit heightmap exported")
+        return {"FINISHED"}
+
+CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap)
