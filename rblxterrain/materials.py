@@ -101,3 +101,44 @@ def classify_material_grid(height_grid, slope_grid, palette):
             out_row.append(name if name in available else fallback)
         result.append(out_row)
     return result
+
+
+def srgb_channel_to_linear(value):
+    """Convert an 8-bit or normalized sRGB channel to linear scene color."""
+    value = float(value)
+    if value > 1.0:
+        value /= 255.0
+    value = max(0.0, min(1.0, value))
+    if value <= 0.04045:
+        return value / 12.92
+    return ((value + 0.055) / 1.055) ** 2.4
+
+def linear_channel_to_srgb(value):
+    """Convert a linear scene color channel to normalized sRGB."""
+    value = max(0.0, min(1.0, float(value)))
+    if value <= 0.0031308:
+        return value * 12.92
+    return 1.055 * (value ** (1.0 / 2.4)) - 0.055
+
+def palette_color_linear(entry):
+    return tuple(srgb_channel_to_linear(channel) for channel in entry["rgb"])
+
+def nearest_palette_material_name(linear_rgba, palette):
+    """Quantize a painted linear color to the nearest exact palette RGB key."""
+    srgb = tuple(int(round(linear_channel_to_srgb(channel) * 255.0)) for channel in linear_rgba[:3])
+    best_name, best_distance = None, None
+    for entry in palette["materials"]:
+        rgb = entry["rgb"]
+        distance = sum((srgb[i] - int(rgb[i])) ** 2 for i in range(3))
+        if best_distance is None or distance < best_distance:
+            best_name, best_distance = entry["name"], distance
+    if best_name is None:
+        raise ValueError("Cannot quantize paint without a material palette")
+    return best_name
+
+def paint_color_grid_to_material_names(color_grid, palette):
+    """Convert a row-major Blender linear color attribute grid to hard palette keys."""
+    result = []
+    for row in color_grid:
+        result.append([nearest_palette_material_name(color, palette) for color in row])
+    return result
