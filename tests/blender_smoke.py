@@ -22,11 +22,14 @@ try:
     settings.erosion_iterations = 0
     settings.thermal_iterations = 0
     settings.river_strength = 0.0
+    settings.origin_x = 128.0
+    settings.origin_y = -256.0
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
     obj = bpy.context.view_layer.objects.active
     assert obj is not None and obj.type == "MESH"
     assert len(obj.data.vertices) == 33 * 33
+    assert obj.location.x == 128.0 and obj.location.y == -256.0
     assert obj.data.attributes.get("RBLX_Elevation") is not None
     assert obj.data.attributes.get("RBLX_Slope") is not None
     print("RBLX Terrain Studio Blender smoke test passed:", bpy.app.version_string)
