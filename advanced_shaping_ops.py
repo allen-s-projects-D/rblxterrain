@@ -73,16 +73,22 @@ def _collect_selected_tiles(context):
         sea_level = float(obj.get("rblxterrain_sea_level_y_studs", float("nan")))
         world_span = float(obj.get("rblxterrain_world_span_studs", float("nan")))
         seed = int(obj.get("rblxterrain_seed", -1))
+        field_signature = str(obj.get("rblxterrain_field_signature", ""))
         if (not all(math.isfinite(value) for value in
                     (width, depth, origin_x, origin_y, height_scale, sea_level, world_span)) or
                 width <= 0.0 or depth <= 0.0 or height_scale <= 0.0 or world_span <= 0.0 or seed < 0):
             raise ValueError("%s has invalid world dimensions, origin or terrain metadata" % obj.name)
-        metadata = (seed, world_span, height_scale, sea_level)
+        if not field_signature:
+            raise ValueError(
+                "%s predates the shared terrain-field signature. Regenerate this tile with RBLX Terrain Studio 0.6.0."
+                % obj.name
+            )
+        metadata = (seed, world_span, height_scale, sea_level, field_signature)
         if shared_metadata is None:
             shared_metadata = metadata
-        elif (metadata[0] != shared_metadata[0] or
+        elif (metadata[0] != shared_metadata[0] or metadata[4] != shared_metadata[4] or
               any(abs(metadata[index] - shared_metadata[index]) > 1.0e-4 for index in (1, 2, 3))):
-            raise ValueError("Selected tiles must share the same seed, world envelope, elevation range and sea level")
+            raise ValueError("Selected tiles must share the same terrain generation settings, seed, world envelope, elevation range and sea level")
         if (not _is_identity(obj.rotation_euler.x) or
                 not _is_identity(obj.rotation_euler.y) or
                 not _is_identity(obj.rotation_euler.z) or
@@ -113,6 +119,7 @@ def _collect_selected_tiles(context):
     mosaic["world_span"] = shared_metadata[1]
     mosaic["height_scale"] = shared_metadata[2]
     mosaic["sea_level"] = shared_metadata[3]
+    mosaic["field_signature"] = shared_metadata[4]
     return tiles, mosaic
 
 
@@ -139,11 +146,14 @@ def _write_mosaic(mosaic, operation):
         obj.data.update()
         obj["rblxterrain_last_shaping_operation"] = str(operation)
         obj["rblxterrain_shaping_revision"] = int(obj.get("rblxterrain_shaping_revision", 0)) + 1
+        obj["rblxterrain_shaping_revision"] = int(obj.get("rblxterrain_shaping_revision", 0)) + 1
     return sum(mapping["samples_x"] * mapping["samples_z"] for mapping in mosaic["tiles"])
 
 
 def _curve_polyline_world(curve):
-    """Sample Blender Bézier or Poly spline centerlines in world X/Y coordinates."""
+    """Sample one Blender Bézier or Poly spline in world X/Y coordinates."""
+    if len(curve.data.splines) != 1:
+        raise ValueError("Apply one road or river spline at a time; separate splines are independent paths")
     points = []
     for spline in curve.data.splines:
         if spline.type == "BEZIER":
