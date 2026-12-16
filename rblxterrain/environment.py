@@ -214,14 +214,163 @@ def _collision_filter(candidates, margin_studs):
     return survivors, rejected
 
 
-def _ecological_snapshot(candidates, enabled, simulation_years):
+
+_BIOME_MOISTURE = {
+    1: 0.48, 2: 0.56, 3: 0.88, 4: 0.15, 5: 0.82,
+    6: 0.42, 7: 0.24, 8: 0.18, 9: 0.08,
+}
+_BIOME_FIRE_RISK = {
+    1: 0.42, 2: 0.58, 3: 0.30, 4: 0.68, 5: 0.18,
+    6: 0.24, 7: 0.34, 8: 0.52, 9: 0.0,
+}
+_ASSET_MOISTURE_PREFERENCE = {
+    "tree_deciduous": 0.62, "tree_pine": 0.38, "tree_tropical": 0.78,
+    "tree_willow": 0.92, "tree_dead": 0.25,
+    "vegetation_bush": 0.55, "vegetation_fern": 0.82,
+    "vegetation_reeds": 0.95, "vegetation_grass": 0.42,
+    "vegetation_cactus": 0.14, "vegetation_tropical": 0.78,
+    "vegetation_alpine": 0.34, "vegetation_volcanic": 0.18,
+}
+_ASSET_FIRE_TOLERANCE = {
+    "tree_deciduous": 0.24, "tree_pine": 0.42, "tree_tropical": 0.30,
+    "tree_willow": 0.16, "tree_dead": 0.88,
+    "vegetation_bush": 0.34, "vegetation_fern": 0.12,
+    "vegetation_reeds": 0.20, "vegetation_grass": 0.58,
+    "vegetation_cactus": 0.88, "vegetation_tropical": 0.30,
+    "vegetation_alpine": 0.36, "vegetation_volcanic": 0.82,
+}
+
+
+def _ecological_climate(item, seasonal_variability):
+    moisture = max(0.0, min(1.0, float(item.get("_water_availability", 0.5))))
+    nutrient = max(0.0, min(1.0, float(item.get("_soil_nutrient", 0.65))))
+    preference = _ASSET_MOISTURE_PREFERENCE.get(item["asset_key"], 0.5)
+    moisture_fit = max(0.12, 1.0 - abs(moisture - preference) * 0.92)
+    drought_stress = max(0.0, preference - moisture) * float(seasonal_variability)
+    nutrient_fit = 0.48 + nutrient * 0.52
+    return moisture, nutrient, moisture_fit, nutrient_fit, drought_stress
+
+
+def _generate_seed_dispersal_candidates(
+    parents, height_grid, slope_grid, biome_grid, origin_x, origin_z,
+    sample_width, sample_depth, vertical_range, sea_level_y, seed,
+    water_below, minimum_scale, maximum_scale, ecology_years,
+    soil_fertility, seasonal_variability, dispersal_distance,
+    dispersal_probability, maximum_seedlings, work_bounds,
+):
+    """Generate deterministic new tree cohorts around mature viable parent trees."""
+    if maximum_seedlings <= 0 or dispersal_probability <= 0.0:
+        return []
+    work_min_x, work_max_x, work_min_z, work_max_z = work_bounds
+    result, occupied = [], set()
+    for parent in parents:
+        maturity = float(ASSET_CATALOG[parent["asset_key"]].get("maturity_years", 40.0))
+        if float(parent.get("_age_years", 0)) < maturity * 0.62:
+            continue
+        parent_x, _, parent_z = parent["position"]
+        cell_x, cell_z = parent["_cell_x"], parent["_cell_z"]
+        local_nutrient = float(parent.get("_soil_nutrient", soil_fertility))
+        for attempt in range(2):
+            salt = 1401 + attempt * 17
+            if _random01(cell_x, cell_z, seed, salt) >= dispersal_probability:
+                continue
+            angle = _random01(cell_x, cell_z, seed, salt + 1) * math.tau
+            distance = 8.0 + _random01(cell_x, cell_z, seed, salt + 2) * max(0.0, dispersal_distance - 8.0)
+            world_x = parent_x + math.cos(angle) * distance
+            world_z = parent_z + math.sin(angle) * distance
+            if not (work_min_x <= world_x < work_max_x and work_min_z <= world_z < work_max_z):
+                continue
+            cell_key = (math.floor(world_x / 12.0), math.floor(world_z / 12.0))
+            if cell_key in occupied:
+                continue
+            occupied.add(cell_key)
+            biome_id = int(_nearest_grid(
+                biome_grid, world_x, world_z, origin_x, origin_z, sample_width, sample_depth
+            ))
+            options = _TREE_ASSETS.get(biome_id, ())
+            if not options:
+                continue
+            height_value = _sample_grid(
+                height_grid, world_x, world_z, origin_x, origin_z, sample_width, sample_depth
+            )
+            if height_value <= water_below:
+                continue
+            slope = _sample_grid(
+                slope_grid, world_x, world_z, origin_x, origin_z, sample_width, sample_depth
+            )
+            normal = _normal_at(
+                height_grid, world_x, world_z, origin_x, origin_z,
+                sample_width, sample_depth, vertical_range,
+            )
+            gradient = math.sqrt((normal[0] / normal[1]) ** 2 + (normal[2] / normal[1]) ** 2)
+            normalized_slope = math.atan(gradient) / (math.pi * 0.5)
+            suitability = _suitability("tree", biome_id, normalized_slope)
+            if suitability < 0.16:
+                continue
+            if _random01(cell_x, cell_z, seed, salt + 3) > suitability:
+                continue
+            asset_key = _weighted_asset(options, _random01(cell_x, cell_z, seed, salt + 4))
+            if asset_key not in ASSET_CATALOG:
+                continue
+            local_soil = max(0.0, min(1.0, local_nutrient * (
+                0.78 + 0.22 * _random01(cell_x, cell_z, seed, salt + 5)
+            )))
+            moisture = _BIOME_MOISTURE.get(biome_id, 0.5)
+            moisture = max(0.0, min(1.0, moisture + (
+                _cluster_noise(world_x, world_z, seed, salt + 6) - 0.5
+            ) * 0.16))
+            if moisture < 0.08 and asset_key not in ("tree_pine", "tree_dead"):
+                continue
+            scale = minimum_scale + (maximum_scale - minimum_scale) * _random01(
+                cell_x, cell_z, seed, salt + 7
+            )
+            seed_age = int(math.floor(
+                _random01(cell_x, cell_z, seed, salt + 8) * min(5, ecology_years + 1)
+            ))
+            radius = ASSET_CATALOG[asset_key]["collision_radius_studs"] * scale
+            result.append({
+                "_priority": _hash32(cell_x, cell_z, seed, salt + 9),
+                "_cell_x": cell_x, "_cell_z": cell_z, "_seed": seed,
+                "_base_scale": scale, "_age_years": seed_age,
+                "_quality": max(0.05, min(1.0, suitability * local_soil)),
+                "_soil_nutrient": local_soil,
+                "_water_availability": moisture,
+                "_fire_risk": _BIOME_FIRE_RISK.get(biome_id, 0.3),
+                "_seedling": True,
+                "id": "seed:%s:%d" % (parent["id"], attempt),
+                "category": "tree", "asset_key": asset_key,
+                "position": [
+                    round(world_x, 4),
+                    round(sea_level_y + height_value * vertical_range, 4),
+                    round(world_z, 4),
+                ],
+                "normal": [round(value, 7) for value in normal],
+                "yaw_radians": round(_random01(cell_x, cell_z, seed, salt + 10) * math.tau, 7),
+                "scale": round(scale, 5),
+                "collision_radius_studs": round(radius, 4),
+                "biome_id": biome_id, "biome": BIOME_NAMES.get(biome_id, "UNKNOWN"),
+                "surface_slope": round(normalized_slope, 6),
+                "ecology": {"age_years": seed_age, "growth": 0.0, "health": 0.5,
+                            "biomass": 0.0, "shade": 0.0},
+            })
+            if len(result) >= maximum_seedlings:
+                return result
+    return result
+
+def _ecological_snapshot(
+    candidates, enabled, simulation_years,
+    seasonal_climate_variability=0.35, fire_return_interval_years=60.0,
+):
     """Apply age-cohort growth, tree competition, shade and vegetation mortality."""
     if not enabled:
         for item in candidates:
             item["ecology"] = {
                 "age_years": 0, "growth": 1.0, "health": 1.0,
                 "biomass": 1.0 if item["category"] == "tree" else 0.0,
-                "shade": 0.0,
+                "shade": 0.0, "soil_nutrient": item.get("_soil_nutrient", 0.65),
+                "water_availability": item.get("_water_availability", 0.5),
+                "drought_stress": 0.0, "fire_event": False,
+                "seedling": bool(item.get("_seedling", False)),
             }
             item["scale"] = round(item["_base_scale"], 5)
         return candidates, 0
@@ -233,6 +382,22 @@ def _ecological_snapshot(candidates, enabled, simulation_years):
         age = item["_age_years"]
         maturity = ASSET_CATALOG[item["asset_key"]].get("maturity_years", 40.0)
         growth = 1.0 - math.exp(-float(age) / float(maturity))
+        moisture, nutrient, moisture_fit, nutrient_fit, drought_stress = _ecological_climate(
+            item, seasonal_climate_variability
+        )
+        fire_risk = max(0.0, min(1.0, float(item.get("_fire_risk", 0.3))))
+        fire_probability = (
+            0.0 if fire_return_interval_years <= 0.0 else
+            1.0 - math.exp(
+                -float(age) * fire_risk * (0.35 + seasonal_climate_variability * 0.65) /
+                float(fire_return_interval_years)
+            )
+        )
+        fire_event = _random01(item["_cell_x"], item["_cell_z"], item["_seed"], 1801) < fire_probability
+        fire_tolerance = _ASSET_FIRE_TOLERANCE.get(item["asset_key"], 0.25)
+        if fire_event and _random01(item["_cell_x"], item["_cell_z"], item["_seed"], 1802) > fire_tolerance:
+            rejected += 1
+            continue
         competition = 0.0
         x, _, z = item["position"]
         bx, bz = math.floor(x / _ECOLOGY_BUCKET_STUDS), math.floor(z / _ECOLOGY_BUCKET_STUDS)
@@ -248,15 +413,23 @@ def _ecological_snapshot(candidates, enabled, simulation_years):
                         other_growth = 1.0 - math.exp(-float(other["_age_years"]) / float(other_maturity))
                         competition += other_growth * max(0.0, 1.0 - distance / _ECOLOGY_INFLUENCE_STUDS) * 0.55
         competition = min(1.0, competition)
-        growth *= 1.0 - 0.34 * competition
-        health = max(0.18, min(1.0, item["_quality"] * (1.0 - 0.18 * competition)))
-        mortality = max(0.0, competition - 0.72) * 0.48
+        growth *= (1.0 - 0.34 * competition) * nutrient_fit * moisture_fit * (1.0 - 0.28 * drought_stress)
+        fire_damage = 0.58 if fire_event else 1.0
+        health = max(0.08, min(1.0, item["_quality"] * nutrient_fit * moisture_fit *
+                                (1.0 - 0.42 * drought_stress) * fire_damage *
+                                (1.0 - 0.18 * competition)))
+        mortality = min(0.88, max(0.0, competition - 0.72) * 0.48 +
+                        drought_stress * 0.20 + (0.12 if fire_event else 0.0))
         if _random01(item["_cell_x"], item["_cell_z"], item["_seed"], 919) < mortality:
             rejected += 1
             continue
         item["ecology"] = {"age_years": age, "growth": round(growth, 5),
                            "health": round(health, 5), "biomass": round(growth * health, 5),
-                           "shade": 0.0}
+                           "shade": 0.0, "soil_nutrient": round(nutrient, 5),
+                           "water_availability": round(moisture, 5),
+                           "drought_stress": round(drought_stress, 5),
+                           "fire_event": bool(fire_event),
+                           "seedling": bool(item.get("_seedling", False))}
         item["scale"] = round(item["_base_scale"] * (0.58 + 0.42 * growth), 5)
         surviving_trees.append(item)
 
@@ -273,6 +446,20 @@ def _ecological_snapshot(candidates, enabled, simulation_years):
             continue
         maturity = ASSET_CATALOG[item["asset_key"]].get("maturity_years", 5.0)
         growth = 1.0 - math.exp(-float(item["_age_years"]) / float(maturity))
+        moisture, nutrient, moisture_fit, nutrient_fit, drought_stress = _ecological_climate(
+            item, seasonal_climate_variability
+        )
+        fire_risk = max(0.0, min(1.0, float(item.get("_fire_risk", 0.3))))
+        fire_probability = (
+            0.0 if fire_return_interval_years <= 0.0 else
+            1.0 - math.exp(-float(item["_age_years"]) * fire_risk /
+                           float(fire_return_interval_years))
+        )
+        fire_event = _random01(item["_cell_x"], item["_cell_z"], item["_seed"], 2801) < fire_probability
+        fire_tolerance = _ASSET_FIRE_TOLERANCE.get(item["asset_key"], 0.25)
+        if fire_event and _random01(item["_cell_x"], item["_cell_z"], item["_seed"], 2802) > fire_tolerance:
+            rejected += 1
+            continue
         shade = 0.0
         x, _, z = item["position"]
         bx, bz = math.floor(x / _ECOLOGY_BUCKET_STUDS), math.floor(z / _ECOLOGY_BUCKET_STUDS)
@@ -289,11 +476,18 @@ def _ecological_snapshot(candidates, enabled, simulation_years):
         if shade_factor < 0.16:
             rejected += 1
             continue
-        health = max(0.18, min(1.0, item["_quality"] * (0.72 + 0.28 * shade_factor)))
-        growth *= shade_factor
+        fire_damage = 0.58 if fire_event else 1.0
+        health = max(0.08, min(1.0, item["_quality"] * nutrient_fit * moisture_fit *
+                                (0.72 + 0.28 * shade_factor) * (1.0 - 0.42 * drought_stress) *
+                                fire_damage))
+        growth *= shade_factor * nutrient_fit * moisture_fit * (1.0 - 0.28 * drought_stress)
         item["ecology"] = {"age_years": item["_age_years"], "growth": round(growth, 5),
                            "health": round(health, 5), "biomass": round(growth * health, 5),
-                           "shade": round(shade, 5)}
+                           "shade": round(shade, 5), "soil_nutrient": round(nutrient, 5),
+                           "water_availability": round(moisture, 5),
+                           "drought_stress": round(drought_stress, 5),
+                           "fire_event": bool(fire_event),
+                           "seedling": bool(item.get("_seedling", False))}
         item["scale"] = round(item["_base_scale"] * (0.62 + 0.38 * growth), 5)
         output.append(item)
     return output, rejected
@@ -309,6 +503,10 @@ def build_environment_manifest(
     water_below=0.015, collision_enabled=True, collision_margin_studs=1.0,
     ecology_enabled=True, ecology_years=30, lod_enabled=True,
     interaction_buffer_studs=ENVIRONMENT_INTERACTION_BUFFER_STUDS,
+    soil_fertility=0.68, seasonal_climate_variability=0.35,
+    fire_return_interval_years=60, seed_dispersal_enabled=True,
+    seed_dispersal_probability=0.32, seed_dispersal_distance_studs=48.0,
+    max_seedlings_per_tile=5000,
 ):
     """Build a tile manifest after resolving interactions in a world-space halo.
 
@@ -351,6 +549,24 @@ def build_environment_manifest(
     ecology_years = int(ecology_years)
     if not 0 <= ecology_years <= 300:
         raise ValueError("Ecological simulation years must be from 0 to 300")
+    soil_fertility = _finite(soil_fertility, "Soil fertility")
+    seasonal_climate_variability = _finite(seasonal_climate_variability, "Seasonal climate variability")
+    fire_return_interval_years = _finite(fire_return_interval_years, "Fire return interval")
+    seed_dispersal_probability = _finite(seed_dispersal_probability, "Seed dispersal probability")
+    seed_dispersal_distance_studs = _finite(seed_dispersal_distance_studs, "Seed dispersal distance")
+    max_seedlings_per_tile = int(max_seedlings_per_tile)
+    if not 0.0 <= soil_fertility <= 1.0:
+        raise ValueError("Soil fertility must be between 0 and 1")
+    if not 0.0 <= seasonal_climate_variability <= 1.0:
+        raise ValueError("Seasonal climate variability must be between 0 and 1")
+    if not 0.0 <= fire_return_interval_years <= 1000.0:
+        raise ValueError("Fire return interval must be from 0 to 1000 years (0 disables fire)")
+    if not 0.0 <= seed_dispersal_probability <= 1.0:
+        raise ValueError("Seed dispersal probability must be between 0 and 1")
+    if not 8.0 <= seed_dispersal_distance_studs <= 64.0:
+        raise ValueError("Seed dispersal distance must be from 8 to 64 studs")
+    if not 0 <= max_seedlings_per_tile <= 10000:
+        raise ValueError("Maximum new seedling candidates must be from 0 to 10,000")
     water_below, seed = _finite(water_below, "Water threshold"), int(seed)
 
     supplied = {
@@ -422,6 +638,14 @@ def build_environment_manifest(
                     "_priority": _hash32(cell_x, cell_z, seed, salt + 7),
                     "_cell_x": cell_x, "_cell_z": cell_z, "_seed": seed,
                     "_base_scale": scale, "_age_years": age, "_quality": quality,
+                    "_soil_nutrient": max(0.0, min(1.0, soil_fertility * (
+                        0.72 + 0.28 * _random01(cell_x, cell_z, seed, salt + 21)
+                    ))),
+                    "_water_availability": max(0.0, min(1.0, _BIOME_MOISTURE.get(
+                        biome_id, 0.5
+                    ) + (_cluster_noise(world_x, world_z, seed, salt + 22) - 0.5) * 0.16)),
+                    "_fire_risk": _BIOME_FIRE_RISK.get(biome_id, 0.3),
+                    "_seedling": False,
                     "id": "%s:%d:%d" % (category, cell_x, cell_z),
                     "category": category, "asset_key": asset_key,
                     "position": [round(world_x, 4), round(sea_level_y + height_value * vertical_range, 4), round(world_z, 4)],
@@ -434,13 +658,28 @@ def build_environment_manifest(
                                 "biomass": 0.0, "shade": 0.0},
                 })
 
+    seedling_candidates = []
+    if ecology_enabled and seed_dispersal_enabled and max_seedlings_per_tile > 0:
+        seedling_candidates = _generate_seed_dispersal_candidates(
+            [item for item in emitted if item["category"] == "tree"],
+            height_grid, slope_grid, biome_grid, origin_x, origin_z,
+            sample_width, sample_depth, vertical_range, sea_level_y, seed,
+            water_below, minimum_scale, maximum_scale, ecology_years,
+            soil_fertility, seasonal_climate_variability,
+            seed_dispersal_distance_studs, seed_dispersal_probability,
+            max_seedlings_per_tile,
+            (work_min_x, work_max_x, work_min_z, work_max_z),
+        )
+        emitted.extend(seedling_candidates)
     candidate_count = len(emitted)
     if collision_enabled:
         collision_survivors, collision_rejected = _collision_filter(emitted, collision_margin)
     else:
         collision_survivors, collision_rejected = emitted, 0
     eco_survivors, ecology_rejected = _ecological_snapshot(
-        collision_survivors, bool(ecology_enabled), ecology_years
+        collision_survivors, bool(ecology_enabled), ecology_years,
+        seasonal_climate_variability=seasonal_climate_variability,
+        fire_return_interval_years=fire_return_interval_years,
     )
     tile_candidates = []
     for candidate in eco_survivors:
@@ -482,7 +721,14 @@ def build_environment_manifest(
             "ecology": {
                 "enabled": bool(ecology_enabled),
                 "simulation_years": ecology_years if ecology_enabled else 0,
-                "model": "seeded age cohorts, logistic growth, tree competition and canopy shade",
+                "model": "seeded age cohorts, nutrient/moisture stress, seasonal drought, stochastic fire disturbance, competition, canopy shade and local seed dispersal",
+                "soil_fertility": soil_fertility,
+                "seasonal_climate_variability": seasonal_climate_variability,
+                "fire_return_interval_years": fire_return_interval_years,
+                "seed_dispersal_enabled": bool(seed_dispersal_enabled),
+                "seed_dispersal_probability": seed_dispersal_probability,
+                "seed_dispersal_distance_studs": seed_dispersal_distance_studs,
+                "seedling_candidates_generated": len(seedling_candidates),
                 "rejected_candidates": ecology_rejected,
             },
             "lod": {"enabled": bool(lod_enabled), "model_level_of_detail": "SLIM",

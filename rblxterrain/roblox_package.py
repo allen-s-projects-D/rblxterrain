@@ -272,6 +272,12 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                         environment_collision_enabled=True,
                         environment_collision_margin_studs=1.0,
                         environment_ecology_enabled=True, environment_ecology_years=30,
+                        environment_soil_fertility=0.68, environment_seasonal_variability=0.35,
+                        environment_fire_return_interval=60.0,
+                        environment_seed_dispersal_enabled=True,
+                        environment_seed_dispersal_probability=0.32,
+                        environment_seed_dispersal_distance=48.0,
+                        environment_max_seedlings=5000,
                         environment_lod_enabled=True):
     """Generate a tiled, fixed-scale, 4-stud-per-pixel Roblox import package.
 
@@ -454,6 +460,13 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                     collision_margin_studs=environment_collision_margin_studs,
                     ecology_enabled=environment_ecology_enabled,
                     ecology_years=environment_ecology_years,
+                    soil_fertility=environment_soil_fertility,
+                    seasonal_climate_variability=environment_seasonal_variability,
+                    fire_return_interval_years=environment_fire_return_interval,
+                    seed_dispersal_enabled=environment_seed_dispersal_enabled,
+                    seed_dispersal_probability=environment_seed_dispersal_probability,
+                    seed_dispersal_distance_studs=environment_seed_dispersal_distance,
+                    max_seedlings_per_tile=environment_max_seedlings,
                     lod_enabled=environment_lod_enabled,
                     interaction_buffer_studs=64.0,
                 )

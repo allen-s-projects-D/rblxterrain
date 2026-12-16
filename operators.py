@@ -176,6 +176,13 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     environment_collision_margin_studs: FloatProperty(name="Collision Clearance (studs)", default=1.0, min=0.0, max=8.0)
     environment_ecology_enabled: BoolProperty(name="Simulate Ecological Growth", default=True)
     environment_ecology_years: IntProperty(name="Ecological Age (years)", default=30, min=0, max=300)
+    environment_soil_fertility: FloatProperty(name="Soil Fertility", default=0.68, min=0.0, max=1.0)
+    environment_seasonal_variability: FloatProperty(name="Seasonal Climate Variability", default=0.35, min=0.0, max=1.0)
+    environment_fire_return_interval: FloatProperty(name="Fire Return Interval (years, 0 = disabled)", default=60.0, min=0.0, max=1000.0)
+    environment_seed_dispersal_enabled: BoolProperty(name="Enable Seed Dispersal", default=True)
+    environment_seed_dispersal_probability: FloatProperty(name="Seed Dispersal Probability", default=0.32, min=0.0, max=1.0)
+    environment_seed_dispersal_distance: FloatProperty(name="Seed Dispersal Distance (studs)", default=48.0, min=8.0, max=64.0)
+    environment_max_seedlings: IntProperty(name="Maximum New Seedlings per Tile", default=5000, min=0, max=10000)
     environment_lod_enabled: BoolProperty(name="Use Roblox Model LOD", default=True)
     mesh_lod_enabled: BoolProperty(name="Export three mesh LOD tiers", default=True)
     mesh_collision_enabled: BoolProperty(name="Export watertight volumetric collision", default=True)
@@ -1033,6 +1040,13 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     environment_collision_margin_studs=s.environment_collision_margin_studs,
                     environment_ecology_enabled=s.environment_ecology_enabled,
                     environment_ecology_years=s.environment_ecology_years,
+                    environment_soil_fertility=s.environment_soil_fertility,
+                    environment_seasonal_variability=s.environment_seasonal_variability,
+                    environment_fire_return_interval=s.environment_fire_return_interval,
+                    environment_seed_dispersal_enabled=s.environment_seed_dispersal_enabled,
+                    environment_seed_dispersal_probability=s.environment_seed_dispersal_probability,
+                    environment_seed_dispersal_distance=s.environment_seed_dispersal_distance,
+                    environment_max_seedlings=s.environment_max_seedlings,
                     environment_lod_enabled=s.environment_lod_enabled,
                 )
                 s.package_directory = self.directory

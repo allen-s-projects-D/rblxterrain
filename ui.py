@@ -68,8 +68,17 @@ class RBLX_PT_terrain(bpy.types.Panel):
         col.prop(s,"environment_collision_margin_studs")
         col.separator(); col.prop(s,"environment_ecology_enabled")
         col.prop(s,"environment_ecology_years")
+        ecology=col.column(align=True); ecology.enabled=s.environment_ecology_enabled
+        ecology.prop(s,"environment_soil_fertility")
+        ecology.prop(s,"environment_seasonal_variability")
+        ecology.prop(s,"environment_fire_return_interval")
+        ecology.prop(s,"environment_seed_dispersal_enabled")
+        dispersal=ecology.column(align=True); dispersal.enabled=s.environment_seed_dispersal_enabled
+        dispersal.prop(s,"environment_seed_dispersal_probability")
+        dispersal.prop(s,"environment_seed_dispersal_distance")
+        dispersal.prop(s,"environment_max_seedlings")
         col.separator(); col.prop(s,"environment_lod_enabled")
-        box.label(text="Export resolves collisions and growth in an 80-stud world halo; Studio can generate starter assets and enable native Roblox Model LOD.",icon="INFO")
+        box.label(text="Export resolves collisions, climate stress, fire disturbance, canopy competition and limited seed dispersal in a shared world halo; Studio can generate replaceable reference assets and enable native Roblox Model LOD.",icon="INFO")
         box=layout.box(); box.label(text="Site Shaping & Curves",icon="CURVE_BEZCURVE")
         box.label(text="Select all adjoining unchunked terrain tiles; place the cursor at the pad center.")
         row=box.row(align=True); row.prop(s,"pad_width_studs"); row.prop(s,"pad_depth_studs")
