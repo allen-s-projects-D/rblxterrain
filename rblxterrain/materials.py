@@ -137,8 +137,29 @@ def nearest_palette_material_name(linear_rgba, palette):
     return best_name
 
 def paint_color_grid_to_material_names(color_grid, palette):
-    """Convert a row-major Blender linear color attribute grid to hard palette keys."""
-    result = []
-    for row in color_grid:
-        result.append([nearest_palette_material_name(color, palette) for color in row])
-    return result
+    """Convert Blender linear RGBA paint data to nearest exact palette keys."""
+    try:
+        import numpy as np
+        colors = np.asarray(color_grid, dtype=np.float32)
+        if colors.ndim != 3 or colors.shape[2] < 3:
+            raise ValueError("Paint color grid must have shape (height, width, 3+)")
+        entries = palette["materials"]
+        palette_rgb = np.asarray([palette_color_linear(entry) for entry in entries], dtype=np.float32)
+        names = np.asarray([entry["name"] for entry in entries], dtype=object)
+        height, width = colors.shape[:2]
+        result = np.empty((height, width), dtype=object)
+        # Bound scratch arrays to a few dozen MiB even for multi-million-pixel maps.
+        batch_rows = max(1, min(64, 262144 // max(1, width)))
+        for start in range(0, height, batch_rows):
+            end = min(height, start + batch_rows)
+            chunk = colors[start:end, :, :3]
+            difference = chunk[:, :, None, :] - palette_rgb[None, None, :, :]
+            distance = np.sum(difference * difference, axis=3)
+            nearest = np.argmin(distance, axis=2)
+            result[start:end, :] = names[nearest]
+        return result
+    except ImportError:
+        result = []
+        for row in color_grid:
+            result.append([nearest_palette_material_name(color, palette) for color in row])
+        return result
