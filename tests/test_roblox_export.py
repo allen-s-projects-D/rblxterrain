@@ -436,5 +436,49 @@ class RobloxExportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 export_roblox_tiles(cfg, directory, tile_size_studs=8, include_orientation_test=False)
 
+    def test_painted_biomes_and_authored_cave_paths_survive_tiling(self):
+        cfg = TerrainConfig(
+            width=16, depth=8, world_span=32, origin_x=100, origin_y=-52,
+            height=256, resolution=(17, 9), seed=42,
+        )
+        biome_paint = [
+            [1 if column < 8 else 2 for column in range(17)]
+            for _ in range(9)
+        ]
+        manual_caves = [{
+            "start": [95.0, 24.0, -52.0],
+            "end": [105.0, 24.0, -52.0],
+            "radius": 4.0,
+            "network": "hand-authored",
+            "authored": True,
+        }]
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = export_roblox_tiles(
+                cfg, directory, tile_size_studs=8, sea_level_y=12,
+                cave_count=0, overhang_density=0.0, environment_enabled=False,
+                biome_paint_grid=biome_paint, manual_cave_segments=manual_caves,
+            )
+            self.assertEqual(manifest["tile_count"], 2)
+            for tile, expected_biome in zip(manifest["tiles"], (1, 2)):
+                biome_path = os.path.join(directory, tile["biome_raw8"])
+                with open(biome_path, "rb") as stream:
+                    self.assertEqual(set(stream.read()), {expected_biome})
+                geology_path = os.path.join(directory, tile["geology_json"])
+                with open(geology_path, "r", encoding="utf-8") as stream:
+                    geology = json.load(stream)
+                manual = [segment for segment in geology["cave_segments"] if segment.get("authored")]
+                self.assertEqual(len(manual), 1)
+                self.assertEqual(geology["manual_cave_segment_count"], 1)
+                self.assertEqual(manual[0]["network"], "hand-authored")
+            with open(os.path.join(directory, manifest["tiles"][0]["geology_json"]), "r", encoding="utf-8") as stream:
+                left = json.load(stream)
+            with open(os.path.join(directory, manifest["tiles"][1]["geology_json"]), "r", encoding="utf-8") as stream:
+                right = json.load(stream)
+            left_manual = next(segment for segment in left["cave_segments"] if segment.get("authored"))
+            right_manual = next(segment for segment in right["cave_segments"] if segment.get("authored"))
+            self.assertAlmostEqual(left_manual["end"][0], 100.0)
+            self.assertAlmostEqual(right_manual["start"][0], 100.0)
+
+
 if __name__ == "__main__":
     unittest.main()
