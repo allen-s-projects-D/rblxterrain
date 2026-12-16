@@ -1173,6 +1173,9 @@ local function placeEnvironmentInstances(data)
         if not template:IsA("Model") and not template:IsA("BasePart") then
             error("Environment template " .. assetKey .. " must be a Model or BasePart")
         end
+        if not template.Archivable then
+            error("Environment template " .. assetKey .. " must have Archivable enabled")
+        end
         templates[assetKey] = template
     end
 
@@ -1234,11 +1237,10 @@ local function placeEnvironmentInstances(data)
         local target = environmentPlacementCFrame(placement)
         if clone:IsA("Model") then
             clone:ScaleTo(scale)
-            clone:PivotTo(target)
         else
             clone.Size = clone.Size * scale
-            clone.CFrame = target
         end
+        clone:PivotTo(target)
         clone:SetAttribute("RBLXTerrainGenerated", true)
         clone:SetAttribute("RBLXTerrainAssetKey", placement.asset_key)
         clone:SetAttribute("RBLXTerrainCategory", placement.category)

@@ -52,7 +52,7 @@ The catalog currently defines these keys:
 
 A key is required only when the selected tile's manifest references it. All referenced templates are checked before any instances are placed. Missing or unsupported templates stop the operation before it modifies Workspace.
 
-Design the template pivot at the base contact point (the ground origin). The companion scales Models with `Model:ScaleTo`, positions Models with `PivotTo`, and scales/positions BaseParts directly. It aligns the template's local up axis to the sampled terrain normal, then applies seeded yaw. All cloned BaseParts are anchored. Script, LocalScript and ModuleScript descendants are removed so imported environmental props remain static editor assets. MeshParts, unions and ordinary Parts are supported when contained in a Model or used as a BasePart template.
+Enable `Archivable` on every template and design its pivot at the base contact point (the ground origin). The companion scales Models with `Model:ScaleTo`, scales BaseParts uniformly, and positions both template types with `PivotTo` so a BasePart's `PivotOffset` can place its bottom on the ground. The template's local up axis must be +Y and its front must be -Z; the companion aligns +Y to the sampled terrain normal, then applies seeded yaw. All cloned BaseParts are anchored. Script, LocalScript and ModuleScript descendants are removed so imported environmental props remain static editor assets. MeshParts, unions and ordinary Parts are supported when contained in a Model or used as a BasePart template.
 
 ## Place instances in Studio
 
