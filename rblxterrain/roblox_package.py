@@ -105,7 +105,7 @@ def write_orientation_test(output_dir, palette):
         stream.write(
             "After importing the test tile in Studio, the raised Rock L must appear in the southwest corner: "
             "the vertical stroke is on negative X (left), and the horizontal foot is on negative Z (south/bottom). "
-            "If it appears mirrored or rotated, record the observed transform before exporting the production map.\\n"
+            "If it appears mirrored or rotated, record the observed transform before exporting the production map.\n"
         )
     return {"heightmap": height_path, "colormap": color_path}
 
@@ -213,6 +213,7 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 "height_raw16": os.path.relpath(raw_height_path, output_dir).replace("\\", "/"),
                 "colormap_raw24": os.path.relpath(raw_color_path, output_dir).replace("\\", "/"),
                 "studio_instructions": os.path.relpath(studio_path, output_dir).replace("\\", "/"),
+                "metadata": os.path.relpath(os.path.splitext(height_path)[0] + ".json", output_dir).replace("\\", "/"),
                 "width_pixels": pixel_width,
                 "height_pixels": pixel_height,
                 "width_studs": tile_width,
@@ -243,7 +244,7 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         "seed": cfg.seed,
         "tile_count": len(tiles),
         "tiles": tiles,
-        "palette_file": "data/roblox_material_palette.json",
+        "palette_file": "per-tile palette.json",
         "axis_mapping": {"Blender X": "Roblox X", "Blender Y": "Roblox Z", "Blender Z": "Roblox Y"},
         "import_note": "Set each Studio selection size and position from its Studio.txt file. Never rescale the PNGs."
     }
@@ -255,6 +256,6 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
             "Import each tile through Terrain Editor > Create > Import. Select both Height.png and Colormap.png. "
             "Enter the X/Y/Z selection size and position from the matching Studio.txt file exactly. "
             "Import adjacent tiles without moving or scaling the selection. The OrientationTest folder contains "
-            "a raised L-shaped landmark for confirming image orientation before a production import.\\n"
+            "a raised L-shaped landmark for confirming image orientation before a production import.\n"
         )
     return manifest
