@@ -45,7 +45,8 @@ def build_heightfield_mosaic(tiles, tolerance=1.0e-5):
     Each tile is a mapping with grid, origin_x, origin_y, width and depth.
     Tile dimensions describe the distance between the first and last samples.
     All tiles must use the same X/Z sample spacing and lie on one shared
-    sample lattice. Gaps are rejected instead of being silently interpolated.
+    sample lattice. Gaps, interior overlaps and mosaics beyond the sample
+    budget are rejected instead of being silently interpolated or averaged.
     """
     if not tiles:
         raise ValueError("Select at least one generated terrain tile")
@@ -345,6 +346,8 @@ def apply_terrain_brush(grid, min_x, min_y, spacing_x, spacing_y, center_x, cent
                         radius, amount, mode="RAISE", falloff=0.25,
                         smooth_factor=0.35, target_height=None):
     """Apply a world-space raise/lower/smooth/flatten brush to a shared grid."""
+    center_x = _finite(center_x, "Brush center X")
+    center_y = _finite(center_y, "Brush center Y")
     radius = _finite(radius, "Brush radius")
     amount = _finite(amount, "Brush amount")
     falloff = _finite(falloff, "Brush falloff")
