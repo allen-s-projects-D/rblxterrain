@@ -40,6 +40,15 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     river_strength: FloatProperty(name="River Carving", default=0.025, min=0, max=0.2)
     river_threshold: FloatProperty(name="River Flow Threshold", default=0.002, min=0.0001, max=0.1)
     edge_falloff: FloatProperty(name="Edge Falloff", default=0.10, min=0.01, max=0.8)
+    region_profile: EnumProperty(name="Legends of War Region", items=[
+        ("CUSTOM","Custom","Use the climate and individual controls without a regional multiplier"),
+        ("SNOWY_MOUNTAINS","Snowy Mountains","High alpine relief and connected mountain chains"),
+        ("HIGHLANDS","Highlands","Rolling elevated terrain with broad shoulders"),
+        ("RIVER_VALLEY","River Valley","Broad lowland basin with stronger drainage"),
+        ("PLAINS","Western Plains","Low-relief grasslands and subdued mountain influence"),
+        ("SWAMPLANDS","Swamplands","Very low relief with soft surface variation"),
+        ("SOUTHERN_COAST","Southern Coast","Coastal shelves, cliffs and rolling coastal uplands"),
+        ("VOLCANIC_RANGES","Volcanic Ranges","Strong rugged relief and pronounced ridgelines")], default="CUSTOM")
     biome: EnumProperty(name="Climate Profile", items=[
         ("TEMPERATE","Temperate","Balanced hills, forests and mountains"),
         ("ALPINE","Alpine","Sharper high relief and broad mountain systems"),
@@ -50,13 +59,23 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     smooth_shading: BoolProperty(name="Smooth Shading", default=True)
 
 def _config(s):
-    preset = {"TEMPERATE":(1,1,1),"ALPINE":(1.22,1.15,1.0),"ARID":(0.62,0.8,0.65),
-              "TROPICAL":(0.78,1.0,1.25),"VOLCANIC":(1.35,1.2,0.8)}[s.biome]
+    climate = {"TEMPERATE":(1,1,1),"ALPINE":(1.22,1.15,1.0),"ARID":(0.62,0.8,0.65),
+               "TROPICAL":(0.78,1.0,1.25),"VOLCANIC":(1.35,1.2,0.8)}[s.biome]
+    region = {
+        "CUSTOM":(1,1,1,1,1),
+        "SNOWY_MOUNTAINS":(1.05,0.9,1.0,1.55,0.8),
+        "HIGHLANDS":(0.9,1.35,0.95,0.9,0.9),
+        "RIVER_VALLEY":(0.55,0.8,0.7,0.35,1.8),
+        "PLAINS":(0.35,1.0,0.55,0.12,0.8),
+        "SWAMPLANDS":(0.22,0.55,0.45,0.04,1.4),
+        "SOUTHERN_COAST":(0.8,0.85,0.7,0.7,1.3),
+        "VOLCANIC_RANGES":(1.15,0.8,0.9,1.7,1.1)
+    }[s.region_profile]
     return TerrainConfig(width=s.width, depth=s.depth, world_span=s.world_span, origin_x=s.origin_x, origin_y=s.origin_y, height=s.height, resolution=s.resolution,
         seed=s.seed, landmass=s.landmass, continent_scale=s.continent_scale,
         continent_power=s.continent_power, warp_strength=s.warp_strength,
-        macro_amplitude=s.macro_amplitude*preset[0], hills_amplitude=s.hills_amplitude*preset[1],
-        detail_amplitude=s.detail_amplitude*preset[2], mountain_amplitude=s.mountain_amplitude*preset[0],
+        macro_amplitude=s.macro_amplitude*climate[0]*region[0], hills_amplitude=s.hills_amplitude*climate[1]*region[1],
+        detail_amplitude=s.detail_amplitude*climate[2]*region[2], mountain_amplitude=s.mountain_amplitude*climate[0]*region[3],
         mountain_scale=s.mountain_scale, mountain_ridge_width=s.mountain_ridge_width,
         range_angle=s.range_angle, range_frequency=s.range_frequency, valley_strength=s.valley_strength,
         plateau_strength=s.plateau_strength, terrace_steps=s.terrace_steps,
@@ -82,7 +101,7 @@ class RBLX_OT_generate(bpy.types.Operator):
             apply_hydraulic_erosion(grid, s.erosion_iterations, s.erosion_rain,
                                     s.erosion_capacity, s.erosion_deposition, s.seed)
         if s.river_strength:
-            apply_river_carving(grid, s.river_strength, s.river_threshold)
+            apply_river_carving(grid, s.river_strength*region[4], s.river_threshold)
         if s.thermal_iterations:
             apply_thermal_erosion(grid, s.thermal_iterations, s.thermal_talus, s.thermal_strength)
         n = len(grid)
@@ -156,7 +175,7 @@ class RBLX_OT_export_heightmap(bpy.types.Operator):
         if s.erosion_iterations:
             apply_hydraulic_erosion(grid,s.erosion_iterations,s.erosion_rain,s.erosion_capacity,s.erosion_deposition,s.seed)
         if s.river_strength:
-            apply_river_carving(grid,s.river_strength,s.river_threshold)
+            apply_river_carving(grid,s.river_strength*{"CUSTOM":1,"SNOWY_MOUNTAINS":0.8,"HIGHLANDS":0.9,"RIVER_VALLEY":1.8,"PLAINS":0.8,"SWAMPLANDS":1.4,"SOUTHERN_COAST":1.3,"VOLCANIC_RANGES":1.1}[s.region_profile],s.river_threshold)
         if s.thermal_iterations:
             apply_thermal_erosion(grid,s.thermal_iterations,s.thermal_talus,s.thermal_strength)
         try:
