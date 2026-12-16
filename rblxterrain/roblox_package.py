@@ -9,7 +9,7 @@ from .engine import generate_heightfield, apply_hydraulic_erosion, apply_thermal
 from .hydrology import apply_river_carving
 from .materials import load_palette
 from .biomes import build_biome_fields
-from .caves import build_geology_features
+from .caves import build_geology_features, add_tile_boundary_cave_connections
 from .strata import build_strata_profiles
 from .export import (
     write_heightmap_png, write_heightmap_png_8bit, write_material_colormap_from_fields,
@@ -361,6 +361,15 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 cfg.height, sea_level_y, cfg.seed, cave_count,
                 cave_radius_studs, overhang_density, overhang_length_studs,
                 pixel_centers=True,
+            )
+            geology = add_tile_boundary_cave_connections(
+                geology, halo_grid, tile_x0, tile_z0, tile_width, tile_depth,
+                cfg.height, sea_level_y, cfg.seed, cave_radius_studs,
+                grid_first_center_x=halo_x0 + STUDS_PER_PIXEL * 0.5,
+                grid_first_center_z=halo_z0 + STUDS_PER_PIXEL * 0.5,
+                connect_west=col > 0, connect_east=col < cols - 1,
+                connect_south=row > 0, connect_north=row < rows - 1,
+                sample_spacing=STUDS_PER_PIXEL,
             )
             geology["biome_id_map"] = {
                 str(value): name for value, name in biome_fields["biome_names"].items()

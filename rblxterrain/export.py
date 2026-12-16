@@ -286,10 +286,8 @@ def write_roblox_studio_instructions(path, width_studs, depth_studs, vertical_ra
         "Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json.",
         "This path writes 4-stud voxels with biome surface materials, depth-based strata, caves, chambers and overhang shelves.",
         "The native PNG heightmap/colormap path above is surface-only and cannot represent caves or overhangs.",
-        "Direct voxel import is limited to 30 million cells per tile."
+        "Direct voxel import streams bounded write blocks and has no fixed per-tile cell-count ceiling."
     ]
-    if min(float(width_studs), float(depth_studs)) < 256.0:
-        content.append("Geology note: this tile is smaller than 256 studs on an axis; cave and overhang generation is disabled.")
     if fallback_heightmap:
         content.insert(6, "Compatibility fallback heightmap (same elevation range): " + str(fallback_heightmap))
     with open(path, "w", encoding="utf-8") as stream:

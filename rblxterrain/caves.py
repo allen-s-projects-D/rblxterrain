@@ -71,16 +71,14 @@ def build_geology_features(
     if min(width, depth, vertical) <= 0 or not all(math.isfinite(v) for v in (width, depth, vertical, float(sea_level_y))):
         raise ValueError("Geology dimensions and elevation settings must be finite and positive")
     cave_count = max(0, min(8, int(cave_count)))
-    radius = _clamp(cave_radius_studs, 4.0, 64.0)
+    minimum_axis = min(width, depth)
+    radius = min(_clamp(cave_radius_studs, 4.0, 64.0), max(4.0, minimum_axis * 0.12))
     shelf_density = _clamp(overhang_density, 0.0, 1.0)
-    shelf_length = _clamp(overhang_length_studs, 8.0, 128.0)
-    if min(width, depth) < 256.0:
-        cave_count = 0
-        shelf_density = 0.0
+    shelf_length = min(_clamp(overhang_length_studs, 8.0, 128.0), max(8.0, minimum_axis * 0.40))
     rng = _feature_rng(seed, origin_x, origin_z, width, depth)
     caves = []
     chambers = []
-    step = min(width, depth) * 0.105
+    step = max(4.0, minimum_axis * 0.105)
 
     for cave_index in range(cave_count):
         start = None
@@ -162,20 +160,22 @@ def build_geology_features(
 
     overhangs = []
     if shelf_density > 0 and shelf_length > 0:
-        stride = max(2, int(math.sqrt((rows * columns) / max(1.0, 140.0 * shelf_density))))
+        stride = max(1, int(math.sqrt((rows * columns) / max(1.0, 140.0 * shelf_density))))
         x_offset = 0.5 if pixel_centers else 0.0
         x_divisor = columns if pixel_centers else columns - 1
         z_divisor = rows if pixel_centers else rows - 1
         sample_x = width / x_divisor
         sample_z = depth / z_divisor
-        for y in range(stride, rows - 1, stride):
-            for x in range(stride, columns - 1, stride):
+        for y in range(0, rows, stride):
+            for x in range(0, columns, stride):
                 slope = float(slope_grid[y][x])
                 elevation = float(height_grid[y][x])
                 if slope < 0.60 or elevation < 0.16:
                     continue
-                gx = (float(height_grid[y][x + 1]) - float(height_grid[y][x - 1])) * vertical / max(1e-6, 2.0 * sample_x)
-                gz = (float(height_grid[y + 1][x]) - float(height_grid[y - 1][x])) * vertical / max(1e-6, 2.0 * sample_z)
+                left, right = max(0, x - 1), min(columns - 1, x + 1)
+                down, up = max(0, y - 1), min(rows - 1, y + 1)
+                gx = (float(height_grid[y][right]) - float(height_grid[y][left])) * vertical / (max(1, right - left) * sample_x)
+                gz = (float(height_grid[up][x]) - float(height_grid[down][x])) * vertical / (max(1, up - down) * sample_z)
                 magnitude = math.sqrt(gx * gx + gz * gz)
                 if magnitude < 1e-5:
                     continue
@@ -183,8 +183,8 @@ def build_geology_features(
                 world_x = float(origin_x) - width * 0.5 + (x + x_offset) * sample_x
                 world_z = float(origin_z) - depth * 0.5 + (y + x_offset) * sample_z
                 surface_y = _terrain_world(elevation, vertical, sea_level_y)
-                length = shelf_length * _clamp((slope - 0.54) / 0.46, 0.15, 1.0)
-                half_width = max(8.0, min(stride * min(sample_x, sample_z) * 0.55, shelf_length * 0.9))
+                length = min(shelf_length, max(8.0, minimum_axis * 0.40)) * _clamp((slope - 0.54) / 0.46, 0.15, 1.0)
+                half_width = max(4.0, min(stride * min(sample_x, sample_z) * 0.55, shelf_length * 0.9, minimum_axis * 0.40))
                 thickness = _clamp(6.0 + slope * 12.0, 8.0, 20.0)
                 overhangs.append({
                     "origin": [world_x, surface_y - 2.0, world_z],
@@ -204,5 +204,105 @@ def build_geology_features(
         "cave_segments": caves[:96],
         "cave_chambers": chambers[:64],
         "overhangs": overhangs,
-        "limits": {"maximum_cave_segments": 96, "maximum_overhangs": 48, "minimum_feature_tile_size_studs": 256},
+        "boundary_connections": [],
+        "limits": {"maximum_cave_segments": 96, "maximum_overhangs": 48, "minimum_feature_tile_size_studs": 0},
     }
+
+
+def _sample_world_grid(grid, world_x, world_z, first_center_x, first_center_z, spacing=4.0):
+    """Bilinearly sample a pixel-centered grid at an absolute world coordinate."""
+    rows, columns = len(grid), len(grid[0]) if grid else 0
+    fx = _clamp((float(world_x) - float(first_center_x)) / float(spacing), 0.0, columns - 1.0)
+    fy = _clamp((float(world_z) - float(first_center_z)) / float(spacing), 0.0, rows - 1.0)
+    x0, y0 = int(math.floor(fx)), int(math.floor(fy))
+    x1, y1 = min(columns - 1, x0 + 1), min(rows - 1, y0 + 1)
+    tx, ty = fx - x0, fy - y0
+    top = float(grid[y0][x0]) * (1.0 - tx) + float(grid[y0][x1]) * tx
+    bottom = float(grid[y1][x0]) * (1.0 - tx) + float(grid[y1][x1]) * tx
+    return top * (1.0 - ty) + bottom * ty
+
+
+def _slope_at_world_grid(grid, world_x, world_z, first_center_x, first_center_z,
+                         height_scale, spacing=4.0):
+    """Calculate a shared-edge slope using the same halo samples on both tiles."""
+    half_step = float(spacing) * 0.5
+    left = _sample_world_grid(grid, world_x - half_step, world_z, first_center_x, first_center_z, spacing)
+    right = _sample_world_grid(grid, world_x + half_step, world_z, first_center_x, first_center_z, spacing)
+    down = _sample_world_grid(grid, world_x, world_z - half_step, first_center_x, first_center_z, spacing)
+    up = _sample_world_grid(grid, world_x, world_z + half_step, first_center_x, first_center_z, spacing)
+    dx = (right - left) * float(height_scale) / (2.0 * half_step)
+    dz = (up - down) * float(height_scale) / (2.0 * half_step)
+    return math.atan(math.sqrt(dx * dx + dz * dz)) / (math.pi * 0.5)
+
+
+def add_tile_boundary_cave_connections(
+    geology, halo_height_grid, tile_x0, tile_z0, tile_width, tile_depth,
+    height_scale_studs, sea_level_y=0.0, seed=42, cave_radius_studs=12.0,
+    grid_first_center_x=None, grid_first_center_z=None,
+    connect_west=False, connect_east=False, connect_south=False, connect_north=False,
+    sample_spacing=4.0,
+):
+    """Add deterministic paired cave portals at shared exported tile edges."""
+    rows = len(halo_height_grid)
+    columns = len(halo_height_grid[0]) if rows else 0
+    if rows < 2 or columns < 2 or any(len(row) != columns for row in halo_height_grid):
+        raise ValueError("Boundary cave connection grid must be rectangular and at least 2x2")
+    width, depth = float(tile_width), float(tile_depth)
+    spacing, vertical = float(sample_spacing), float(height_scale_studs)
+    first_x = float(grid_first_center_x if grid_first_center_x is not None else tile_x0 + spacing * 0.5)
+    first_z = float(grid_first_center_z if grid_first_center_z is not None else tile_z0 + spacing * 0.5)
+    minimum_axis = min(width, depth)
+    radius = min(_clamp(cave_radius_studs, 4.0, 64.0), max(4.0, minimum_axis * 0.12))
+    segments = geology.setdefault("cave_segments", [])
+    chambers = geology.setdefault("cave_chambers", [])
+    connections = geology.setdefault("boundary_connections", [])
+
+    def positions(start, length):
+        count = 2 if float(length) >= 512.0 else 1
+        return [float(start) + float(length) * (index + 1) / (count + 1) for index in range(count)]
+
+    def add_portal(edge, bx, bz, ix, iz):
+        surface = _sample_world_grid(halo_height_grid, bx, bz, first_x, first_z, spacing)
+        slope = _slope_at_world_grid(halo_height_grid, bx, bz, first_x, first_z, vertical, spacing)
+        surface_y = _terrain_world(surface, vertical, sea_level_y)
+        if surface_y - float(sea_level_y) < max(24.0, radius * 3.0):
+            return
+        cover = _clamp(vertical * (0.08 + 0.08 * slope), radius * 2.2,
+                       max(radius * 2.2, min(vertical * 0.22, 180.0)))
+        cover = min(cover, max(radius * 1.5, (surface_y - float(sea_level_y)) * 0.48))
+        inside_surface = _sample_world_grid(halo_height_grid, ix, iz, first_x, first_z, spacing)
+        inside_slope = _slope_at_world_grid(halo_height_grid, ix, iz, first_x, first_z, vertical, spacing)
+        inside_y_surface = _terrain_world(inside_surface, vertical, sea_level_y)
+        inside_cover = _clamp(vertical * (0.08 + 0.08 * inside_slope), radius * 2.2,
+                              max(radius * 2.2, min(vertical * 0.22, 180.0)))
+        inside_cover = min(inside_cover, max(radius * 1.5, (inside_y_surface - float(sea_level_y)) * 0.48))
+        portal = [float(bx), float(surface_y - cover), float(bz)]
+        interior = [float(ix), float(inside_y_surface - inside_cover), float(iz)]
+        edge_rng = _feature_rng(seed, bx, bz, 1.0, 1.0)
+        network_id = 1000000000 + edge_rng.randint(0, 900000000)
+        segments.append({"start": portal, "end": interior, "radius": radius, "network": network_id})
+        chambers.append({"center": portal, "radius": radius * 1.25})
+        connections.append({"edge": edge, "portal": portal, "network": network_id, "neighbor": True})
+
+    if connect_west:
+        inward = min(max(radius * 2.0, 8.0), max(4.0, width * 0.40))
+        for z in positions(tile_z0, depth):
+            add_portal("WEST", tile_x0, z, tile_x0 + inward, z)
+    if connect_east:
+        inward = min(max(radius * 2.0, 8.0), max(4.0, width * 0.40))
+        for z in positions(tile_z0, depth):
+            add_portal("EAST", tile_x0 + width, z, tile_x0 + width - inward, z)
+    if connect_south:
+        inward = min(max(radius * 2.0, 8.0), max(4.0, depth * 0.40))
+        for x in positions(tile_x0, width):
+            add_portal("SOUTH", x, tile_z0, x, tile_z0 + inward)
+    if connect_north:
+        inward = min(max(radius * 2.0, 8.0), max(4.0, depth * 0.40))
+        for x in positions(tile_x0, width):
+            add_portal("NORTH", x, tile_z0 + depth, x, tile_z0 + depth - inward)
+
+    if len(segments) > 96:
+        segments[:] = segments[:96]
+    if len(chambers) > 64:
+        chambers[:] = chambers[:64]
+    return geology

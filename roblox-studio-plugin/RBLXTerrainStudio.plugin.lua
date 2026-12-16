@@ -612,8 +612,9 @@ local function overhangOccupancy(bucket, worldX, worldZ, cellBottom, cellTop, su
     return best
 end
 
-local function validateVoxelReadback(data, columns, minX, minZ, yMin, yCells,
-                                   fallbackEntry, rockEntry, seaLevel, useMaterialSlots, materialSlots)
+local function validateVoxelReadback(data, minHeight, maxHeight, minX, minZ, yMin, yCells,
+                                   fallbackEntry, rockEntry, seaLevel, caveStrength,
+                                   useMaterialSlots, materialSlots, geologyBuckets, overhangStrength)
     local width, depth = data.width, data.depth
     local candidates = {
         { 1, 1 },
@@ -635,7 +636,10 @@ local function validateVoxelReadback(data, columns, minX, minZ, yMin, yCells,
     local materialChannel = useMaterialSlots and "SolidMaterialIndex" or "SolidMaterial"
     for _, sample in ipairs(samples) do
         local pixelX, pixelZ = sample[1], sample[2]
-        local surface = columns[pixelX][pixelZ]
+        local surface = {
+            height = minHeight + (readHeight(data, pixelX, pixelZ) / 65535) * (maxHeight - minHeight),
+            material = readSurfaceMaterial(data, pixelX, pixelZ),
+        }
         local voxelY = math.clamp(
             math.ceil((surface.height - yMin) / 4 - 1e-9) - 1,
             0,
@@ -645,6 +649,26 @@ local function validateVoxelReadback(data, columns, minX, minZ, yMin, yCells,
         local expectedOccupancy = math.clamp((surface.height - cellBottom) / 4, 0, 1)
         local x0 = minX + (pixelX - 1) * 4
         local z0 = minZ + (pixelZ - 1) * 4
+        local pixelWorldX = minX + (pixelX - 0.5) * 4
+        local pixelWorldZ = minZ + (pixelZ - 0.5) * 4
+        local bucket = geologyBuckets[bucketKey(math.floor((pixelX - 1) / 128), math.floor((pixelZ - 1) / 128))]
+        local shelfFill = overhangOccupancy(
+            bucket, pixelWorldX, pixelWorldZ, cellBottom, cellBottom + 4, surface.height, overhangStrength
+        )
+        local shelfApplied = shelfFill > expectedOccupancy
+        if shelfApplied then
+            expectedOccupancy = shelfFill
+        end
+        if data.geology and isInsideCave(bucket, pixelWorldX, cellBottom + 2, pixelWorldZ) then
+            expectedOccupancy = 0
+        elseif not data.geology and caveStrength > 0 and expectedOccupancy > 0 and
+            surface.height - cellBottom > 24 then
+            local caveField = math.abs(math.noise(pixelWorldX * 0.0018, (cellBottom + 2) * 0.0018, pixelWorldZ * 0.0018))
+            local caveGate = math.noise(pixelWorldX * 0.00055 + 14, (cellBottom + 2) * 0.00055, pixelWorldZ * 0.00055 - 8)
+            if caveField < caveStrength * 0.35 and caveGate > -0.05 then
+                expectedOccupancy = 0
+            end
+        end
         local region = Region3.new(
             Vector3.new(x0, cellBottom, z0),
             Vector3.new(x0 + 4, cellBottom + 4, z0 + 4)
@@ -659,18 +683,18 @@ local function validateVoxelReadback(data, columns, minX, minZ, yMin, yCells,
         end
 
         if expectedOccupancy > 0.05 then
-            local chosen = surface.material
+            local chosen = shelfApplied and rockEntry or surface.material
             if chosen.name == "Water" then
                 chosen = data.byName.Mud or data.byName.Sand or fallbackEntry
             elseif chosen.name == "Air" then
                 chosen = fallbackEntry
             end
-            if data.geology then
-                chosen = materialForDepth(
-                    data, pixelX, pixelZ, surface.height - (cellBottom + 2), chosen
-                )
-            elseif surface.height - cellBottom > 8 then
-                chosen = rockEntry
+            if not shelfApplied then
+                if data.geology then
+                    chosen = materialForDepth(data, pixelX, pixelZ, surface.height - (cellBottom + 2), chosen)
+                elseif surface.height - cellBottom > 8 then
+                    chosen = rockEntry
+                end
             end
             if useMaterialSlots then
                 local expectedSlot = materialSlots[chosen.name]
@@ -756,28 +780,14 @@ local function buildVoxelTile(data, caveStrength, foundationDepth, overhangStren
         error("Invalid vertical voxel range")
     end
 
-    local totalVoxels = data.width * data.depth * yCells
-    if totalVoxels > 30000000 then
-        error(string.format(
-            "Direct voxel import would write %s cells. This mode is intended for smaller feature tiles (limit 30 million cells); use Studio's native Heightmap Importer for large world tiles.",
-            string.format("%.0f", totalVoxels)
-        ))
-    end
-
-    -- Decode each source pixel once. Re-reading raw binary strings for every
-    -- vertical voxel would multiply file I/O by the terrain height.
-    local columns = table.create(data.width)
+    -- Scan material names without retaining a table for every tile column.
+    -- Surface values are decoded only for the current bounded write block.
     local usedNames = {}
     for pixelX = 1, data.width do
-        local column = table.create(data.depth)
         for pixelZ = 1, data.depth do
-            local q = readHeight(data, pixelX, pixelZ)
-            local surfaceY = minHeight + (q / 65535) * (maxHeight - minHeight)
             local surfaceEntry = readSurfaceMaterial(data, pixelX, pixelZ)
-            column[pixelZ] = { height = surfaceY, material = surfaceEntry }
             usedNames[surfaceEntry.name] = true
         end
-        columns[pixelX] = column
     end
     local fallbackEntry = data.byName.Ground or data.byName.Grass
     if not fallbackEntry then
@@ -824,7 +834,7 @@ local function buildVoxelTile(data, caveStrength, foundationDepth, overhangStren
     end
 
     local maxChunkXY = 128
-    local maxVoxelsPerWrite = 4000000
+    local maxVoxelsPerWrite = 1000000
     local chunkY = math.max(1, math.floor(maxVoxelsPerWrite / (maxChunkXY * maxChunkXY)))
     local geologyBuckets = buildGeologyBuckets(data, minX, minZ)
     local chunkCountX = math.ceil(data.width / maxChunkXY)
@@ -838,6 +848,18 @@ local function buildVoxelTile(data, caveStrength, foundationDepth, overhangStren
         local sizeX = math.min(maxChunkXY, data.width - xStart + 1)
         for zStart = 1, data.depth, maxChunkXY do
             local sizeZ = math.min(maxChunkXY, data.depth - zStart + 1)
+            local chunkColumns = table.create(sizeX)
+            for localX = 1, sizeX do
+                local pixelX = xStart + localX - 1
+                local column = table.create(sizeZ)
+                for localZ = 1, sizeZ do
+                    local pixelZ = zStart + localZ - 1
+                    local q = readHeight(data, pixelX, pixelZ)
+                    local surfaceY = minHeight + (q / 65535) * (maxHeight - minHeight)
+                    column[localZ] = { height = surfaceY, material = readSurfaceMaterial(data, pixelX, pixelZ) }
+                end
+                chunkColumns[localX] = column
+            end
             for yStart = 0, yCells - 1, chunkY do
                 if cancelRequested then
                     importCancelled = true
@@ -868,7 +890,7 @@ local function buildVoxelTile(data, caveStrength, foundationDepth, overhangStren
                         for localZ = 1, sizeZ do
                             local pixelZ = zStart + localZ - 1
                             local pixelWorldZ = minZ + (pixelZ - 0.5) * 4
-                            local column = columns[pixelX][pixelZ]
+                            local column = chunkColumns[localX][localZ]
                             local surfaceY = column.height
                             local cellTop = cellBottom + 4
                             local solidOccupancy = math.clamp((surfaceY - cellBottom) / 4, 0, 1)
@@ -990,8 +1012,9 @@ local function buildVoxelTile(data, caveStrength, foundationDepth, overhangStren
     end
 
     local verified, sampleCount = validateVoxelReadback(
-        data, columns, minX, minZ, yMin, yCells,
-        fallbackEntry, rockEntry, seaLevel, useMaterialSlots, materialSlots
+        data, minHeight, maxHeight, minX, minZ, yMin, yCells,
+        fallbackEntry, rockEntry, seaLevel, caveStrength, useMaterialSlots, materialSlots,
+        geologyBuckets, overhangStrength
     )
     local elapsed = os.clock() - startClock
     setStatus(string.format(

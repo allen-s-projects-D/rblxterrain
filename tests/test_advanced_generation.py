@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+import copy
 import math
 import os
 import sys
@@ -7,7 +8,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from rblxterrain.biomes import BIOME_IDS, build_biome_fields
-from rblxterrain.caves import build_geology_features
+from rblxterrain.caves import build_geology_features, add_tile_boundary_cave_connections
 from rblxterrain.strata import build_strata_profiles, material_for_depth, strata_layer_for_depth
 
 
@@ -104,17 +105,43 @@ def _sample_bilinear(grid, u, v):
 
 class CaveAndOverhangTests(unittest.TestCase):
 
-    def test_small_two_by_two_tile_is_supported(self):
-        heights = [[0.45, 0.48], [0.47, 0.50]]
-        slopes = [[0.1, 0.2], [0.2, 0.3]]
+    def test_small_two_by_two_tile_generates_supported_features(self):
+        heights = [[0.48, 0.62], [0.56, 0.70]]
+        slopes = [[0.9, 0.9], [0.9, 0.9]]
         features = build_geology_features(
-            heights, slopes, 8, 8, 0, 0, 128,
-            cave_count=1, overhang_density=0.5,
+            heights, slopes, 8, 8, 0, 0, 256,
+            seed=7, cave_count=1, cave_radius_studs=12, overhang_density=1.0,
         )
         self.assertEqual(features["format_version"], 1)
-        self.assertEqual(features["cave_segments"], [])
-        self.assertEqual(features["overhangs"], [])
+        self.assertGreater(len(features["cave_segments"]), 0)
+        self.assertGreater(len(features["overhangs"]), 0)
         self.assertLessEqual(len(features["cave_chambers"]), 64)
+        self.assertEqual(features["limits"]["minimum_feature_tile_size_studs"], 0)
+
+    def test_adjacent_tiles_receive_identical_cave_portals(self):
+        size = 34
+        heights = [[0.62 for _ in range(size)] for _ in range(size)]
+        base = build_geology_features(
+            [[0.62 for _ in range(32)] for _ in range(32)],
+            [[0.1 for _ in range(32)] for _ in range(32)],
+            128, 128, 64, 64, 256, seed=51, cave_count=0, overhang_density=0,
+        )
+        left = add_tile_boundary_cave_connections(
+            copy.deepcopy(base), heights, 0, 0, 128, 128, 256,
+            seed=51, connect_east=True,
+            grid_first_center_x=-2, grid_first_center_z=-2,
+        )
+        right = add_tile_boundary_cave_connections(
+            copy.deepcopy(base), heights, 128, 0, 128, 128, 256,
+            seed=51, connect_west=True,
+            grid_first_center_x=126, grid_first_center_z=-2,
+        )
+        self.assertEqual(len(left["boundary_connections"]), 1)
+        self.assertEqual(len(right["boundary_connections"]), 1)
+        left_portal, right_portal = left["boundary_connections"][0], right["boundary_connections"][0]
+        self.assertEqual(left_portal["portal"], right_portal["portal"])
+        self.assertEqual(left_portal["network"], right_portal["network"])
+        self.assertEqual(left_portal["portal"][0], 128.0)
 
     def test_cave_chamber_roofs_remain_buried(self):
         size = 65
