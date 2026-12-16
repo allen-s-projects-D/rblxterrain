@@ -2318,22 +2318,84 @@ local function setVisibleTier(state, tier)
     state.tier = tier
 end
 
-local function applyStateAppearance(part, state)
-    if state.pbrAssetIds and state.textureAssetId then
-        local ok, appearance = pcall(function()
-            return AssetService:CreateSurfaceAppearanceAsync({
-                ColorMap = Content.fromAssetId(state.textureAssetId),
-                NormalMap = Content.fromAssetId(state.pbrAssetIds.normal),
-                RoughnessMap = Content.fromAssetId(state.pbrAssetIds.roughness),
-                MetalnessMap = Content.fromAssetId(state.pbrAssetIds.metalness),
-            })
+local function destroyPbrImages(state)
+    if not state.pbrImages then return end
+    for _, editableImage in pairs(state.pbrImages) do
+        pcall(function() editableImage:Destroy() end)
+    end
+    state.pbrImages = nil
+end
+
+local function loadPbrImages(state)
+    if state.pbrImages then return state.pbrImages end
+    local imageAssets = {
+        color = state.textureAssetId,
+        normal = state.pbrAssetIds.normal,
+        roughness = state.pbrAssetIds.roughness,
+        metalness = state.pbrAssetIds.metalness,
+    }
+    local images = {}
+    for mapName, assetId in pairs(imageAssets) do
+        local ok, editableImage = pcall(function()
+            return AssetService:CreateEditableImageAsync(Content.fromAssetId(assetId))
         end)
-        if ok and appearance then
+        if not ok or not editableImage then
+            for _, createdImage in pairs(images) do
+                pcall(function() createdImage:Destroy() end)
+            end
+            error("Could not load the published " .. mapName .. " image asset " ..
+                tostring(assetId) .. ": " .. tostring(editableImage))
+        end
+        images[mapName] = editableImage
+    end
+    state.pbrImages = images
+    return images
+end
+
+local function applyStateAppearance(part, state)
+    if state.pbrAssetIds and state.textureAssetId and not state.pbrLoadFailed then
+        local appearance = nil
+        -- Newer Studio builds can opt into mixed Content/asset-ID maps. Try
+        -- that efficient path first, then fall back to the stable EditableImage
+        -- contract so the controller does not require a Studio beta feature.
+        if state.pbrAssetAppearanceSupported ~= false then
+            local directOk, directAppearance = pcall(function()
+                return AssetService:CreateSurfaceAppearanceAsync({
+                    ColorMap = Content.fromAssetId(state.textureAssetId),
+                    NormalMap = Content.fromAssetId(state.pbrAssetIds.normal),
+                    RoughnessMap = Content.fromAssetId(state.pbrAssetIds.roughness),
+                    MetalnessMap = Content.fromAssetId(state.pbrAssetIds.metalness),
+                })
+            end)
+            if directOk and directAppearance then
+                state.pbrAssetAppearanceSupported = true
+                appearance = directAppearance
+            else
+                state.pbrAssetAppearanceSupported = false
+            end
+        end
+        if not appearance then
+            local editableOk, editableAppearance = pcall(function()
+                local images = loadPbrImages(state)
+                return AssetService:CreateSurfaceAppearanceAsync({
+                    ColorMap = Content.fromObject(images.color),
+                    NormalMap = Content.fromObject(images.normal),
+                    RoughnessMap = Content.fromObject(images.roughness),
+                    MetalnessMap = Content.fromObject(images.metalness),
+                })
+            end)
+            if editableOk then
+                appearance = editableAppearance
+            else
+                state.pbrLoadFailed = true
+                warn("RBLX Terrain PBR images could not be loaded; using the color atlas. " .. tostring(editableAppearance))
+            end
+        end
+        if appearance then
             appearance.Name = "RBLXTerrainPBR"
             appearance.Parent = part
             return
         end
-        warn("RBLX Terrain PBR appearance could not be created; using the color atlas. " .. tostring(appearance))
     end
     if state.textureAssetId then
         part.TextureContent = Content.fromAssetId(state.textureAssetId)
@@ -2449,7 +2511,11 @@ local function attach(model)
 end
 
 local function detach(model)
-    states[model] = nil
+    local state = states[model]
+    if state then
+        destroyPbrImages(state)
+        states[model] = nil
+    end
 end
 
 for _, model in ipairs(CollectionService:GetTagged(TAG)) do
@@ -2466,6 +2532,7 @@ while true do
         local cameraPosition = camera.CFrame.Position
         for model, state in pairs(states) do
             if not model.Parent then
+                destroyPbrImages(state)
                 states[model] = nil
             else
                 local distance = math.max(0, (cameraPosition - state.center).Magnitude - state.radius)
@@ -2529,20 +2596,22 @@ end
 
 local function applyPackageAppearance(part, colorAssetId, pbrAssetIds, localTextureImage)
     if pbrAssetIds and colorAssetId then
-        local ok, appearance = pcall(function()
-            return AssetService:CreateSurfaceAppearanceAsync({
-                ColorMap = Content.fromAssetId(colorAssetId),
-                NormalMap = Content.fromAssetId(pbrAssetIds.normal),
-                RoughnessMap = Content.fromAssetId(pbrAssetIds.roughness),
-                MetalnessMap = Content.fromAssetId(pbrAssetIds.metalness),
-            })
+        local appearance = Instance.new("SurfaceAppearance")
+        local ok, failure = pcall(function()
+            -- Studio plugins can write these PluginSecurity Content properties.
+            -- This creates a place-persistent reference to the published maps.
+            appearance.ColorMapContent = Content.fromAssetId(colorAssetId)
+            appearance.NormalMapContent = Content.fromAssetId(pbrAssetIds.normal)
+            appearance.RoughnessMapContent = Content.fromAssetId(pbrAssetIds.roughness)
+            appearance.MetalnessMapContent = Content.fromAssetId(pbrAssetIds.metalness)
         end)
-        if ok and appearance then
+        if ok then
             appearance.Name = "RBLXTerrainPBR"
             appearance.Parent = part
             return true
         end
-        setStatus("PBR appearance could not be created; using the color atlas. " .. tostring(appearance))
+        pcall(function() appearance:Destroy() end)
+        setStatus("PBR content properties could not be assigned; using the color atlas. " .. tostring(failure))
     end
     if colorAssetId then
         part.TextureContent = Content.fromAssetId(colorAssetId)
