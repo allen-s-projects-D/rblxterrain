@@ -215,6 +215,11 @@ def apply_hydraulic_erosion(grid, iterations=20, rain=0.035, capacity=3.0, depos
         y = 1 + ((drop * 2246822519 + seed * 193) % (height-2))
         sediment = 0.0
         for step in range(min(36, max(width,height))):
+            # Droplets stop at the world boundary. Without this guard, a
+            # downhill step onto row/column zero could wrap Python negative
+            # indices or step beyond the opposite edge on the next iteration.
+            if x <= 0 or x >= width - 1 or y <= 0 or y >= height - 1:
+                break
             h = grid[y][x]
             if h <= 0.0:
                 break
