@@ -162,6 +162,9 @@ try:
     settings.curve_width_studs = 16.0
     result = bpy.ops.rblx_terrain.style_curve()
     assert "FINISHED" in result, result
+    result = bpy.ops.rblx_terrain.conform_curve()
+    assert "FINISHED" in result, result
+    assert cross_curve.get("rblxterrain_conformed_tile_count") == 2
     result = bpy.ops.rblx_terrain.apply_path_shaping()
     assert "FINISHED" in result, result
     west_edge = source.data.vertices[16 * 33 + 32].co.z
