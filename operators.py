@@ -41,7 +41,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     height: FloatProperty(name="Vertical Range (studs)", default=900, min=1, max=16384)
     ocean_depth: FloatProperty(name="Ocean Depth (fraction of range)", default=0.15, min=0.0, max=1.0)
     sea_level_y: FloatProperty(name="Sea Level Y (studs)", default=0, min=-16384, max=16384)
-    tile_size_studs: IntProperty(name="Maximum Export Tile (studs)", default=12288, min=8, max=16384)
+    tile_size_studs: IntProperty(name="Maximum Export Tile (studs)", default=8192, min=8, max=16384)
     palette_file: StringProperty(name="Material Palette JSON", subtype="FILE_PATH", default="")
     package_directory: StringProperty(name="Roblox Package Directory", subtype="DIR_PATH", default="//RBLX_Terrain_Package")
     resolution: IntProperty(name="Grid Resolution", default=257, min=17, max=1025)
