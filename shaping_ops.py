@@ -24,35 +24,6 @@ def _sample_height(source, nx, nz, width, depth, x, y):
     return (h00*(1-tx)+h10*tx)*(1-ty)+(h01*(1-tx)+h11*tx)*ty
 
 
-def _update_surface_attributes(mesh, nx, nz, width, depth):
-    heights = [vertex.co.z for vertex in mesh.vertices]
-    elevation = mesh.attributes.get("RBLX_Elevation")
-    if elevation is not None and elevation.domain == "POINT" and elevation.data_type == "FLOAT":
-        elevation.data.foreach_set("value", heights)
-    slope = mesh.attributes.get("RBLX_Slope")
-    if slope is None or slope.domain != "POINT" or slope.data_type != "FLOAT":
-        return
-    try:
-        import numpy as np
-        grid = np.asarray(heights,dtype=np.float32).reshape((nz,nx))
-        dz, dx = np.gradient(grid, depth/max(1,nz-1), width/max(1,nx-1))
-        values = np.arctan(np.sqrt(dx*dx+dz*dz))/(math.pi*0.5)
-        slope.data.foreach_set("value", np.ascontiguousarray(values.reshape(-1)))
-    except ImportError:
-        values = []
-        dx_step, dy_step = width/max(1,nx-1), depth/max(1,nz-1)
-        for z in range(nz):
-            for x in range(nx):
-                left=heights[z*nx+max(0,x-1)]
-                right=heights[z*nx+min(nx-1,x+1)]
-                down=heights[max(0,z-1)*nx+x]
-                up=heights[min(nz-1,z+1)*nx+x]
-                gx=(right-left)/(dx_step*(2 if 0<x<nx-1 else 1))
-                gy=(up-down)/(dy_step*(2 if 0<z<nz-1 else 1))
-                values.append(math.atan(math.sqrt(gx*gx+gy*gy))/(math.pi*0.5))
-        slope.data.foreach_set("value",values)
-
-
 def _curve_material(curve, name, palette):
     entry = next((item for item in palette["materials"] if item["name"] == name), None)
     if entry is None:
@@ -67,70 +38,6 @@ def _curve_material(curve, name, palette):
         shader.inputs["Roughness"].default_value = 0.9
     curve.data.materials.clear()
     curve.data.materials.append(material)
-
-
-class RBLX_OT_flatten_building_pad(bpy.types.Operator):
-    bl_idname = "rblx_terrain.flatten_building_pad"
-    bl_label = "Flatten Building Pad"
-    bl_description = "Flatten a rectangular building site around the 3D cursor with a smooth transition"
-    bl_options = {"REGISTER","UNDO"}
-
-    def execute(self, context):
-        settings = context.scene.rblx_terrain
-        source = bpy.data.objects.get(settings.output_name)
-        if source is None or source.type != "MESH":
-            self.report({"ERROR"},"Generate terrain before flattening a building pad")
-            return {"CANCELLED"}
-        if bpy.data.collections.get(source.name+"_RobloxChunks"):
-            self.report({"ERROR"},"Regenerate the source terrain before flattening; chunk meshes must be combined")
-            return {"CANCELLED"}
-        nx = int(source.get("rblxterrain_resolution",0))
-        nz = int(source.get("rblxterrain_resolution_z",nx))
-        width = float(source.get("rblxterrain_width_studs",0))
-        depth = float(source.get("rblxterrain_depth_studs",0))
-        if nx < 2 or nz < 2 or len(source.data.vertices) != nx*nz:
-            self.report({"ERROR"},"Terrain is not a supported regular grid")
-            return {"CANCELLED"}
-        center = source.matrix_world.inverted() @ context.scene.cursor.location
-        try:
-            target = _sample_height(source,nx,nz,width,depth,center.x,center.y)
-        except ValueError as exc:
-            self.report({"ERROR"},str(exc))
-            return {"CANCELLED"}
-        half_w=max(2.0,float(settings.pad_width_studs))*0.5
-        half_d=max(2.0,float(settings.pad_depth_studs))*0.5
-        falloff=max(0.0,float(settings.pad_falloff_studs))
-        x_step,y_step=width/max(1,nx-1),depth/max(1,nz-1)
-        min_x=max(0,int(math.floor((center.x-half_w-falloff+width*0.5)/x_step)))
-        max_x=min(nx-1,int(math.ceil((center.x+half_w+falloff+width*0.5)/x_step)))
-        min_z=max(0,int(math.floor((center.y-half_d-falloff+depth*0.5)/y_step)))
-        max_z=min(nz-1,int(math.ceil((center.y+half_d+falloff+depth*0.5)/y_step)))
-        changed=0
-        for z in range(min_z,max_z+1):
-            py=-depth*0.5+z*y_step
-            for x in range(min_x,max_x+1):
-                px=-width*0.5+x*x_step
-                dx=max(0.0,abs(px-center.x)-half_w)
-                dy=max(0.0,abs(py-center.y)-half_d)
-                outside=math.sqrt(dx*dx+dy*dy)
-                if outside <= 0.0:
-                    influence=1.0
-                elif falloff > 0.0 and outside < falloff:
-                    t=outside/falloff
-                    influence=1.0-t*t*(3.0-2.0*t)
-                else:
-                    continue
-                vertex=source.data.vertices[z*nx+x]
-                vertex.co.z=vertex.co.z*(1.0-influence)+target*influence
-                changed+=1
-        source.data.update()
-        _update_surface_attributes(source.data,nx,nz,width,depth)
-        source["rblxterrain_building_pad_count"]=int(source.get("rblxterrain_building_pad_count",0))+1
-        source["rblxterrain_last_pad_center_x"]=center.x
-        source["rblxterrain_last_pad_center_y"]=center.y
-        source["rblxterrain_last_pad_elevation"]=target
-        self.report({"INFO"},"Flattened %d vertices; this edit will survive regeneration" % changed)
-        return {"FINISHED"}
 
 
 class RBLX_OT_style_terrain_curve(bpy.types.Operator):
