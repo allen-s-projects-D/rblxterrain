@@ -27,7 +27,7 @@ Useful starting points:
 
 ## Erosion
 
-Hydraulic erosion is a deterministic droplet approximation, not a physically complete watershed solver. The optional D8 river pass computes steepest-descent flow accumulation and carves a drainage network. It carves local downhill paths and deposits sediment where drops stall. Thermal erosion relaxes slopes using a talus threshold. Both are intentionally opt-in because high iteration counts can be expensive in pure Python.
+Hydraulic erosion is a deterministic droplet approximation, not a physically complete watershed solver; it follows local downhill paths and deposits sediment where droplets stall. The optional D8 pass separately computes steepest-descent flow accumulation and carves a drainage network. Thermal erosion relaxes slopes using a talus threshold. These passes are configurable because high iteration counts can be expensive in pure Python.
 
 ## Roblox export
 
