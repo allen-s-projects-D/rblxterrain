@@ -37,6 +37,9 @@ class RBLX_PT_terrain(bpy.types.Panel):
         box.prop(s,"package_directory")
         box.operator("rblx_terrain.generate",icon="MESH_GRID")
         box.operator("rblx_terrain.export_roblox_package",icon="EXPORT")
+        box.separator()
+        box.operator("rblx_terrain.preflight",icon="CHECKMARK")
+        box.operator("rblx_terrain.chunk_mesh",icon="MOD_DECIM")
         box.operator("rblx_terrain.export_heightmap",text="Export Preview Heightmap",icon="IMAGE")
         layout.label(text="Production export: 4 studs/pixel, 4096px max per tile.",icon="INFO")
 
