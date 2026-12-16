@@ -165,11 +165,8 @@ local function buildPalette(paletteData)
             byName[material.name] = material
         end
     end
-    if not byColor.Grass then
-        -- The lookup key is RGB, so verify the expected fallback by name instead.
-        if not byName.Grass and not byName.Ground then
-            error("Palette needs a Grass or Ground material")
-        end
+    if not byName.Grass and not byName.Ground then
+        error("Palette needs a Grass or Ground material")
     end
     return byColor, byName
 end
@@ -328,6 +325,10 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
 
     local minX = originX - widthStuds * 0.5
     local minZ = originZ - depthStuds * 0.5
+    if math.abs(minX / 4 - math.round(minX / 4)) > 0.001 or
+        math.abs(minZ / 4 - math.round(minZ / 4)) > 0.001 then
+        error("Tile origin must align to the 4-stud voxel grid. Adjust the Blender tile origin to a multiple of 4.")
+    end
     local yMin = math.floor((minHeight - foundationDepth) / 4) * 4
     local yMax = math.ceil(maxHeight / 4) * 4
     local yCells = math.floor((yMax - yMin) / 4 + 0.5)
@@ -359,8 +360,9 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
         columns[pixelX] = column
     end
     usedNames.Rock = true
-    local useMaterialSlots, materialSlots = prepareMaterialSlots(data, usedNames)
     local fallbackEntry = data.byName.Ground or data.byName.Grass
+    usedNames[fallbackEntry.name] = true
+    local useMaterialSlots, materialSlots = prepareMaterialSlots(data, usedNames)
     local fallbackMaterial = enumMaterial(fallbackEntry, Enum.Material.Ground)
     local rockMaterial = enumMaterial(data.byName.Rock, Enum.Material.Rock)
     local airMaterial = Enum.Material.Air
