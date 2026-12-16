@@ -481,11 +481,12 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                 mesh.update()
                 for material in source.data.materials:
                     mesh.materials.append(material)
-                for attr_name in ("RBLX_Elevation", "RBLX_BaseElevation", "RBLX_Slope"):
-                    source_attr = source.data.attributes.get(attr_name)
-                    if source_attr and source_attr.domain == "POINT" and source_attr.data_type == "FLOAT":
-                        indices = [z * nx + x for z in range(z0, z1 + 1) for x in range(x0, x1 + 1)]
-                        copy_point_float_attribute(source.data, mesh, attr_name, indices)
+                for attr_name in ("RBLX_Elevation", "RBLX_BaseElevation", "RBLX_Slope", "RBLX_MaterialPaint"):
+                    indices = [z * nx + x for z in range(z0, z1 + 1) for x in range(x0, x1 + 1)]
+                    copy_point_attribute(source.data, mesh, attr_name, indices)
+                paint_attr = mesh.color_attributes.get("RBLX_MaterialPaint")
+                if paint_attr is not None:
+                    mesh.color_attributes.active_color = paint_attr
                 obj = bpy.data.objects.new("%s_Chunk_%04d" % (source.name, index), mesh)
                 collection.objects.link(obj)
                 obj.location = source.location.copy()
