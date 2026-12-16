@@ -208,18 +208,19 @@ local function meshBinaryInfo(bytes, label)
     local version = buffer.readu32(data, 8)
     local vertexCount = buffer.readu32(data, 12)
     local triangleCount = buffer.readu32(data, 16)
-    if magic ~= "RBLXMESH" or version ~= 1 then
+    if magic ~= "RBLXMESH" or (version ~= 1 and version ~= 2) then
         error(label .. " has an unsupported binary signature or version")
     end
     if vertexCount < 3 or vertexCount > 30000 or triangleCount < 1 or triangleCount > 19998 then
         error(label .. " exceeds the mesh vertex or triangle safety limit")
     end
-    local expectedBytes = 20 + vertexCount * 15 + triangleCount * 12
+    local vertexRecordBytes = version == 1 and 15 or 23
+    local expectedBytes = 20 + vertexCount * vertexRecordBytes + triangleCount * 12
     if #bytes ~= expectedBytes then
         error(label .. " byte length does not match the header counts")
     end
     for index = 0, vertexCount - 1 do
-        local offset = 20 + index * 15
+        local offset = 20 + index * vertexRecordBytes
         local x = buffer.readf32(data, offset)
         local y = buffer.readf32(data, offset + 4)
         local z = buffer.readf32(data, offset + 8)
@@ -227,8 +228,15 @@ local function meshBinaryInfo(bytes, label)
             math.abs(x) > 32768 or math.abs(y) > 32768 or math.abs(z) > 32768 then
             error(label .. " contains a non-finite or out-of-range vertex")
         end
+        if version == 2 then
+            local u = buffer.readf32(data, offset + 15)
+            local v = buffer.readf32(data, offset + 19)
+            if not meshIsFinite(u) or not meshIsFinite(v) or math.abs(u) > 1000000 or math.abs(v) > 1000000 then
+                error(label .. " contains non-finite or out-of-range UV coordinates")
+            end
+        end
     end
-    local triangleOffset = 20 + vertexCount * 15
+    local triangleOffset = 20 + vertexCount * vertexRecordBytes
     for index = 0, triangleCount - 1 do
         local offset = triangleOffset + index * 12
         local a = buffer.readu32(data, offset)
@@ -270,6 +278,17 @@ local function prepareMeshPackage(files)
     end
     if manifest.render.fidelity ~= "PERFORMANCE" and manifest.render.fidelity ~= "AUTOMATIC" then
         error("MeshPackage.json has an unsupported render fidelity")
+    end
+    local textureAssetId = manifest.render.texture_asset_id
+    if textureAssetId ~= nil and (
+        type(textureAssetId) ~= "number" or textureAssetId % 1 ~= 0 or
+        textureAssetId < 1 or textureAssetId > 9007199254740991
+    ) then
+        error("MeshPackage.json has an invalid texture image asset ID")
+    end
+    local textureRepeatSize = tonumber(manifest.render.texture_tile_size_studs or 64)
+    if not meshIsFinite(textureRepeatSize) or textureRepeatSize < 1 or textureRepeatSize > 4096 then
+        error("MeshPackage.json has an invalid texture repeat size")
     end
     if manifest.lod.enabled and (type(manifest.lod.distance_tiers) ~= "table" or #manifest.lod.distance_tiers ~= 3) then
         error("MeshPackage.json must contain all three LOD tiers when LOD is enabled")
@@ -1579,19 +1598,22 @@ local function createEditableMeshFromBinary(bytes)
     local ok, result = pcall(function()
         editableMesh = AssetService:CreateEditableMesh()
         if not editableMesh then
-            error("Studio could not allocate an EditableMesh. Increase the collision voxel size or reduce chunk density.")
+            error("Studio could not allocate an EditableMesh. Reduce chunk density or collision resolution.")
         end
         local data = buffer.fromstring(bytes)
+        local version = buffer.readu32(data, 8)
         local vertexCount = buffer.readu32(data, 12)
         local triangleCount = buffer.readu32(data, 16)
+        local vertexRecordBytes = version == 1 and 15 or 23
         local positions = table.create(vertexCount)
         local uniqueColors = {}
         local colorAlphas = {}
         local colorLookup = {}
         local vertexColorLookup = table.create(vertexCount)
+        local uvValues = version == 2 and table.create(vertexCount) or nil
 
         for index = 0, vertexCount - 1 do
-            local offset = 20 + index * 15
+            local offset = 20 + index * vertexRecordBytes
             positions[index + 1] = Vector3.new(
                 buffer.readf32(data, offset),
                 buffer.readf32(data, offset + 4),
@@ -1609,15 +1631,23 @@ local function createEditableMeshFromBinary(bytes)
                 colorAlphas[colorIndex] = 1
             end
             vertexColorLookup[index + 1] = colorIndex
+            if version == 2 then
+                uvValues[index + 1] = Vector2.new(
+                    buffer.readf32(data, offset + 15),
+                    buffer.readf32(data, offset + 19)
+                )
+            end
         end
 
         local vertexIds = editableMesh:BatchAdd(Enum.MeshAttribute.Vertex, positions)
         local colorIds = editableMesh:BatchAdd(Enum.MeshAttribute.Color, uniqueColors, colorAlphas)
+        local uvIds = version == 2 and editableMesh:BatchAdd(Enum.MeshAttribute.UV, uvValues) or nil
         local faces = table.create(triangleCount)
         local cornerVertexIds = table.create(triangleCount * 3)
         local cornerFaceIds = table.create(triangleCount * 3)
         local cornerColorIds = table.create(triangleCount * 3)
-        local triangleOffset = 20 + vertexCount * 15
+        local cornerUVIds = version == 2 and table.create(triangleCount * 3) or nil
+        local triangleOffset = 20 + vertexCount * vertexRecordBytes
 
         for index = 0, triangleCount - 1 do
             local offset = triangleOffset + index * 12
@@ -1634,20 +1664,20 @@ local function createEditableMeshFromBinary(bytes)
             local a = buffer.readu32(data, offset) + 1
             local b = buffer.readu32(data, offset + 4) + 1
             local c = buffer.readu32(data, offset + 8) + 1
-            cornerIndex += 1
-            cornerVertexIds[cornerIndex] = vertexIds[a]
-            cornerFaceIds[cornerIndex] = faceIds[index]
-            cornerColorIds[cornerIndex] = colorIds[vertexColorLookup[a]]
-            cornerIndex += 1
-            cornerVertexIds[cornerIndex] = vertexIds[b]
-            cornerFaceIds[cornerIndex] = faceIds[index]
-            cornerColorIds[cornerIndex] = colorIds[vertexColorLookup[b]]
-            cornerIndex += 1
-            cornerVertexIds[cornerIndex] = vertexIds[c]
-            cornerFaceIds[cornerIndex] = faceIds[index]
-            cornerColorIds[cornerIndex] = colorIds[vertexColorLookup[c]]
+            for _, vertexIndex in ipairs({a, b, c}) do
+                cornerIndex += 1
+                cornerVertexIds[cornerIndex] = vertexIds[vertexIndex]
+                cornerFaceIds[cornerIndex] = faceIds[index]
+                cornerColorIds[cornerIndex] = colorIds[vertexColorLookup[vertexIndex]]
+                if version == 2 then
+                    cornerUVIds[cornerIndex] = uvIds[vertexIndex]
+                end
+            end
         end
         editableMesh:BatchSetVertexFaceAttributes(cornerVertexIds, cornerFaceIds, cornerColorIds)
+        if version == 2 then
+            editableMesh:BatchSetVertexFaceAttributes(cornerVertexIds, cornerFaceIds, cornerUVIds)
+        end
         return editableMesh
     end)
     if not ok then
@@ -2129,6 +2159,9 @@ local function placeMeshPackage(data)
             renderPart.CanTouch = false
             renderPart.CanQuery = not useCollision
             renderPart.CastShadow = manifest.render.cast_shadows
+            if manifest.render.texture_asset_id then
+                renderPart.TextureID = "rbxassetid://" .. tostring(manifest.render.texture_asset_id)
+            end
             renderPart.CFrame = meshPackageCFrame(chunk.origin)
             renderPart:SetAttribute("RBLXTerrainGenerated", true)
             renderPart:SetAttribute("RBLXTerrainChunkId", chunk.id)
