@@ -335,7 +335,7 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                 mesh.update()
                 for material in source.data.materials:
                     mesh.materials.append(material)
-                for attr_name in ("RBLX_Elevation", "RBLX_Slope"):
+                for attr_name in ("RBLX_Elevation", "RBLX_BaseElevation", "RBLX_Slope"):
                     source_attr = source.data.attributes.get(attr_name)
                     if source_attr and source_attr.domain == "POINT" and source_attr.data_type == "FLOAT":
                         indices = [z * nx + x for z in range(z0, z1 + 1) for x in range(x0, x1 + 1)]
@@ -354,6 +354,10 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                         except (TypeError, ValueError):
                             pass
                 obj["rblxterrain_chunk_index"] = index
+                obj["rblxterrain_chunk_x_vertex_start"] = x0
+                obj["rblxterrain_chunk_z_vertex_start"] = z0
+                obj["rblxterrain_chunk_samples_x"] = x1 - x0 + 1
+                obj["rblxterrain_chunk_samples_z"] = z1 - z0 + 1
                 obj["rblxterrain_chunk_triangles"] = spec["triangles"]
                 obj["rblxterrain_chunk_width_studs"] = spec["width_studs"]
                 obj["rblxterrain_chunk_depth_studs"] = spec["depth_studs"]
