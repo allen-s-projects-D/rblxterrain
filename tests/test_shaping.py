@@ -115,6 +115,7 @@ class MultiTileShapingTests(unittest.TestCase):
             grid, hydraulic_iterations=20, rain=0.035, capacity=3.0,
             deposition=0.3, seed=42, river_strength=0.04,
             river_threshold=0.001, thermal_iterations=1,
+            height_scale=1000.0, height_offset=0.0,
         )
         self.assertIs(result, grid)
         self.assertEqual(len(grid), len(original))
