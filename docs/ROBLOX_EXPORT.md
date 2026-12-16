@@ -8,7 +8,7 @@ The add-on uses Blender units as Roblox studs for generated mesh dimensions. Con
 
 The PNG exporter writes a 16-bit grayscale PNG (unsigned big-endian samples). Black represents the lowest generated sample and white the highest. Values are normalized over the generated tile; the configured vertical range is therefore required when interpreting the heightmap.
 
-The exporter currently writes a heightfield, not Roblox's native voxel Terrain representation. Importing a heightmap into Roblox requires a compatible Studio import pipeline or a separate conversion step. No claim is made that PNG import alone creates voxel terrain.
+The exporter writes a matching JSON sidecar containing sample dimensions, world width/depth, vertical scale, seed, and the actual maximum elevation in studs. Keep the PNG and JSON together. The exporter writes a heightfield, not Roblox's native voxel Terrain representation. Importing a heightmap into Roblox requires a compatible Studio import pipeline or a separate conversion step. No claim is made that PNG import alone creates voxel terrain.
 
 ## Large worlds
 
