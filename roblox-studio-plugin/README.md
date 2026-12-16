@@ -23,7 +23,9 @@ Select all four files from the *same* exported tile folder:
 - `Height.json`: tile sample count, world dimensions, origin, vertical range, sea level and axes.
 - `palette.json`: exact RGB-to-material entries and optional Expanded Terrain slot definitions.
 
-Then click **Write voxel Terrain**. The plugin caches each source pixel, builds bounded voxel write regions, and shows progress. Cancellation stops before the next write. The importer wraps all Terrain writes in a ChangeHistoryService recording: a complete or partially completed import is one undoable action, while a failure before any voxel write cancels the recording. Use one Studio Undo to revert a partial import. After a complete write, the plugin reads back the four tile corners and center and checks voxel occupancy plus the expected stock material or custom material slot. It reports completion only when all five samples pass.
+For a native Heightmap/Colormap import that uses custom materials, first click **Prepare custom slots for native heightmap import**. This validates the stock palette colors against the current place and configures only empty additional slots from 23–63. Existing slots must match the declared base material, variant and tint. The operation is undoable; if any conflict is found, it stops before applying slot changes.
+
+For direct voxel import, click **Write voxel Terrain**. The plugin caches each source pixel, builds bounded voxel write regions, and shows progress. Cancellation stops before the next write. The importer wraps all Terrain writes in a ChangeHistoryService recording: a complete or partially completed import is one undoable action, while a failure before any voxel write cancels the recording. Use one Studio Undo to revert a partial import. After a complete write, the plugin reads back the unique corner and center positions and checks voxel occupancy plus the expected stock material or custom material slot. It reports completion only when every sampled position passes.
 
 ## Capabilities
 

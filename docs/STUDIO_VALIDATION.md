@@ -44,7 +44,7 @@ This checklist covers the native Terrain heightmap route and the RBLX Terrain St
 2. Use a tile with at least 3 × 3 pixels, then click **Write voxel Terrain**. The progress status should finish with **Read-back verified 5/5 unique samples**. Smaller tiles may contain fewer unique corner/center positions.
 3. Confirm the four corners and center report no occupancy or material mismatch. Inspect surface shape, rock subsurface and sea-level liquid in the 3D viewport.
 4. Undo the import and verify that the Terrain returns to its previous state.
-5. For a palette with additional custom materials, test a free fixed slot from 23–63. The first import may configure that slot. A repeat import with the same palette must pass without changing the slot. Then deliberately change its tint or base material and verify that a conflicting import stops before writing voxels. Built-in slots 2–22 must remain unchanged.
+5. For a palette with additional custom materials, load the four tile package files in the companion and click **Prepare custom slots for native heightmap import**. Verify each free fixed slot from 23–63 is configured and the stock slots are only checked, not changed. Repeat with the same palette; it must verify without changing any slot. Then deliberately change one custom slot's tint or base material and verify preparation fails without partial slot changes. Built-in slots 2–22 must remain unchanged.
 6. Cancel during a larger small-tile import. Verify the status indicates a partial write and that one Studio Undo restores the pre-import state.
 
 ## Failure and evidence capture

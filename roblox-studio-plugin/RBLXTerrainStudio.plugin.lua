@@ -109,8 +109,8 @@ local function makeInput(labelText, defaultText, order)
 end
 
 local helpLabel = makeLabel(
-    "Import a single tile's raw data files from the same folder. The native Studio Heightmap Importer remains the recommended route for very large maps.",
-    56,
+    "Load all four files from one tile. For custom palettes, prepare the slots before importing Height.png and Colormap.png through Terrain Editor. The native importer is recommended for large maps.",
+    70,
     1
 )
 local importButton = makeButton("1. Select tile package files", 2)

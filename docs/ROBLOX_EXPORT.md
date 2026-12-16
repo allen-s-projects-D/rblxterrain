@@ -40,6 +40,8 @@ Use `Height.png` and `Colormap.png` with Terrain Editor → Create → Import. E
 
 ### RBLX Terrain Studio companion plugin
 
+For a native Heightmap/Colormap import that uses custom palette entries, first load the four files from one tile folder in the companion plugin and click **Prepare custom slots for native heightmap import**. The plugin validates the current stock material colors and configures only empty additional slots declared in `palette.json`. It refuses occupied custom slots with a different base material, variant or tint. This ensures that the native importer sees the same material colors exported by Blender.
+
 For direct voxel writes, select `Height.raw16`, `Colormap.raw24`, `Height.json` and `palette.json` from the same tile folder. The companion writes 4-stud voxel channels, selects surface material, fills a rock subsurface, and writes liquid occupancy below sea level. It configures an additional custom slot only when the slot is empty; an occupied slot must exactly match the palette's base material, variant and color or the import stops with a conflict. Built-in material slots are resolved by their existing base material and are never overwritten. After writing, the plugin reads back five cells (four corners and the center) and verifies occupancy and surface material/index before reporting success. Optional noise-based cave carving is experimental. Direct writes are limited to 30 million cells per tile; use Studio's native heightmap importer for larger regions.
 
 ## Mesh route

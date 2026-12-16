@@ -33,8 +33,8 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - Erosion is built once over the world domain, and each tile uses a one-voxel halo for border slope evaluation; tile partitioning does not change exported height or automatic colormap samples.
 - Sculpt and building-pad offsets are captured from `RBLX_BaseElevation` in world studs and applied to the regenerated export field, including edited chunk meshes. Export rejects incomplete edit layers, mismatched source settings and unapplied object transforms.
 - An orientation fixture contains an L-shaped landmark to detect mirrored or rotated image mapping.
-- The editable stock palette contains Roblox's documented standard material RGB keys. Additional Expanded Terrain material definitions use fixed slots 23–63; stock material slots 2–22 are not reassigned.
-- Optional Roblox Studio companion plugin writes native 4-stud voxels, applies surface/subsurface materials and water, verifies five written samples by reading voxel channels back, and offers an early procedural cave-carving pass.
+- The editable stock palette contains Roblox's documented standard material RGB keys. Additional Expanded Terrain material definitions use fixed slots 23–63; stock material slots 2–22 are not reassigned. The Studio companion can validate/configure empty custom slots before using the native Heightmap/Colormap importer.
+- Optional Roblox Studio companion plugin writes native 4-stud voxels, applies surface/subsurface materials and water, reads back corner/center samples to verify voxel channels, and offers an early procedural cave-carving pass.
 
 ### Site shaping and curve guides
 
