@@ -19,6 +19,7 @@ from .rblxterrain.caves import build_geology_features, clip_cave_segments_to_rec
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute, create_point_color_attribute, copy_point_attribute
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid
 from .rblxterrain.materials import load_palette, classify_material_name, palette_color_linear, paint_color_grid_to_material_names
 from .rblxterrain.biomes import (
@@ -930,6 +931,55 @@ class RBLX_OT_set_paint_brush(bpy.types.Operator):
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
 
+def _resample_mesh_to_regular_top_grid(world_positions, polygons, samples_x, samples_z):
+    """Resample a horizontally sculpted surface to the regular SDF input grid.
+
+    The render mesh keeps its edited vertices. Collision uses the upper envelope
+    sampled by vertical rays, so X/Z vertex displacement is supported without
+    assuming the original regular-grid world coordinates.
+    """
+    if samples_x < 2 or samples_z < 2:
+        raise ValueError("Collision resampling needs at least a 2x2 source grid")
+    minimum = tuple(min(point[axis] for point in world_positions) for axis in range(3))
+    maximum = tuple(max(point[axis] for point in world_positions) for axis in range(3))
+    width = maximum[0] - minimum[0]
+    depth = maximum[2] - minimum[2]
+    if width <= 1e-4 or depth <= 1e-4:
+        raise ValueError("Horizontally sculpted mesh has a degenerate X/Z footprint")
+    if len(polygons) == 0:
+        raise ValueError("Collision resampling needs a mesh with faces")
+    tree = BVHTree.FromPolygons(
+        [Vector(point) for point in world_positions],
+        [tuple(int(index) for index in polygon.vertices) for polygon in polygons],
+        all_triangles=False,
+        epsilon=1e-6,
+    )
+    y_span = maximum[1] - minimum[1]
+    ray_origin_y = maximum[1] + max(8.0, y_span * 0.05 + 1.0)
+    ray_distance = ray_origin_y - minimum[1] + max(width, depth, 1.0)
+    epsilon_x = min(0.01, width / max(1000.0, samples_x * 100.0))
+    epsilon_z = min(0.01, depth / max(1000.0, samples_z * 100.0))
+    grid = []
+    ray_direction = Vector((0.0, -1.0, 0.0))
+    for z_index in range(samples_z):
+        z = minimum[2] + epsilon_z + (depth - 2.0 * epsilon_z) * z_index / (samples_z - 1)
+        row = []
+        for x_index in range(samples_x):
+            x = minimum[0] + epsilon_x + (width - 2.0 * epsilon_x) * x_index / (samples_x - 1)
+            origin = Vector((x, ray_origin_y, z))
+            location, normal, face_index, distance = tree.ray_cast(
+                origin, ray_direction, ray_distance
+            )
+            if location is None or face_index is None:
+                raise ValueError(
+                    "Could not sample the deformed mesh surface for volumetric collision. "
+                    "Collision export requires a continuous upper surface without vertical holes."
+                )
+            row.append(float(location.y))
+        grid.append(row)
+    return grid, width, depth, (minimum[0] + width * 0.5, (minimum[1] + maximum[1]) * 0.5, minimum[2] + depth * 0.5)
+
+
 def _collect_manual_cave_segments(scene, depsgraph):
     """Read marked Blender 3D curves as world-space Roblox cave centerlines."""
     segments = []
@@ -1216,23 +1266,19 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     world_positions.append((float(world.x), float(world.z), float(world.y)))
                 if not all(math.isfinite(value) for position in world_positions for value in position):
                     raise ValueError("%s contains non-finite world-space vertices" % chunk.name)
-                if s.mesh_collision_enabled:
-                    horizontal_tolerance = 0.05
-                    grid_origin_x = world_positions[0][0]
-                    grid_origin_z = world_positions[0][2]
-                    for vertex_index, position in enumerate(world_positions):
-                        local_x = vertex_index % nx
-                        local_z = vertex_index // nx
-                        expected_x = grid_origin_x + width * local_x / (nx - 1)
-                        expected_z = grid_origin_z + depth * local_z / (nz - 1)
-                        if abs(position[0] - expected_x) > horizontal_tolerance or abs(position[2] - expected_z) > horizontal_tolerance:
-                            raise ValueError(
-                                "%s has horizontal vertex displacement; volumetric collision requires an unchanged regular X/Z grid. Use the native voxel route for non-heightfield caves or overhangs."
-                                % chunk.name
-                            )
                 minima = tuple(min(position[axis] for position in world_positions) for axis in range(3))
                 maxima = tuple(max(position[axis] for position in world_positions) for axis in range(3))
                 origin = tuple((minima[axis] + maxima[axis]) * 0.5 for axis in range(3))
+                if s.mesh_collision_enabled:
+                    width = maxima[0] - minima[0]
+                    depth = maxima[2] - minima[2]
+                    if (width <= 1e-4 or depth <= 1e-4 or
+                            width > MAX_MESH_SIDE_STUDS + 1e-4 or
+                            depth > MAX_MESH_SIDE_STUDS + 1e-4):
+                        raise ValueError(
+                            "%s has a horizontally sculpted footprint outside the %.0f-stud collision chunk limit"
+                            % (chunk.name, MAX_MESH_SIDE_STUDS)
+                        )
                 local_positions = [
                     tuple(position[axis] - origin[axis] for axis in range(3))
                     for position in world_positions
@@ -1316,10 +1362,12 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     }
 
                 if s.mesh_collision_enabled:
-                    top_grid = [
-                        [world_positions[z * nx + x][1] for x in range(nx)]
-                        for z in range(nz)
-                    ]
+                    top_grid, width, depth, collision_origin = _resample_mesh_to_regular_top_grid(
+                        world_positions, chunk.data.polygons, nx, nz
+                    )
+                    collision_origin = (
+                        collision_origin[0], origin[1], collision_origin[2]
+                    )
                     normalized_grid = [
                         [(value - float(s.sea_level_y)) / max(1e-6, float(s.height)) for value in row]
                         for row in top_grid
@@ -1343,7 +1391,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                             row.append(min(1.0, math.atan(math.sqrt(gx * gx + gz * gz)) / (math.pi * 0.5)))
                         slope_grid.append(row)
                     geology = build_geology_features(
-                        normalized_grid, slope_grid, width, depth, origin[0], origin[2],
+                        normalized_grid, slope_grid, width, depth, collision_origin[0], collision_origin[2],
                         float(s.height), sea_level_y=float(s.sea_level_y), seed=int(s.seed),
                         cave_count=int(s.cave_count), cave_radius_studs=float(s.cave_radius_studs),
                         overhang_density=float(s.overhang_density), overhang_length_studs=float(s.overhang_length_studs), pixel_centers=False,
@@ -1351,8 +1399,8 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     cave_segments = list(geology.get("cave_segments", []))
                     chunk_manual_caves = clip_cave_segments_to_rect(
                         manual_cave_segments,
-                        origin[0] - width * 0.5, origin[2] - depth * 0.5,
-                        origin[0] + width * 0.5, origin[2] + depth * 0.5,
+                        collision_origin[0] - width * 0.5, collision_origin[2] - depth * 0.5,
+                        collision_origin[0] + width * 0.5, collision_origin[2] + depth * 0.5,
                     )
                     if len(cave_segments) + len(chunk_manual_caves) > 96:
                         raise ValueError(
@@ -1386,7 +1434,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                                 "network": network,
                             })
                     volume_pieces, collision_voxel_size = build_collision_volume(
-                        top_grid, width, depth, origin,
+                        top_grid, width, depth, collision_origin,
                         bottom_depth_studs=float(s.mesh_collision_bottom_depth),
                         voxel_size_studs=collision_voxel_size,
                         cave_segments=cave_segments,
