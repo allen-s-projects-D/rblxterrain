@@ -204,7 +204,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         ("SNOWY_MOUNTAINS","Snowy Mountains","High alpine relief and connected mountain chains"),
         ("HIGHLANDS","Highlands","Rolling elevated terrain with broad shoulders"),
         ("RIVER_VALLEY","River Valley","Broad lowland basin with stronger drainage"),
-        ("PLAINS","Western Plains","Low-relief grasslands and subdued mountain influence"),
+        ("PLAINS","Plains","Low-relief grasslands and subdued mountain influence"),
         ("SWAMPLANDS","Swamplands","Very low relief with soft surface variation"),
         ("SOUTHERN_COAST","Southern Coast","Coastal shelves, cliffs and rolling coastal uplands"),
         ("VOLCANIC_RANGES","Volcanic Ranges","Strong rugged relief and pronounced ridgelines")], default="CUSTOM")
@@ -1175,6 +1175,9 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
 
             package_chunks = []
             expected_index = 0
+            manual_cave_segments = _collect_manual_cave_segments(
+                context.scene, context.evaluated_depsgraph_get()
+            )
             for chunk in chunks:
                 index = int(chunk.get("rblxterrain_chunk_index", -1))
                 if index != expected_index:
@@ -1316,7 +1319,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     )
                     cave_segments = list(geology.get("cave_segments", []))
                     chunk_manual_caves = clip_cave_segments_to_rect(
-                        _collect_manual_cave_segments(context.scene, context.evaluated_depsgraph_get()),
+                        manual_cave_segments,
                         origin[0] - width * 0.5, origin[2] - depth * 0.5,
                         origin[0] + width * 0.5, origin[2] + depth * 0.5,
                     )
@@ -1383,8 +1386,9 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                         "stride": int(s.mesh_collision_stride),
                         "voxel_size_studs": collision_voxel_size,
                         "bottom_depth_studs": float(s.mesh_collision_bottom_depth),
-                        "caves_enabled": bool(s.cave_count > 0),
-                        "representation": "watertight signed-distance terrain volume with carved cave capsules/chambers and unioned cliff shelves",
+                        "caves_enabled": bool(cave_segments),
+                        "authored_cave_segment_count": len(chunk_manual_caves),
+                        "representation": "watertight signed-distance terrain volume with carved generated and authored cave centerlines, chambers and cliff shelves",
                         "piece_count": len(collision_records),
                         "pieces": collision_records,
                     }
