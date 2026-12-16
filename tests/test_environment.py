@@ -238,6 +238,22 @@ class EnvironmentalGenerationTests(unittest.TestCase):
             for right in instances[index + 1:]:
                 self.assertFalse(_footprints_overlap(left, right, 1.0))
 
+    def test_collision_broad_phase_covers_rotated_footprint_diagonals(self):
+        left = {
+            "id": "wide:left", "_priority": 1, "asset_key": "rock_boulder",
+            "position": [31.0, 0.0, 0.0], "yaw_radians": math.pi / 4,
+            "collision_footprint_half_extents_studs": [70.0, 70.0],
+        }
+        right = {
+            "id": "wide:right", "_priority": 2, "asset_key": "rock_boulder",
+            "position": [224.0, 0.0, 0.0], "yaw_radians": math.pi / 4,
+            "collision_footprint_half_extents_studs": [70.0, 70.0],
+        }
+        self.assertTrue(_footprints_overlap(left, right, 1.0))
+        survivors, rejected = _collision_filter([left, right], 1.0)
+        self.assertEqual(rejected, 1)
+        self.assertEqual(survivors, [left])
+
     def test_oriented_footprints_avoid_circle_false_positives_and_rotate_with_yaw(self):
         long_left = {
             "position": (0.0, 0.0, 0.0), "yaw_radians": 0.0,

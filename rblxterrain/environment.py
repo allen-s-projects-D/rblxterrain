@@ -242,14 +242,15 @@ def _collision_filter(candidates, margin_studs):
     if not candidates:
         return [], 0
     buckets = _spatial_buckets(candidates, _COLLISION_BUCKET_STUDS)
-    max_extent = max(max(_footprint_half_extents(item)) for item in candidates)
+    max_extent = max(math.hypot(*_footprint_half_extents(item)) for item in candidates)
     survivors, rejected = [], 0
     for candidate in candidates:
         x, _, z = candidate["position"]
         bx, bz = math.floor(x / _COLLISION_BUCKET_STUDS), math.floor(z / _COLLISION_BUCKET_STUDS)
         key = (candidate["_priority"], candidate["id"])
         width, depth = _footprint_half_extents(candidate)
-        bucket_range = int(math.ceil((max(width, depth) + max_extent + margin_studs) /
+        candidate_extent = math.hypot(width, depth)
+        bucket_range = int(math.ceil((candidate_extent + max_extent + margin_studs) /
                                      _COLLISION_BUCKET_STUDS)) + 1
         blocked = False
         for dz in range(-bucket_range, bucket_range + 1):
@@ -922,6 +923,9 @@ def build_environment_manifest(
             # post-ecology scale used by the Studio importer.
             asset = ASSET_CATALOG[item["asset_key"]]
             final_scale = float(item["scale"])
+            item["collision_radius_studs"] = round(
+                float(asset["collision_radius_studs"]) * final_scale, 4
+            )
             item["collision_footprint_half_extents_studs"] = [
                 round(float(asset.get("collision_half_width_studs", asset["collision_radius_studs"])) * final_scale, 4),
                 round(float(asset.get("collision_half_depth_studs", asset["collision_radius_studs"])) * final_scale, 4),
