@@ -282,11 +282,13 @@ def write_roblox_studio_instructions(path, width_studs, depth_studs, vertical_ra
         "Do not resize or resample either PNG before import.",
         "",
         "STUDIO COMPANION - DIRECT VOXEL IMPORT",
-        "Select these six files from this same tile folder:",
+        "Select these six terrain files from this same tile folder:",
         "Height.raw16, Colormap.raw24, Height.json, palette.json, Biome.raw8 and Geology.json.",
         "This path writes 4-stud voxels with biome surface materials, depth-based strata, caves, chambers and overhang shelves.",
         "The native PNG heightmap/colormap path above is surface-only and cannot represent caves or overhangs.",
-        "Direct voxel import streams bounded write blocks and has no fixed per-tile cell-count ceiling."
+        "Direct voxel import streams bounded write blocks and has no fixed per-tile cell-count ceiling.",
+        "Optional environmental placement: also select Instances.json, then use Place environment instances.",
+        "The instance manifest references named Model/BasePart templates in ServerStorage/RBLXTerrainAssets."
     ]
     if fallback_heightmap:
         content.insert(6, "Compatibility fallback heightmap (same elevation range): " + str(fallback_heightmap))
