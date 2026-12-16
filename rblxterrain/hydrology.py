@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: MIT
 """D8 flow accumulation and procedural river-channel carving."""
 import math
-from array import array
 
 def apply_river_carving(grid, strength=0.035, threshold_ratio=0.002):
     """Carve a deterministic drainage network from steepest-descent flow accumulation.
@@ -13,7 +12,6 @@ def apply_river_carving(grid, strength=0.035, threshold_ratio=0.002):
     if n < 3 or strength <= 0:
         return grid
     count = n * n
-    downstream = array("i", [-1]) * count
     accumulation = [1.0] * count
     order = sorted(range(count), key=lambda idx: grid[idx // n][idx % n], reverse=True)
     for idx in order:
@@ -35,7 +33,6 @@ def apply_river_carving(grid, strength=0.035, threshold_ratio=0.002):
                 if neighbor < lowest:
                     lowest = neighbor
                     receiver = ny * n + nx
-        downstream[idx] = receiver
         if receiver >= 0:
             accumulation[receiver] += accumulation[idx]
     threshold = max(4.0, count * max(0.0001, min(0.1, threshold_ratio)))
