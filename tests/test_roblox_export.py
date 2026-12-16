@@ -141,6 +141,13 @@ class RobloxExportTests(unittest.TestCase):
         result = classify_material_grid([[0.4, 0.7]], [[0.0, 0.8]], palette)
         self.assertEqual(result, [["Mud", "Mud"]])
 
+    def test_paint_quantizer_rejects_non_finite_components(self):
+        palette = load_palette()
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            paint_color_grid_to_material_names([[(float("nan"), 0.0, 0.0, 1.0)]], palette)
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            paint_color_grid_to_material_names([[(0.0, float("inf"), 0.0, 1.0)]], palette)
+
     def test_palette_rejects_duplicate_rgb_keys(self):
         with self.assertRaises(ValueError):
             validate_palette({"materials": [

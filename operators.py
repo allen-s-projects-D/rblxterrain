@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Blender operators and scene settings."""
+import math
+
 import bpy
 from bpy.props import IntProperty, FloatProperty, EnumProperty, StringProperty, BoolProperty
 from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion, apply_river_carving
