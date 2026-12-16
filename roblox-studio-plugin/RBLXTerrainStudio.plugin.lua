@@ -1118,7 +1118,7 @@ local function environmentPlacementCFrame(placement)
         forward = Vector3.new(0, 0, 1) - up * up.Z
     end
     forward = forward.Unit
-    local right = up:Cross(forward).Unit
+    local right = forward:Cross(up).Unit
     return CFrame.fromMatrix(
         Vector3.new(position[1], position[2], position[3]),
         right,
@@ -1327,6 +1327,7 @@ importButton.Activated:Connect(function()
     local success, prepared = pcall(prepareFiles, files)
     if not success then
         imported = nil
+        environmentButton.Active = false
         setStatus(tostring(prepared))
         return
     end
