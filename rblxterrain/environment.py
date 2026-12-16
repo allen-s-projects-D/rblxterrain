@@ -17,23 +17,23 @@ _FIRE_SPREAD_RADIUS_STUDS = 16.0
 _FIRE_SPREAD_WAVES = 4
 
 ASSET_CATALOG = {
-    "tree_deciduous": {"category": "tree", "description": "Temperate broadleaf tree", "collision_radius_studs": 7.0, "maturity_years": 42.0},
-    "tree_pine": {"category": "tree", "description": "Conifer or alpine pine", "collision_radius_studs": 6.0, "maturity_years": 55.0},
-    "tree_tropical": {"category": "tree", "description": "Tropical broadleaf tree", "collision_radius_studs": 8.0, "maturity_years": 36.0},
-    "tree_willow": {"category": "tree", "description": "Wetland willow tree", "collision_radius_studs": 7.5, "maturity_years": 32.0},
-    "tree_dead": {"category": "tree", "description": "Dead or fire-scarred tree", "collision_radius_studs": 5.0, "maturity_years": 48.0},
-    "rock_boulder": {"category": "rock", "description": "General weathered boulder", "collision_radius_studs": 4.0},
-    "rock_basalt": {"category": "rock", "description": "Dark volcanic basalt boulder", "collision_radius_studs": 4.2},
-    "rock_scree": {"category": "rock", "description": "Angular alpine scree or exposed rock", "collision_radius_studs": 2.2},
-    "rock_sandstone": {"category": "rock", "description": "Desert sandstone formation", "collision_radius_studs": 4.5},
-    "vegetation_bush": {"category": "vegetation", "description": "Temperate shrub or bush", "collision_radius_studs": 2.3, "maturity_years": 5.0, "shade_tolerance": 0.42},
-    "vegetation_fern": {"category": "vegetation", "description": "Forest fern cluster", "collision_radius_studs": 1.7, "maturity_years": 4.0, "shade_tolerance": 0.92},
-    "vegetation_reeds": {"category": "vegetation", "description": "Wetland reeds", "collision_radius_studs": 1.6, "maturity_years": 3.0, "shade_tolerance": 0.22},
-    "vegetation_grass": {"category": "vegetation", "description": "Small grass or flower clump", "collision_radius_studs": 1.3, "maturity_years": 2.5, "shade_tolerance": 0.12},
-    "vegetation_cactus": {"category": "vegetation", "description": "Dryland cactus or succulent", "collision_radius_studs": 1.8, "maturity_years": 8.0, "shade_tolerance": 0.08},
-    "vegetation_tropical": {"category": "vegetation", "description": "Tropical understory cluster", "collision_radius_studs": 2.1, "maturity_years": 4.5, "shade_tolerance": 0.82},
-    "vegetation_alpine": {"category": "vegetation", "description": "Low alpine or tundra shrub", "collision_radius_studs": 1.8, "maturity_years": 6.0, "shade_tolerance": 0.35},
-    "vegetation_volcanic": {"category": "vegetation", "description": "Sparse volcanic scrub", "collision_radius_studs": 1.6, "maturity_years": 5.0, "shade_tolerance": 0.10},
+    "tree_deciduous": {"category": "tree", "description": "Temperate broadleaf tree", "collision_radius_studs": 7.0, "collision_half_width_studs": 6.8, "collision_half_depth_studs": 5.4, "maturity_years": 42.0},
+    "tree_pine": {"category": "tree", "description": "Conifer or alpine pine", "collision_radius_studs": 6.0, "collision_half_width_studs": 5.6, "collision_half_depth_studs": 4.8, "maturity_years": 55.0},
+    "tree_tropical": {"category": "tree", "description": "Tropical broadleaf tree", "collision_radius_studs": 8.0, "collision_half_width_studs": 7.8, "collision_half_depth_studs": 6.4, "maturity_years": 36.0},
+    "tree_willow": {"category": "tree", "description": "Wetland willow tree", "collision_radius_studs": 7.5, "collision_half_width_studs": 7.2, "collision_half_depth_studs": 6.8, "maturity_years": 32.0},
+    "tree_dead": {"category": "tree", "description": "Dead or fire-scarred tree", "collision_radius_studs": 5.0, "collision_half_width_studs": 4.5, "collision_half_depth_studs": 4.2, "maturity_years": 48.0},
+    "rock_boulder": {"category": "rock", "description": "General weathered boulder", "collision_radius_studs": 4.0, "collision_half_width_studs": 3.8, "collision_half_depth_studs": 3.5},
+    "rock_basalt": {"category": "rock", "description": "Dark volcanic basalt boulder", "collision_radius_studs": 4.2, "collision_half_width_studs": 4.0, "collision_half_depth_studs": 3.8},
+    "rock_scree": {"category": "rock", "description": "Angular alpine scree or exposed rock", "collision_radius_studs": 2.2, "collision_half_width_studs": 2.2, "collision_half_depth_studs": 1.4},
+    "rock_sandstone": {"category": "rock", "description": "Desert sandstone formation", "collision_radius_studs": 4.5, "collision_half_width_studs": 4.5, "collision_half_depth_studs": 3.8},
+    "vegetation_bush": {"category": "vegetation", "description": "Temperate shrub or bush", "collision_radius_studs": 2.3, "collision_half_width_studs": 2.3, "collision_half_depth_studs": 1.8, "maturity_years": 5.0, "shade_tolerance": 0.42},
+    "vegetation_fern": {"category": "vegetation", "description": "Forest fern cluster", "collision_radius_studs": 1.7, "collision_half_width_studs": 1.7, "collision_half_depth_studs": 1.3, "maturity_years": 4.0, "shade_tolerance": 0.92},
+    "vegetation_reeds": {"category": "vegetation", "description": "Wetland reeds", "collision_radius_studs": 1.6, "collision_half_width_studs": 1.5, "collision_half_depth_studs": 1.1, "maturity_years": 3.0, "shade_tolerance": 0.22},
+    "vegetation_grass": {"category": "vegetation", "description": "Small grass or flower clump", "collision_radius_studs": 1.3, "collision_half_width_studs": 1.25, "collision_half_depth_studs": 1.0, "maturity_years": 2.5, "shade_tolerance": 0.12},
+    "vegetation_cactus": {"category": "vegetation", "description": "Dryland cactus or succulent", "collision_radius_studs": 1.8, "collision_half_width_studs": 1.6, "collision_half_depth_studs": 1.4, "maturity_years": 8.0, "shade_tolerance": 0.08},
+    "vegetation_tropical": {"category": "vegetation", "description": "Tropical understory cluster", "collision_radius_studs": 2.1, "collision_half_width_studs": 2.1, "collision_half_depth_studs": 1.7, "maturity_years": 4.5, "shade_tolerance": 0.82},
+    "vegetation_alpine": {"category": "vegetation", "description": "Low alpine or tundra shrub", "collision_radius_studs": 1.8, "collision_half_width_studs": 1.8, "collision_half_depth_studs": 1.3, "maturity_years": 6.0, "shade_tolerance": 0.35},
+    "vegetation_volcanic": {"category": "vegetation", "description": "Sparse volcanic scrub", "collision_radius_studs": 1.6, "collision_half_width_studs": 1.6, "collision_half_depth_studs": 1.2, "maturity_years": 5.0, "shade_tolerance": 0.10},
 }
 
 _TREE_ASSETS = {
@@ -186,23 +186,76 @@ def _spatial_buckets(instances, bucket_size):
     return buckets
 
 
+def _footprint_half_extents(item):
+    """Return scaled X/Z half-extents for an asset's authored scatter footprint."""
+    extents = item.get("collision_footprint_half_extents_studs")
+    if extents is not None:
+        if len(extents) != 2:
+            raise ValueError("Collision footprint must contain two half-extents")
+        width, depth = float(extents[0]), float(extents[1])
+    else:
+        asset = ASSET_CATALOG[item["asset_key"]]
+        scale = float(item.get("_base_scale", item.get("scale", 1.0)))
+        width = float(asset.get("collision_half_width_studs", asset["collision_radius_studs"])) * scale
+        depth = float(asset.get("collision_half_depth_studs", asset["collision_radius_studs"])) * scale
+    if not all(math.isfinite(value) and value > 0.0 for value in (width, depth)):
+        raise ValueError("Collision footprint half-extents must be finite and positive")
+    return width, depth
+
+
+def _footprints_overlap(left, right, margin_studs):
+    """Use a yaw-oriented rectangle SAT test instead of rejecting by a circle."""
+    left_x, _, left_z = left["position"]
+    right_x, _, right_z = right["position"]
+    delta_x, delta_z = right_x - left_x, right_z - left_z
+    left_width, left_depth = _footprint_half_extents(left)
+    right_width, right_depth = _footprint_half_extents(right)
+    left_yaw = float(left.get("yaw_radians", 0.0))
+    right_yaw = float(right.get("yaw_radians", 0.0))
+    if not all(math.isfinite(value) for value in (left_yaw, right_yaw)):
+        raise ValueError("Collision footprint yaw must be finite")
+
+    def basis(yaw):
+        cosine, sine = math.cos(yaw), math.sin(yaw)
+        return ((cosine, sine), (-sine, cosine))
+
+    left_axes, right_axes = basis(left_yaw), basis(right_yaw)
+    for axis in left_axes + right_axes:
+        distance = abs(delta_x * axis[0] + delta_z * axis[1])
+        left_projection = (
+            abs(axis[0] * left_axes[0][0] + axis[1] * left_axes[0][1]) * left_width +
+            abs(axis[0] * left_axes[1][0] + axis[1] * left_axes[1][1]) * left_depth
+        )
+        right_projection = (
+            abs(axis[0] * right_axes[0][0] + axis[1] * right_axes[0][1]) * right_width +
+            abs(axis[0] * right_axes[1][0] + axis[1] * right_axes[1][1]) * right_depth
+        )
+        if distance >= left_projection + right_projection + float(margin_studs):
+            return False
+    return True
+
+
 def _collision_filter(candidates, margin_studs):
-    """Keep local priority minima; overlapping candidate footprints cannot both survive."""
+    """Keep local priority minima using yaw-aware oriented footprint exclusion."""
+    if not candidates:
+        return [], 0
     buckets = _spatial_buckets(candidates, _COLLISION_BUCKET_STUDS)
+    max_extent = max(max(_footprint_half_extents(item)) for item in candidates)
     survivors, rejected = [], 0
     for candidate in candidates:
         x, _, z = candidate["position"]
         bx, bz = math.floor(x / _COLLISION_BUCKET_STUDS), math.floor(z / _COLLISION_BUCKET_STUDS)
         key = (candidate["_priority"], candidate["id"])
+        width, depth = _footprint_half_extents(candidate)
+        bucket_range = int(math.ceil((max(width, depth) + max_extent + margin_studs) /
+                                     _COLLISION_BUCKET_STUDS)) + 1
         blocked = False
-        for dz in (-2, -1, 0, 1, 2):
-            for dx in (-2, -1, 0, 1, 2):
+        for dz in range(-bucket_range, bucket_range + 1):
+            for dx in range(-bucket_range, bucket_range + 1):
                 for other in buckets.get((bx + dx, bz + dz), ()):
                     if other is candidate or (other["_priority"], other["id"]) >= key:
                         continue
-                    ox, _, oz = other["position"]
-                    minimum = candidate["collision_radius_studs"] + other["collision_radius_studs"] + margin_studs
-                    if (x - ox) ** 2 + (z - oz) ** 2 < minimum * minimum:
+                    if _footprints_overlap(candidate, other, margin_studs):
                         blocked = True
                         break
                 if blocked:
@@ -330,6 +383,12 @@ def _generate_seed_dispersal_candidates(
                 _random01(cell_x, cell_z, seed, salt + 8) * min(5, ecology_years + 1)
             ))
             radius = ASSET_CATALOG[asset_key]["collision_radius_studs"] * scale
+            footprint_width = ASSET_CATALOG[asset_key].get(
+                "collision_half_width_studs", ASSET_CATALOG[asset_key]["collision_radius_studs"]
+            ) * scale
+            footprint_depth = ASSET_CATALOG[asset_key].get(
+                "collision_half_depth_studs", ASSET_CATALOG[asset_key]["collision_radius_studs"]
+            ) * scale
             result.append({
                 "_priority": _hash32(cell_x, cell_z, seed, salt + 9),
                 "_cell_x": cell_x, "_cell_z": cell_z, "_seed": seed,
@@ -350,6 +409,9 @@ def _generate_seed_dispersal_candidates(
                 "yaw_radians": round(_random01(cell_x, cell_z, seed, salt + 10) * math.tau, 7),
                 "scale": round(scale, 5),
                 "collision_radius_studs": round(radius, 4),
+                "collision_footprint_half_extents_studs": [
+                    round(footprint_width, 4), round(footprint_depth, 4)
+                ],
                 "biome_id": biome_id, "biome": BIOME_NAMES.get(biome_id, "UNKNOWN"),
                 "surface_slope": round(normalized_slope, 6),
                 "ecology": {"age_years": seed_age, "growth": 0.0, "health": 0.5,
@@ -717,6 +779,12 @@ def build_environment_manifest(
                 age = int(math.floor(_random01(cell_x, cell_z, seed, salt + 8) * (ecology_years + 1))) if ecology_enabled else 0
                 quality = max(0.05, min(1.0, suitability * (0.82 + cluster * 0.18)))
                 radius = ASSET_CATALOG[asset_key]["collision_radius_studs"] * scale
+                footprint_width = ASSET_CATALOG[asset_key].get(
+                    "collision_half_width_studs", ASSET_CATALOG[asset_key]["collision_radius_studs"]
+                ) * scale
+                footprint_depth = ASSET_CATALOG[asset_key].get(
+                    "collision_half_depth_studs", ASSET_CATALOG[asset_key]["collision_radius_studs"]
+                ) * scale
                 emitted.append({
                     "_priority": _hash32(cell_x, cell_z, seed, salt + 7),
                     "_cell_x": cell_x, "_cell_z": cell_z, "_seed": seed,
@@ -735,6 +803,9 @@ def build_environment_manifest(
                     "normal": [round(value, 7) for value in normal],
                     "yaw_radians": round(_random01(cell_x, cell_z, seed, salt + 6) * math.tau, 7),
                     "scale": round(scale, 5), "collision_radius_studs": round(radius, 4),
+                    "collision_footprint_half_extents_studs": [
+                        round(footprint_width, 4), round(footprint_depth, 4)
+                    ],
                     "biome_id": biome_id, "biome": BIOME_NAMES.get(biome_id, "UNKNOWN"),
                     "surface_slope": round(slope, 6),
                     "ecology": {"age_years": age, "growth": 1.0, "health": round(quality, 5),

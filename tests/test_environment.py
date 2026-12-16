@@ -5,6 +5,7 @@ import unittest
 from rblxterrain.environment import (
     ASSET_CATALOG,
     _propagate_fire_events,
+    _footprints_overlap,
     asset_catalog_manifest,
     build_environment_manifest,
 )
@@ -164,10 +165,23 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         instances = manifest["instances"]
         for index, left in enumerate(instances):
             for right in instances[index + 1:]:
-                lx, _, lz = left["position"]
-                rx, _, rz = right["position"]
-                required = left["collision_radius_studs"] + right["collision_radius_studs"] + 1.0
-                self.assertGreaterEqual(math.hypot(lx - rx, lz - rz) + 1e-4, required)
+                self.assertFalse(_footprints_overlap(left, right, 1.0))
+
+    def test_oriented_footprints_avoid_circle_false_positives_and_rotate_with_yaw(self):
+        long_left = {
+            "position": (0.0, 0.0, 0.0), "yaw_radians": 0.0,
+            "collision_footprint_half_extents_studs": [5.0, 1.0],
+        }
+        parallel_offset = {
+            "position": (0.0, 0.0, 4.0), "yaw_radians": 0.0,
+            "collision_footprint_half_extents_studs": [5.0, 1.0],
+        }
+        self.assertFalse(_footprints_overlap(long_left, parallel_offset, 1.0))
+        rotated_crossing = {
+            "position": (0.0, 0.0, 0.5), "yaw_radians": math.pi * 0.5,
+            "collision_footprint_half_extents_studs": [5.0, 1.0],
+        }
+        self.assertTrue(_footprints_overlap(long_left, rotated_crossing, 1.0))
 
     def test_ecology_can_be_disabled(self):
         height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)

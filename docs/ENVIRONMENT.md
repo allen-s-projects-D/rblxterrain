@@ -24,9 +24,9 @@ Density is not a percent of land area. Candidates must pass biome suitability, s
 
 ## Collision-aware placement
 
-Every asset catalog entry has an estimated horizontal collision radius. The exporter multiplies this by candidate scale, compares nearby footprints in a spatial hash, and keeps deterministic priority winners when circles overlap plus the configured clearance. The process runs in a 64-stud neighborhood around the tile, then clips accepted results to that tile's half-open bounds. The exporter samples an 80-stud halo (20 terrain pixels) so collision and ecology decisions near tile edges see the same neighbors when the same region is exported using different tile sizes.
+Every asset catalog entry has an estimated local X/Z footprint using half-width and half-depth values. The exporter scales these dimensions, rotates the oriented rectangle by candidate yaw, and uses a four-axis separating-axis test to keep deterministic priority winners when footprints overlap plus the configured clearance. The legacy collision radius is still emitted for downstream compatibility and diagnostics. A dynamic spatial-hash query range is derived from the largest scaled footprint, rather than assuming one fixed search radius. The process runs in a 64-stud neighborhood around the tile, then clips accepted results to that tile's half-open bounds. The exporter samples an 80-stud halo (20 terrain pixels) so collision and ecology decisions near tile edges see the same neighbors when the same region is exported using different tile sizes.
 
-Collision radii are conservative authoring estimates, not exact Roblox bounding-box or physics queries. Developers should adjust catalog radii to match custom asset footprints. The filter cannot detect overhang, vertical intersections, underground geometry or arbitrary model-part intersections; those are outside this 2D surface scatter model.
+Footprint dimensions are conservative asset-catalog estimates, not exact Roblox bounding-box or physics queries. Developers should adjust the half-width/half-depth values to match custom asset templates. The filter now respects yaw and elongated ground footprints, but it cannot detect overhang, vertical intersections, underground geometry or arbitrary model-part intersections; those remain outside this 2D surface scatter model.
 
 ## Ecological growth snapshot
 
