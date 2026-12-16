@@ -1,20 +1,48 @@
 # Architecture
 
-RBLX Terrain Studio is split into a Blender-facing layer and a deterministic procedural core.
+RBLX Terrain Studio separates the procedural field, Blender authoring, Roblox package export, and Roblox Studio voxel writer.
 
-- `rblxterrain/noise.py`: deterministic lattice value noise, fBm, ridged multifractal noise, and domain warping.
-- `rblxterrain/engine.py`: landmass masks, macro relief, coherent directional ridge systems, valley shaping, coastal shelves, hydraulic droplet erosion, and thermal talus relaxation.
-- `rblxterrain/hydrology.py`: D8 steepest-descent flow accumulation and drainage-network carving.
-- `rblxterrain/export.py`: standards-compliant 16-bit grayscale PNG encoding using only Python's standard library.
-- `operators.py`: Blender property group, mesh generation, elevation/slope vertex attributes, metadata, and heightmap export.
-- `ui.py`: Viewport sidebar panel.
+## Blender extension
 
-The core does not import `bpy`, so algorithm tests can run with ordinary Python. The add-on does not use NumPy or external dependencies.
+- `rblxterrain/noise.py`: deterministic value noise, fBm, ridged noise and domain warping.
+- `rblxterrain/engine.py`: rectangular signed heightfields, continent masks, coherent mountain ranges, coastal shelves and bathymetry. NumPy generation is processed in row slabs to cap temporary memory; a pure-Python fallback is available.
+- `rblxterrain/hydrology.py`: D8 steepest-descent flow accumulation and drainage carving.
+- `rblxterrain/overrides.py`: resampling of persistent sculpt and material-paint edit fields.
+- `rblxterrain/materials.py`: editable stock/custom material palette, exact RGB validation and Blender-linear/sRGB conversion.
+- `rblxterrain/roblox_package.py`: 4-stud sample generation, balanced tiling, material maps, raw streams, JSON metadata and Studio instructions.
+- `rblxterrain/mesh_chunks.py`: crack-free regular-grid chunk planning and Roblox mesh preflight metrics.
+- `rblxterrain/export.py`: streaming, stdlib PNG and raw binary writers.
+- `operators.py` and `ui.py`: Blender properties, generation, painting, mesh splitting, preflight and export UI.
+- `blender_compat.py`: the only location for Blender version checks and small API adapters.
 
-## Coordinate and scale model
+The procedural engine does not require `bpy`. NumPy is used by the fast Blender path when available; the pure-Python generator remains available for standalone tests and portability.
 
-The horizontal grid spans the configured width and depth in Blender units. Noise is sampled in world coordinates using the configured world envelope and tile origin. Adjacent tiles with the same seed and envelope share identical boundary samples. The generated height fraction is multiplied by the configured vertical range. When the target is Roblox, treat those values as studs. The exported heightmap stores normalized elevation in unsigned 16-bit grayscale; retain the configured vertical range as import metadata.
+## Edit preservation
 
-## Compatibility
+Generated mesh vertices store the procedural baseline in `RBLX_BaseElevation`. The difference between the current vertex Z and that baseline is the sculpt delta. On regeneration, the procedural field is rebuilt, the stored delta is resampled and applied, and a new baseline is written.
 
-The root `__init__.py` retains `bl_info` for legacy installation (Blender 3.6+). The extension manifest targets Blender 4.2+, where Blender's Extensions system is available. The implementation intentionally uses stable APIs shared by both paths.
+Material painting is stored in the point-domain color attribute `RBLX_MaterialPaint`. It is captured before regeneration, resampled to the new grid and copied into mesh chunks. During export, the linear paint color is converted to sRGB and quantized to the nearest configured palette entry. Dyntopo and remeshing change the regular grid topology and therefore are not supported by this preservation workflow.
+
+## World coordinates
+
+The master Legends of War world envelope is 36,864 studs. The same seed and envelope must be used for every tile. Tile origins are world-space centers. Procedural noise is evaluated using world coordinates, so samples that represent the same world coordinate are deterministic across separate generation calls.
+
+Blender coordinates map to Roblox as follows:
+
+| Blender | Roblox |
+|---|---|
+| X | X |
+| Y | Z |
+| Z | Y |
+
+Heightmap rows are emitted north-to-south (positive Z to negative Z); columns run negative X to positive X.
+
+## Roblox export paths
+
+1. **Native Terrain Importer:** 16-bit height PNG plus exact-byte RGB colormap PNG, one 4-stud voxel per pixel. This is the recommended path for large world tiles.
+2. **Studio companion plugin:** raw16 elevation and raw24 material streams are read directly and written with `Terrain:WriteVoxelChannels`. It is intended for smaller feature tiles, additional voxel channels, water and the early cave pass.
+3. **Mesh chunks:** conventional meshes are split into regular patches under the configured triangle and side-length limits. Chunks reuse source border samples exactly.
+
+## Version policy
+
+The supported baseline is Blender 4.5 LTS and newer, with no maximum-version cap. Blender 3.6 and 4.2 are intentionally not supported. The extension package includes `blender_manifest.toml`; the source also retains `bl_info` for Blender's manual add-on installer. The 4.5, 5.2 and 5.3.1 compatibility matrix is defined in `.github/workflows/blender-compatibility.yml`.
