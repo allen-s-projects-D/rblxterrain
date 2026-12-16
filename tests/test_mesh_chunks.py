@@ -31,6 +31,13 @@ class MeshChunkTests(unittest.TestCase):
         self.assertFalse(report["valid"])
         self.assertEqual(len(report["errors"]), 4)
 
+    def test_preflight_detects_unapplied_rotation(self):
+        report = preflight_mesh_metrics(
+            "rotated", (1024, 1024, 300), 12000, 1, (1, 1, 1), (0.0, 0.2, 0.0)
+        )
+        self.assertFalse(report["valid"])
+        self.assertIn("Object rotation is unapplied", report["errors"])
+
     def test_preflight_accepts_roblox_safe_mesh(self):
         report = preflight_mesh_metrics(
             "safe", (1024, 1024, 300), 12000, 1, (1, 1, 1)
