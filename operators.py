@@ -70,8 +70,8 @@ class RBLX_OT_generate(bpy.types.Operator):
     def execute(self, context):
         s = context.scene.rblx_terrain
         n = s.resolution + (1 if s.resolution % 2 == 0 else 0)
-        if n*n > 600000:
-            self.report({"ERROR"}, "Resolution exceeds the safe 600k-vertex preview budget")
+        if n*n > 1100000:
+            self.report({"ERROR"}, "Resolution exceeds the safe 1.1-million-vertex mesh budget")
             return {"CANCELLED"}
         cfg = _config(s)
         grid = generate_heightfield(cfg)
@@ -111,6 +111,7 @@ class RBLX_OT_generate(bpy.types.Operator):
         # Per-vertex attributes provide useful elevation/slope data for material authoring.
         elevations = [value * s.height for row in grid for value in row]
         slopes = []
+        import math
         dx = max(1e-9, s.width / (n - 1))
         dy = max(1e-9, s.depth / (n - 1))
         for y in range(n):
@@ -121,7 +122,6 @@ class RBLX_OT_generate(bpy.types.Operator):
                 up = grid[min(n-1, y+1)][x] * s.height
                 gx = (right-left) / (dx * (2 if 0 < x < n-1 else 1))
                 gy = (up-down) / (dy * (2 if 0 < y < n-1 else 1))
-                import math
                 slopes.append(min(1.0, math.atan(math.sqrt(gx*gx+gy*gy)) / (math.pi*0.5)))
         elevation_attr = mesh.attributes.new(name="RBLX_Elevation", type="FLOAT", domain="POINT")
         elevation_attr.data.foreach_set("value", elevations)
