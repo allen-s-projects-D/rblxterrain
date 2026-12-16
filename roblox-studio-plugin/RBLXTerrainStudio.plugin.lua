@@ -209,24 +209,32 @@ local function meshBinaryInfo(bytes, label)
     local version = buffer.readu32(data, 8)
     local vertexCount = buffer.readu32(data, 12)
     local triangleCount = buffer.readu32(data, 16)
-    if magic ~= "RBLXMESH" or version ~= 1 then
+    if magic ~= "RBLXMESH" or (version ~= 1 and version ~= 2) then
         error(label .. " has an unsupported binary signature or version")
     end
+    local vertexStride = version == 2 and 23 or 15
     if vertexCount < 3 or vertexCount > 30000 or triangleCount < 1 or triangleCount > 19998 then
         error(label .. " exceeds the mesh vertex or triangle safety limit")
     end
-    local expectedBytes = 20 + vertexCount * 15 + triangleCount * 12
+    local expectedBytes = 20 + vertexCount * vertexStride + triangleCount * 12
     if #bytes ~= expectedBytes then
         error(label .. " byte length does not match the header counts")
     end
     for index = 0, vertexCount - 1 do
-        local offset = 20 + index * 15
+        local offset = 20 + index * vertexStride
         local x = buffer.readf32(data, offset)
         local y = buffer.readf32(data, offset + 4)
         local z = buffer.readf32(data, offset + 8)
         if not meshIsFinite(x) or not meshIsFinite(y) or not meshIsFinite(z) or
             math.abs(x) > 32768 or math.abs(y) > 32768 or math.abs(z) > 32768 then
             error(label .. " contains a non-finite or out-of-range vertex")
+        end
+        if version == 2 then
+            local u = buffer.readf32(data, offset + 15)
+            local v = buffer.readf32(data, offset + 19)
+            if not meshIsFinite(u) or not meshIsFinite(v) or u < 0 or u > 1 or v < 0 or v > 1 then
+                error(label .. " contains invalid normalized UV coordinates")
+            end
         end
     end
     local triangleOffset = 20 + vertexCount * 15
@@ -241,6 +249,8 @@ local function meshBinaryInfo(bytes, label)
         end
     end
     return {
+        version = version,
+        vertex_stride = vertexStride,
         vertex_count = vertexCount,
         triangle_count = triangleCount,
         byte_count = expectedBytes,
@@ -260,7 +270,7 @@ local function prepareMeshPackage(files)
     local manifest = decodeJson(byName["MeshPackage.json"], "MeshPackage.json")
     if type(manifest) ~= "table" or
         manifest.format ~= "RBLX Terrain Studio Mesh Chunk Package" or
-        (manifest.format_version ~= 1 and manifest.format_version ~= 2) or
+        (manifest.format_version ~= 1 and manifest.format_version ~= 2 and manifest.format_version ~= 3) or
         type(manifest.source_name) ~= "string" or manifest.source_name == "" or
         type(manifest.chunks) ~= "table" or #manifest.chunks < 1 or #manifest.chunks > MAX_MESH_CHUNKS or
         manifest.chunk_count ~= #manifest.chunks or
@@ -316,6 +326,7 @@ local function prepareMeshPackage(files)
 
     local usedFiles = {}
     local binaryInfo = {}
+    local textureInfo = {}
     local seenIds = {}
     local requiredTiers = manifest.lod.enabled and {0, 1, 2} or {0}
     local function validateFile(entry, fileKind, chunkId)
@@ -337,6 +348,13 @@ local function prepareMeshPackage(files)
         local info = meshBinaryInfo(bytes, entry.file)
         if info.vertex_count ~= entry.vertex_count or info.triangle_count ~= entry.triangle_count then
             error(entry.file .. " counts do not match MeshPackage.json")
+        end
+        if manifest.format_version >= 3 then
+            local expectedVersion = fileKind:match("^LOD") and 2 or 1
+            if info.version ~= expectedVersion then
+                error(entry.file .. " uses binary version " .. tostring(info.version) ..
+                    " but " .. fileKind .. " requires version " .. tostring(expectedVersion))
+            end
         end
         binaryInfo[entry.file] = {bytes = bytes, info = info}
     end
@@ -370,6 +388,30 @@ local function prepareMeshPackage(files)
         for _, tier in ipairs(requiredTiers) do
             validateFile(chunk.lods[tostring(tier)], "LOD" .. tostring(tier), chunk.id)
         end
+        if manifest.format_version >= 3 then
+            local texture = chunk.texture
+            if type(texture) ~= "table" or type(texture.file) ~= "string" or texture.file == "" or
+                string.find(texture.file, "[/\\]") or texture.file == "." or texture.file == ".." or
+                usedFiles[texture.file] then
+                error("Mesh chunk " .. tostring(chunk.id) .. " has an invalid or duplicate texture file")
+            end
+            local textureWidth, textureHeight = tonumber(texture.width), tonumber(texture.height)
+            local textureBytes = byName[texture.file]
+            if not textureWidth or not textureHeight or textureWidth % 1 ~= 0 or textureHeight % 1 ~= 0 or
+                textureWidth < 2 or textureHeight < 2 or textureWidth > 256 or textureHeight > 256 or
+                texture.format ~= "RGBA8" or texture.origin ~= "top-left" or
+                type(textureBytes) ~= "string" or #textureBytes ~= textureWidth * textureHeight * 4 or
+                tonumber(texture.bytes) ~= #textureBytes then
+                error("Mesh chunk " .. tostring(chunk.id) .. " has an invalid RGBA8 texture sidecar")
+            end
+            usedFiles[texture.file] = true
+            textureInfo[chunk.id] = {
+                bytes = textureBytes,
+                width = textureWidth,
+                height = textureHeight,
+                file = texture.file,
+            }
+        end
         if manifest.collision.enabled then
             if manifest.format_version >= 2 then
                 if type(chunk.collision) ~= "table" then
@@ -392,6 +434,7 @@ local function prepareMeshPackage(files)
     return {
         manifest = manifest,
         binaries = binaryInfo,
+        textures = textureInfo,
         package_name = string.gsub(manifest.source_name, "[^%w_%-]", "_"),
     }
 end
@@ -1574,6 +1617,24 @@ end
 
 
 local retainedEditableMeshes = {}
+local retainedEditableImages = {}
+
+local function createEditableImageFromTexture(texture)
+    local size = Vector2.new(texture.width, texture.height)
+    local editableImage = AssetService:CreateEditableImage({Size = size})
+    if not editableImage then
+        error("Studio could not allocate an EditableImage; reduce the number or resolution of texture atlases.")
+    end
+    local ok, err = pcall(function()
+        editableImage:WritePixelsBuffer(Vector2.zero, size, buffer.fromstring(texture.bytes))
+    end)
+    if not ok then
+        pcall(function() editableImage:Destroy() end)
+        error("Editable terrain texture creation failed: " .. tostring(err))
+    end
+    table.insert(retainedEditableImages, editableImage)
+    return editableImage
+end
 
 local function createEditableMeshFromBinary(bytes)
     local editableMesh = nil
@@ -1583,21 +1644,30 @@ local function createEditableMeshFromBinary(bytes)
             error("Studio could not allocate an EditableMesh. Increase the collision voxel size or reduce chunk density.")
         end
         local data = buffer.fromstring(bytes)
+        local binaryVersion = buffer.readu32(data, 8)
+        local vertexStride = binaryVersion == 2 and 23 or 15
         local vertexCount = buffer.readu32(data, 12)
         local triangleCount = buffer.readu32(data, 16)
         local positions = table.create(vertexCount)
+        local uvValues = binaryVersion == 2 and table.create(vertexCount) or nil
         local uniqueColors = {}
         local colorAlphas = {}
         local colorLookup = {}
         local vertexColorLookup = table.create(vertexCount)
 
         for index = 0, vertexCount - 1 do
-            local offset = 20 + index * 15
+            local offset = 20 + index * vertexStride
             positions[index + 1] = Vector3.new(
                 buffer.readf32(data, offset),
                 buffer.readf32(data, offset + 4),
                 buffer.readf32(data, offset + 8)
             )
+            if uvValues then
+                uvValues[index + 1] = Vector2.new(
+                    buffer.readf32(data, offset + 15),
+                    buffer.readf32(data, offset + 19)
+                )
+            end
             local red = buffer.readu8(data, offset + 12)
             local green = buffer.readu8(data, offset + 13)
             local blue = buffer.readu8(data, offset + 14)
@@ -1614,11 +1684,12 @@ local function createEditableMeshFromBinary(bytes)
 
         local vertexIds = editableMesh:BatchAdd(Enum.MeshAttribute.Vertex, positions)
         local colorIds = editableMesh:BatchAdd(Enum.MeshAttribute.Color, uniqueColors, colorAlphas)
+        local uvIds = uvValues and editableMesh:BatchAdd(Enum.MeshAttribute.UV, uvValues) or nil
         local faces = table.create(triangleCount)
         local cornerVertexIds = table.create(triangleCount * 3)
         local cornerFaceIds = table.create(triangleCount * 3)
         local cornerColorIds = table.create(triangleCount * 3)
-        local triangleOffset = 20 + vertexCount * 15
+        local triangleOffset = 20 + vertexCount * vertexStride
 
         for index = 0, triangleCount - 1 do
             local offset = triangleOffset + index * 12
@@ -1635,6 +1706,9 @@ local function createEditableMeshFromBinary(bytes)
             local a = buffer.readu32(data, offset) + 1
             local b = buffer.readu32(data, offset + 4) + 1
             local c = buffer.readu32(data, offset + 8) + 1
+            if uvIds then
+                editableMesh:SetFaceUVs(faceIds[index], {uvIds[a], uvIds[b], uvIds[c]})
+            end
             cornerIndex += 1
             cornerVertexIds[cornerIndex] = vertexIds[a]
             cornerFaceIds[cornerIndex] = faceIds[index]
@@ -1758,6 +1832,9 @@ local function storeMeshAssetRegistryId(data, key, assetId, version)
 end
 
 local function meshAssetKey(chunkId, kind, tier)
+    if kind == "Texture" then
+        return string.format("Chunk_%04d_Texture", chunkId)
+    end
     if kind == "LOD" then
         return string.format("Chunk_%04d_LOD%d", chunkId, tier)
     end
@@ -1824,7 +1901,7 @@ local function publishMeshPackage(data)
         pcall(function() editableMesh:Destroy() end)
         if not ok then
             error("Roblox mesh asset publish failed for " .. key .. ": " .. tostring(result) ..
-                ". Check locally-loaded plugin status, Studio asset publishing beta and AssetCreateUpdate access.")
+                ". Check the locally loaded plugin's asset-creation permission and creator access.")
         end
         if result ~= successResult then
             error("Roblox rejected mesh asset " .. key .. ": " .. tostring(result) .. " / " .. tostring(value))
@@ -1844,6 +1921,49 @@ local function publishMeshPackage(data)
             local key = meshAssetKey(chunk.id, "LOD", tier)
             publishOne(data.binaries[entry.file].bytes, key,
                 string.format("%s %s Chunk %04d LOD %d", prefix, data.manifest.source_name, chunk.id, tier))
+            task.wait()
+        end
+        local texture = data.textures[chunk.id]
+        if texture then
+            if stopIfCancelled() then return false end
+            local key = meshAssetKey(chunk.id, "Texture", 0)
+            local editableImage = createEditableImageFromTexture(texture)
+            local existingId = meshAssetRegistryId(data, key)
+            local existingNumericId = existingId and tonumber(existingId) or nil
+            if existingId and (
+                not meshIsFinite(existingNumericId) or existingNumericId <= 0 or existingNumericId % 1 ~= 0
+            ) then
+                editableImage:Destroy()
+                error("Persistent texture asset registry contains an invalid ID for " .. key)
+            end
+            local requestParameters = {
+                Name = string.sub(string.format("%s %s Chunk %04d Texture", prefix, data.manifest.source_name, chunk.id), 1, 50),
+                Description = "Generated terrain color texture for " .. data.manifest.source_name,
+                CreatorType = creatorType,
+            }
+            if creatorId then requestParameters.CreatorId = creatorId end
+            local ok, result, value = pcall(function()
+                if existingId then
+                    return AssetService:CreateAssetVersionAsync(
+                        editableImage, Enum.AssetType.Image, existingNumericId, requestParameters
+                    )
+                end
+                return AssetService:CreateAssetAsync(editableImage, Enum.AssetType.Image, requestParameters)
+            end)
+            pcall(function() editableImage:Destroy() end)
+            if not ok then
+                error("Terrain texture asset publishing failed for " .. key .. ": " .. tostring(result) ..
+                    ". Check the plugin's asset-creation permission and creator access.")
+            end
+            if result ~= successResult then
+                error("Roblox rejected terrain texture " .. key .. ": " .. tostring(result) .. " / " .. tostring(value))
+            end
+            local assetId = existingId or value
+            if not assetId then
+                error("Roblox reported a successful texture upload without returning an asset ID for " .. key)
+            end
+            storeMeshAssetRegistryId(data, key, assetId, existingId and value or 1)
+            if existingId then updated += 1 else published += 1 end
             task.wait()
         end
         if data.manifest.collision.enabled then
@@ -1901,6 +2021,9 @@ local function setLazyTier(state, tier)
     newPart.CanQuery = state.canQuery
     newPart.CastShadow = state.castShadow
     newPart.CFrame = state.cframe
+    if state.textureAssetId then
+        newPart.TextureContent = Content.fromAssetId(state.textureAssetId)
+    end
     newPart:SetAttribute("RBLXTerrainGenerated", true)
     newPart:SetAttribute("RBLXTerrainLODTier", tier)
     newPart.Parent = state.model
@@ -1945,6 +2068,7 @@ local function attach(model)
         castShadow = firstPart.CastShadow,
         canQuery = model:GetAttribute("RBLXTerrainLODCanQuery") == true,
         renderFidelity = firstPart.RenderFidelity,
+        textureAssetId = tonumber(model:GetAttribute("RBLXTerrainLODTextureAsset")),
         assetIds = {
             [0] = tonumber(model:GetAttribute("RBLXTerrainLODAsset0")),
             [1] = tonumber(model:GetAttribute("RBLXTerrainLODAsset1")),
@@ -2159,6 +2283,7 @@ local function placeMeshPackage(data)
         local tiers = {}
         local lazyAssetLod = isDynamicPackage
         local renderAssetIds = {}
+        local textureAssetId = nil
         if lazyAssetLod then
             for tier = 0, 2 do
                 local assetId = meshAssetRegistryId(data, meshAssetKey(chunk.id, "LOD", tier))
@@ -2168,6 +2293,14 @@ local function placeMeshPackage(data)
                     break
                 end
                 renderAssetIds[tier] = numericId
+            end
+            if lazyAssetLod and data.textures[chunk.id] then
+                local registeredTexture = meshAssetRegistryId(data, meshAssetKey(chunk.id, "Texture", 0))
+                textureAssetId = tonumber(registeredTexture)
+                if not textureAssetId or textureAssetId <= 0 or textureAssetId % 1 ~= 0 then
+                    lazyAssetLod = false
+                    textureAssetId = nil
+                end
             end
         end
         if isDynamicPackage then
@@ -2192,6 +2325,9 @@ local function placeMeshPackage(data)
             chunkModel:SetAttribute("RBLXTerrainMeshLazyLOD", lazyAssetLod)
             chunkModel:SetAttribute("RBLXTerrainLODCanQuery", not useCollision)
             if lazyAssetLod then
+                if textureAssetId then
+                    chunkModel:SetAttribute("RBLXTerrainLODTextureAsset", textureAssetId)
+                end
                 chunkModel:SetAttribute("RBLXTerrainLODAsset0", renderAssetIds[0])
                 chunkModel:SetAttribute("RBLXTerrainLODAsset1", renderAssetIds[1])
                 chunkModel:SetAttribute("RBLXTerrainLODAsset2", renderAssetIds[2])
@@ -2216,6 +2352,15 @@ local function placeMeshPackage(data)
             renderPart.CanQuery = not useCollision
             renderPart.CastShadow = manifest.render.cast_shadows
             renderPart.CFrame = meshPackageCFrame(chunk.origin)
+            local texture = data.textures[chunk.id]
+            if texture then
+                if textureAssetId then
+                    renderPart.TextureContent = Content.fromAssetId(textureAssetId)
+                else
+                    local editableImage = createEditableImageFromTexture(texture)
+                    renderPart.TextureContent = Content.fromObject(editableImage)
+                end
+            end
             renderPart:SetAttribute("RBLXTerrainGenerated", true)
             renderPart:SetAttribute("RBLXTerrainChunkId", chunk.id)
             renderPart:SetAttribute("RBLXTerrainLODTier", tier)
@@ -2243,7 +2388,9 @@ local function placeMeshPackage(data)
                 collisionPart.CanQuery = true
                 collisionPart.Transparency = 1
                 collisionPart.CastShadow = false
-                collisionPart.CFrame = meshPackageCFrame(chunk.origin)
+                local collisionOrigin = chunk.collision.origin
+                collisionPart.CFrame = collisionOrigin and meshPackageCFrame(collisionOrigin)
+                    or meshPackageCFrame(chunk.origin)
                 collisionPart:SetAttribute("RBLXTerrainGenerated", true)
                 collisionPart:SetAttribute("RBLXTerrainCollisionProxy", true)
                 collisionPart:SetAttribute("RBLXTerrainCollisionPiece", stableIndex)
