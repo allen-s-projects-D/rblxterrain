@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT
+import os
+import sys
+import tempfile
+import unittest
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+from rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion
+from rblxterrain.export import write_heightmap_png
+
+class TerrainEngineTests(unittest.TestCase):
+    def test_deterministic_and_dimensions(self):
+        cfg=TerrainConfig(resolution=33,seed=42)
+        a=generate_heightfield(cfg); b=generate_heightfield(cfg)
+        self.assertEqual(a,b)
+        self.assertEqual(len(a),33); self.assertEqual(len(a[0]),33)
+    def test_seed_changes_output(self):
+        a=generate_heightfield(TerrainConfig(resolution=33,seed=42))
+        b=generate_heightfield(TerrainConfig(resolution=33,seed=43))
+        self.assertNotEqual(a,b)
+    def test_erosion_preserves_grid_shape_and_nonnegative_heights(self):
+        grid=generate_heightfield(TerrainConfig(resolution=33))
+        apply_hydraulic_erosion(grid,iterations=25)
+        apply_thermal_erosion(grid,iterations=2)
+        self.assertEqual(len(grid),33)
+        self.assertTrue(all(v>=0 for row in grid for v in row))
+    def test_heightmap_is_16bit_png(self):
+        grid=[[0.0,0.5],[0.75,1.0]]
+        with tempfile.TemporaryDirectory() as d:
+            path=os.path.join(d,"height.png")
+            write_heightmap_png(path,grid)
+            with open(path,"rb") as f: data=f.read()
+            self.assertEqual(data[:8],b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(int.from_bytes(data[24:26],"big"),16)
+
+if __name__ == "__main__": unittest.main()
