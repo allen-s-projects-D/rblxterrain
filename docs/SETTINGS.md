@@ -116,7 +116,9 @@ Generated meshes carry `RBLX_Elevation`, `RBLX_BaseElevation`, `RBLX_Slope`, `RB
 | Collision Fidelity | Default | Roblox MeshPart physics approximation: Box, Hull, Default or PreciseConvexDecomposition. These modes are not exact triangle collision. |
 | Render Fidelity | Performance | Roblox MeshPart render detail setting. Automatic adds engine-managed distance-based fidelity. |
 | Terrain Meshes Cast Shadows | On | Controls shadow casting on visible render MeshParts. Collision pieces never cast shadows. |
+| Texture Image Asset ID | Blank | Optional preuploaded Roblox image asset ID applied to every render tier. The image must already exist and be usable by the experience. |
+| Texture Repeat Size | 64 studs | World-aligned X/Z UV scale. Adjacent chunks keep a continuous texture phase. |
 
 Create chunks before exporting. Studio places every exported render tier, then a generated LocalScript switches the visible tier per chunk at runtime. When `Workspace.StreamingEnabled` is enabled, chunk models use atomic instance streaming and engine-managed SLIM distant rendering. All custom render tiers remain present in the DataModel while a chunk is streamed in; only full chunk streaming removes those instances from the client. Version 1 packages remain importable with the legacy package-wide tier selector. Version 2 packages use camera-distance transitions and one individually closed collision mesh per chunk.
 
-| Texture Image Asset ID | Blank | Optional preuploaded Roblox image asset ID applied to every render tier. The image must already exist and be usable by the experience. |
+The Studio companion can explicitly publish every LOD and collision payload as Roblox Mesh assets. It stores the resulting asset IDs under ReplicatedStorage/RBLXTerrainMeshAssets; save the place to retain that registry. Asset publishing is a separate action from placement and requires Studio asset-publishing API availability and permissions. See docs/MESH_EXPORT.md.
