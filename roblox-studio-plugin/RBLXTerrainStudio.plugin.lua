@@ -4,6 +4,7 @@
 -- Legacy four-file packages remain supported; Biome.raw8 and Geology.json are optional as a pair.
 
 local ChangeHistoryService = game:GetService("ChangeHistoryService")
+local AssetService = game:GetService("AssetService")
 local HttpService = game:GetService("HttpService")
 local StudioService = game:GetService("StudioService")
 local ServerStorage = game:GetService("ServerStorage")
@@ -21,19 +22,23 @@ local widgetInfo = DockWidgetPluginGuiInfo.new(
     Enum.InitialDockState.Float,
     false,
     true,
-    440,
-    790,
+    460,
+    900,
     340,
     560
 )
 local widget = plugin:CreateDockWidgetPluginGui("RBLXTerrainStudioWidget", widgetInfo)
 widget.Title = "RBLX Terrain Studio"
 
-local root = Instance.new("Frame")
+local root = Instance.new("ScrollingFrame")
 root.Name = "Root"
 root.BackgroundColor3 = Color3.fromRGB(30, 32, 36)
 root.BorderSizePixel = 0
 root.Size = UDim2.fromScale(1, 1)
+root.CanvasSize = UDim2.new(0, 0, 0, 0)
+root.AutomaticCanvasSize = Enum.AutomaticSize.Y
+root.ScrollingDirection = Enum.ScrollingDirection.Y
+root.ScrollBarThickness = 8
 root.Parent = widget
 
 local padding = Instance.new("UIPadding")
@@ -123,14 +128,28 @@ cancelButton.BackgroundColor3 = Color3.fromRGB(115, 66, 58)
 local environmentButton = makeButton("3. Place environment instances", 8)
 environmentButton.Active = false
 local generateAssetsButton = makeButton("4. Generate missing starter assets", 9)
-local statusLabel = makeLabel("No tile loaded.", 64, 10)
+local meshHelpLabel = makeLabel(
+    "Mesh route: create Blender chunks, export MeshPackage.json and every referenced .meshbin file, then select them here. Studio plugins can normally generate these meshes in edit mode; Team Create or in-experience use may require Allow Mesh & Image APIs.",
+    92,
+    10
+)
+local selectMeshButton = makeButton("5. Select mesh chunk package files", 11)
+local meshLodInput = makeInput("Render LOD tier (0 = High, 1 = Medium, 2 = Low)", "0", 12)
+local meshCollisionInput = makeInput("Build collision proxies? (true/false)", "true", 13)
+local meshCollisionFidelityInput = makeInput("Collision fidelity (Box / Hull / Default / PreciseConvexDecomposition)", "Default", 14)
+local meshBatchInput = makeInput("Chunk creation batch size (1-8)", "2", 15)
+local placeMeshButton = makeButton("6. Place mesh chunks", 16)
+placeMeshButton.Active = false
+local statusLabel = makeLabel("No tile loaded.", 64, 17)
 
 local imported = nil
+local importedMesh = nil
 local cancelRequested = false
 local importing = false
 local importWriteCount = 0
 local importCancelled = false
 local environmentWriteCount = 0
+local meshWriteCount = 0
 
 local function setStatus(message)
     statusLabel.Text = message
@@ -157,6 +176,169 @@ local function decodeJson(contents, label)
         error("Could not decode " .. label .. ": " .. tostring(value))
     end
     return value
+end
+
+local function meshIsFinite(value)
+    return value == value and value ~= math.huge and value ~= -math.huge
+end
+
+local function meshBinaryInfo(bytes, label)
+    if type(bytes) ~= "string" or #bytes < 20 then
+        error(label .. " is missing or shorter than its 20-byte header")
+    end
+    local data = buffer.fromstring(bytes)
+    local magic = buffer.readstring(data, 0, 8)
+    local version = buffer.readu32(data, 8)
+    local vertexCount = buffer.readu32(data, 12)
+    local triangleCount = buffer.readu32(data, 16)
+    if magic ~= "RBLXMESH" or version ~= 1 then
+        error(label .. " has an unsupported binary signature or version")
+    end
+    if vertexCount < 3 or vertexCount > 30000 or triangleCount < 1 or triangleCount > 19998 then
+        error(label .. " exceeds the mesh vertex or triangle safety limit")
+    end
+    local expectedBytes = 20 + vertexCount * 15 + triangleCount * 12
+    if #bytes ~= expectedBytes then
+        error(label .. " byte length does not match the header counts")
+    end
+    for index = 0, vertexCount - 1 do
+        local offset = 20 + index * 15
+        local x = buffer.readf32(data, offset)
+        local y = buffer.readf32(data, offset + 4)
+        local z = buffer.readf32(data, offset + 8)
+        if not meshIsFinite(x) or not meshIsFinite(y) or not meshIsFinite(z) or
+            math.abs(x) > 32768 or math.abs(y) > 32768 or math.abs(z) > 32768 then
+            error(label .. " contains a non-finite or out-of-range vertex")
+        end
+    end
+    local triangleOffset = 20 + vertexCount * 15
+    for index = 0, triangleCount - 1 do
+        local offset = triangleOffset + index * 12
+        local a = buffer.readu32(data, offset)
+        local b = buffer.readu32(data, offset + 4)
+        local c = buffer.readu32(data, offset + 8)
+        if a >= vertexCount or b >= vertexCount or c >= vertexCount or
+            a == b or b == c or a == c then
+            error(label .. " contains an invalid triangle index")
+        end
+    end
+    return {
+        vertex_count = vertexCount,
+        triangle_count = triangleCount,
+        byte_count = expectedBytes,
+    }
+end
+
+local function prepareMeshPackage(files)
+    local byName = {}
+    for _, file in ipairs(files) do
+        if file:IsA("File") then
+            if byName[file.Name] then
+                error("Duplicate mesh package file name: " .. file.Name)
+            end
+            byName[file.Name] = file:GetBinaryContents()
+        end
+    end
+    local manifest = decodeJson(byName["MeshPackage.json"], "MeshPackage.json")
+    if type(manifest) ~= "table" or
+        manifest.format ~= "RBLX Terrain Studio Mesh Chunk Package" or
+        manifest.format_version ~= 1 or
+        type(manifest.source_name) ~= "string" or manifest.source_name == "" or
+        type(manifest.chunks) ~= "table" or #manifest.chunks < 1 or #manifest.chunks > 1000 or
+        manifest.chunk_count ~= #manifest.chunks or
+        type(manifest.lod) ~= "table" or type(manifest.lod.enabled) ~= "boolean" or
+        type(manifest.collision) ~= "table" or type(manifest.collision.enabled) ~= "boolean" or
+        type(manifest.render) ~= "table" then
+        error("MeshPackage.json has an unsupported or incomplete manifest")
+    end
+    if manifest.render.fidelity ~= "PERFORMANCE" and manifest.render.fidelity ~= "AUTOMATIC" then
+        error("MeshPackage.json has an unsupported render fidelity")
+    end
+    if manifest.lod.enabled and (type(manifest.lod.distance_tiers) ~= "table" or #manifest.lod.distance_tiers ~= 3) then
+        error("MeshPackage.json must contain all three LOD tiers when LOD is enabled")
+    end
+    if type(manifest.render.cast_shadows) ~= "boolean" then
+        error("MeshPackage.json has an invalid cast_shadows setting")
+    end
+    if manifest.collision.enabled then
+        local stride = tonumber(manifest.collision.stride)
+        local allowedFidelity = {
+            BOX = true,
+            HULL = true,
+            DEFAULT = true,
+            PRECISECONVEXDECOMPOSITION = true,
+        }
+        local fidelity = string.upper(string.gsub(tostring(manifest.collision.fidelity), "[^%w]", ""))
+        if not stride or stride % 1 ~= 0 or stride < 2 or stride > 8 or not allowedFidelity[fidelity] then
+            error("MeshPackage.json has invalid collision stride or fidelity settings")
+        end
+    end
+
+    local usedFiles = {}
+    local binaryInfo = {}
+    local seenIds = {}
+    local requiredTiers = manifest.lod.enabled and {0, 1, 2} or {0}
+    local function validateFile(entry, fileKind, chunkId)
+        if type(entry) ~= "table" or type(entry.file) ~= "string" or entry.file == "" or
+            string.find(entry.file, "[/\\]") or entry.file == "." or entry.file == ".." then
+            error("Mesh chunk " .. tostring(chunkId) .. " has an invalid " .. fileKind .. " file name")
+        end
+        if usedFiles[entry.file] then
+            error("Mesh package references the same binary file more than once: " .. entry.file)
+        end
+        usedFiles[entry.file] = true
+        local bytes = byName[entry.file]
+        if not bytes then
+            error("Missing mesh chunk payload: " .. entry.file)
+        end
+        if #bytes > 2000000 then
+            error(entry.file .. " exceeds the 2 MB per-chunk safety cap")
+        end
+        local info = meshBinaryInfo(bytes, entry.file)
+        if info.vertex_count ~= entry.vertex_count or info.triangle_count ~= entry.triangle_count then
+            error(entry.file .. " counts do not match MeshPackage.json")
+        end
+        binaryInfo[entry.file] = {bytes = bytes, info = info}
+    end
+
+    for _, chunk in ipairs(manifest.chunks) do
+        if type(chunk) ~= "table" or type(chunk.id) ~= "number" or chunk.id % 1 ~= 0 or
+            chunk.id < 0 or chunk.id >= manifest.chunk_count or seenIds[chunk.id] or
+            type(chunk.name) ~= "string" or chunk.name == "" or
+            type(chunk.origin) ~= "table" or #chunk.origin ~= 3 or
+            type(chunk.bounds) ~= "table" or #chunk.bounds ~= 6 or
+            type(chunk.lods) ~= "table" then
+            error("MeshPackage.json contains an invalid or duplicate chunk descriptor")
+        end
+        seenIds[chunk.id] = true
+        for _, coordinate in ipairs(chunk.origin) do
+            if type(coordinate) ~= "number" or not meshIsFinite(coordinate) then
+                error("Mesh chunk origin must contain finite coordinates")
+            end
+        end
+        for _, coordinate in ipairs(chunk.bounds) do
+            if type(coordinate) ~= "number" or not meshIsFinite(coordinate) then
+                error("Mesh chunk bounds must contain finite coordinates")
+            end
+        end
+        if chunk.bounds[1] > chunk.bounds[4] or chunk.bounds[2] > chunk.bounds[5] or
+            chunk.bounds[3] > chunk.bounds[6] or
+            chunk.bounds[4] - chunk.bounds[1] > 2048.1 or
+            chunk.bounds[6] - chunk.bounds[3] > 2048.1 then
+            error("Mesh chunk bounds are inverted or exceed the 2,048-stud horizontal size limit")
+        end
+        for _, tier in ipairs(requiredTiers) do
+            validateFile(chunk.lods[tostring(tier)], "LOD" .. tostring(tier), chunk.id)
+        end
+        if manifest.collision.enabled then
+            validateFile(chunk.collision, "collision", chunk.id)
+        end
+    end
+    return {
+        manifest = manifest,
+        binaries = binaryInfo,
+        package_name = string.gsub(manifest.source_name, "[^%w_%-]", "_"),
+    }
 end
 
 local function buildPalette(paletteData)
@@ -1336,6 +1518,277 @@ local function placeEnvironmentInstances(data)
 end
 
 
+local retainedEditableMeshes = {}
+
+local function createMeshPartFromBinary(bytes, collisionFidelity, renderFidelity)
+    local editableMesh = nil
+    local keepEditableMesh = false
+    local ok, result = pcall(function()
+        editableMesh = AssetService:CreateEditableMesh()
+        if not editableMesh then
+            error("Studio could not allocate an EditableMesh. Reduce Blender grid resolution or chunk density.")
+        end
+
+        local data = buffer.fromstring(bytes)
+        local vertexCount = buffer.readu32(data, 12)
+        local triangleCount = buffer.readu32(data, 16)
+        local positions = table.create(vertexCount)
+        local uniqueColors = {}
+        local colorAlphas = {}
+        local colorLookup = {}
+        local vertexColorLookup = table.create(vertexCount)
+
+        for index = 0, vertexCount - 1 do
+            local offset = 20 + index * 15
+            positions[index + 1] = Vector3.new(
+                buffer.readf32(data, offset),
+                buffer.readf32(data, offset + 4),
+                buffer.readf32(data, offset + 8)
+            )
+            local red = buffer.readu8(data, offset + 12)
+            local green = buffer.readu8(data, offset + 13)
+            local blue = buffer.readu8(data, offset + 14)
+            local key = string.format("%d:%d:%d", red, green, blue)
+            local colorIndex = colorLookup[key]
+            if not colorIndex then
+                colorIndex = #uniqueColors + 1
+                colorLookup[key] = colorIndex
+                uniqueColors[colorIndex] = Color3.fromRGB(red, green, blue)
+                colorAlphas[colorIndex] = 1
+            end
+            vertexColorLookup[index + 1] = colorIndex
+        end
+
+        local vertexIds = editableMesh:BatchAdd(Enum.MeshAttribute.Vertex, positions)
+        local colorIds = editableMesh:BatchAdd(Enum.MeshAttribute.Color, uniqueColors, colorAlphas)
+        local faces = table.create(triangleCount)
+        local cornerVertexIds = table.create(triangleCount * 3)
+        local cornerFaceIds = table.create(triangleCount * 3)
+        local cornerColorIds = table.create(triangleCount * 3)
+        local triangleOffset = 20 + vertexCount * 15
+
+        for index = 0, triangleCount - 1 do
+            local offset = triangleOffset + index * 12
+            local a = buffer.readu32(data, offset) + 1
+            local b = buffer.readu32(data, offset + 4) + 1
+            local c = buffer.readu32(data, offset + 8) + 1
+            faces[index + 1] = {vertexIds[a], vertexIds[b], vertexIds[c]}
+        end
+
+        local faceIds = editableMesh:BatchAdd(Enum.MeshAttribute.Face, faces)
+        local cornerIndex = 0
+        for index = 1, triangleCount do
+            local offset = triangleOffset + (index - 1) * 12
+            local a = buffer.readu32(data, offset) + 1
+            local b = buffer.readu32(data, offset + 4) + 1
+            local c = buffer.readu32(data, offset + 8) + 1
+            cornerIndex += 1
+            cornerVertexIds[cornerIndex] = vertexIds[a]
+            cornerFaceIds[cornerIndex] = faceIds[index]
+            cornerColorIds[cornerIndex] = colorIds[vertexColorLookup[a]]
+            cornerIndex += 1
+            cornerVertexIds[cornerIndex] = vertexIds[b]
+            cornerFaceIds[cornerIndex] = faceIds[index]
+            cornerColorIds[cornerIndex] = colorIds[vertexColorLookup[b]]
+            cornerIndex += 1
+            cornerVertexIds[cornerIndex] = vertexIds[c]
+            cornerFaceIds[cornerIndex] = faceIds[index]
+            cornerColorIds[cornerIndex] = colorIds[vertexColorLookup[c]]
+        end
+        editableMesh:BatchSetVertexFaceAttributes(
+            cornerVertexIds,
+            cornerFaceIds,
+            cornerColorIds
+        )
+
+        local meshContent = Content.fromObject(editableMesh)
+        local baked = false
+        local bakeOk, bakeResult, bakedContent = pcall(function()
+            return AssetService:CreateDataModelContentAsync(meshContent)
+        end)
+        if bakeOk and bakeResult == Enum.CreateContentResult.Success then
+            meshContent = bakedContent
+            baked = true
+        end
+
+        local meshPart = AssetService:CreateMeshPartAsync(meshContent, {
+            CollisionFidelity = collisionFidelity,
+            RenderFidelity = renderFidelity,
+        })
+        if not baked then
+            -- Older Studio versions can still display EditableMesh-backed parts.
+            -- Keep the source alive because the MeshPart references its content.
+            keepEditableMesh = true
+            table.insert(retainedEditableMeshes, editableMesh)
+        end
+        return meshPart
+    end)
+
+    if editableMesh and not keepEditableMesh then
+        pcall(function()
+            editableMesh:Destroy()
+        end)
+    end
+    if not ok then
+        error("Editable terrain mesh creation failed. Check Studio's mesh generation API availability and available memory. Details: " .. tostring(result))
+    end
+    return result
+end
+
+local function meshPackageCFrame(origin)
+    return CFrame.new(origin[1], origin[2], origin[3])
+end
+
+local function placeMeshPackage(data)
+    local manifest = data.manifest
+    local requestedTier = tonumber(meshLodInput.Text)
+    if not requestedTier or requestedTier % 1 ~= 0 or requestedTier < 0 or requestedTier > 2 then
+        error("Mesh LOD tier must be 0, 1 or 2.")
+    end
+    if not manifest.lod.enabled and requestedTier ~= 0 then
+        error("This package only contains LOD tier 0; enable mesh LOD and re-export to use tiers 1 and 2.")
+    end
+    local collisionText = string.lower(string.gsub(meshCollisionInput.Text, "%s+", ""))
+    if collisionText ~= "true" and collisionText ~= "false" then
+        error("Collision proxy setting must be true or false.")
+    end
+    local useCollision = manifest.collision.enabled and collisionText == "true"
+    local batchSize = tonumber(meshBatchInput.Text)
+    if not batchSize or batchSize % 1 ~= 0 or batchSize < 1 or batchSize > 8 then
+        error("Mesh chunk batch size must be an integer from 1 to 8.")
+    end
+    local requestedCollision = string.upper(string.gsub(meshCollisionFidelityInput.Text, "[^%w]", ""))
+    local collisionFidelityByName = {
+        BOX = Enum.CollisionFidelity.Box,
+        HULL = Enum.CollisionFidelity.Hull,
+        DEFAULT = Enum.CollisionFidelity.Default,
+        PRECISECONVEXDECOMPOSITION = Enum.CollisionFidelity.PreciseConvexDecomposition,
+    }
+    local collisionFidelity = collisionFidelityByName[requestedCollision]
+    if not collisionFidelity then
+        error("Collision fidelity must be Box, Hull, Default or PreciseConvexDecomposition.")
+    end
+
+    local rootFolder = workspace:FindFirstChild("RBLX_TerrainMeshes")
+    if rootFolder and not rootFolder:IsA("Folder") then
+        error("Workspace.RBLX_TerrainMeshes exists but is not a Folder.")
+    end
+    local packageFolder = rootFolder and rootFolder:FindFirstChild(data.package_name)
+    if packageFolder and (
+        not packageFolder:IsA("Folder") or
+        packageFolder:GetAttribute("RBLXTerrainGenerated") ~= true
+    ) then
+        error("Workspace.RBLX_TerrainMeshes/" .. data.package_name ..
+            " already exists and is not an RBLX Terrain generated folder. Rename it before importing.")
+    end
+    if not rootFolder then
+        rootFolder = Instance.new("Folder")
+        rootFolder.Name = "RBLX_TerrainMeshes"
+        rootFolder:SetAttribute("RBLXTerrainGenerated", true)
+        rootFolder.Parent = workspace
+        meshWriteCount += 1
+    end
+    if packageFolder then
+        packageFolder:Destroy()
+        meshWriteCount += 1
+    end
+    packageFolder = Instance.new("Folder")
+    packageFolder.Name = data.package_name
+    packageFolder:SetAttribute("RBLXTerrainGenerated", true)
+    packageFolder:SetAttribute("RBLXTerrainMeshPackageVersion", manifest.format_version)
+    packageFolder:SetAttribute("RBLXTerrainSourceName", manifest.source_name)
+    packageFolder:SetAttribute("RBLXTerrainLODEnabled", manifest.lod.enabled)
+    packageFolder:SetAttribute("RBLXTerrainCollisionEnabled", useCollision)
+    packageFolder.Parent = rootFolder
+    meshWriteCount += 1
+
+    local renderFidelity = manifest.render.fidelity == "AUTOMATIC"
+        and Enum.RenderFidelity.Automatic
+        or Enum.RenderFidelity.Performance
+    local placedChunks = 0
+    for _, chunk in ipairs(manifest.chunks) do
+        if cancelRequested then
+            importCancelled = true
+            setStatus(string.format(
+                "Mesh placement cancelled after %d/%d chunks. One Studio Undo reverts this package.",
+                placedChunks, #manifest.chunks
+            ))
+            break
+        end
+        local lodEntry = chunk.lods[tostring(requestedTier)]
+        local renderBinary = data.binaries[lodEntry.file].bytes
+        local chunkModel = Instance.new("Model")
+        chunkModel.Name = string.format("Chunk_%04d", chunk.id)
+        chunkModel:SetAttribute("RBLXTerrainGenerated", true)
+        chunkModel:SetAttribute("RBLXTerrainChunkId", chunk.id)
+        chunkModel:SetAttribute("RBLXTerrainLODTier", requestedTier)
+        chunkModel.Parent = packageFolder
+        meshWriteCount += 1
+
+        local renderPart = createMeshPartFromBinary(renderBinary, Enum.CollisionFidelity.Box, renderFidelity)
+        renderPart.Name = "RenderMesh"
+        renderPart.Anchored = true
+        renderPart.CanCollide = false
+        renderPart.CanTouch = false
+        renderPart.CanQuery = not useCollision
+        renderPart.CastShadow = manifest.render.cast_shadows
+        renderPart.CFrame = meshPackageCFrame(chunk.origin)
+        renderPart:SetAttribute("RBLXTerrainGenerated", true)
+        renderPart:SetAttribute("RBLXTerrainChunkId", chunk.id)
+        renderPart:SetAttribute("RBLXTerrainLODTier", requestedTier)
+        renderPart.Parent = chunkModel
+        meshWriteCount += 1
+
+        if useCollision and chunk.collision then
+            local collisionPart = createMeshPartFromBinary(
+                data.binaries[chunk.collision.file].bytes,
+                collisionFidelity,
+                Enum.RenderFidelity.Performance
+            )
+            collisionPart.Name = "CollisionProxy"
+            collisionPart.Anchored = true
+            collisionPart.CanCollide = true
+            collisionPart.CanTouch = false
+            collisionPart.CanQuery = true
+            collisionPart.Transparency = 1
+            collisionPart.CastShadow = false
+            collisionPart.CFrame = meshPackageCFrame(chunk.origin)
+            collisionPart:SetAttribute("RBLXTerrainGenerated", true)
+            collisionPart:SetAttribute("RBLXTerrainCollisionProxy", true)
+            collisionPart:SetAttribute("RBLXTerrainCollisionStride", chunk.collision.stride)
+            collisionPart.Parent = chunkModel
+            meshWriteCount += 1
+        end
+
+        if manifest.lod.enabled and workspace.StreamingEnabled then
+            pcall(function()
+                chunkModel.LevelOfDetail = Enum.ModelLevelOfDetail.SLIM
+            end)
+        else
+            pcall(function()
+                chunkModel.LevelOfDetail = Enum.ModelLevelOfDetail.Disabled
+            end)
+        end
+        placedChunks += 1
+        if placedChunks % batchSize == 0 then
+            setStatus(string.format(
+                "Creating terrain mesh chunks: %d/%d (%.1f%%)",
+                placedChunks, #manifest.chunks, placedChunks / #manifest.chunks * 100
+            ))
+            task.wait()
+        end
+    end
+    if not importCancelled then
+        setStatus(string.format(
+            "Placed %d terrain mesh chunks for %s using LOD%d; collision proxies %s.",
+            placedChunks,
+            manifest.source_name,
+            requestedTier,
+            useCollision and ("enabled (" .. requestedCollision .. ")") or "disabled"
+        ))
+    end
+end
+
 local STARTER_ASSET_PRESETS = {
     tree_deciduous = {kind="tree", radius=7.0, height=22, color=Color3.fromRGB(67,115,54)},
     tree_pine = {kind="pine", radius=6.0, height=25, color=Color3.fromRGB(48,91,62)},
@@ -1575,6 +2028,96 @@ environmentButton.Activated:Connect(function()
     importing = false
     importButton.Active = true
     buildButton.Active = true
+    environmentButton.Active = imported ~= nil and imported.environment ~= nil
+    generateAssetsButton.Active = true
+end)
+
+selectMeshButton.Activated:Connect(function()
+    if importing then
+        return
+    end
+    local ok, files = pcall(function()
+        return StudioService:PromptImportFilesAsync({"meshbin", "json"})
+    end)
+    if not ok then
+        setStatus("Mesh package file import failed: " .. tostring(files))
+        return
+    end
+    if not files or #files == 0 then
+        setStatus("No mesh package files selected.")
+        return
+    end
+    local success, prepared = pcall(prepareMeshPackage, files)
+    if not success then
+        importedMesh = nil
+        placeMeshButton.Active = false
+        setStatus("Mesh package rejected: " .. tostring(prepared))
+        return
+    end
+    importedMesh = prepared
+    placeMeshButton.Active = true
+    setStatus(string.format(
+        "Loaded mesh package %s: %d chunks, %s LOD, collision %s.",
+        prepared.manifest.source_name,
+        prepared.manifest.chunk_count,
+        prepared.manifest.lod.enabled and "three-tier" or "single-tier",
+        prepared.manifest.collision.enabled and "available" or "disabled"
+    ))
+end)
+
+placeMeshButton.Activated:Connect(function()
+    if importing then
+        return
+    end
+    if not importedMesh then
+        setStatus("Select MeshPackage.json and all referenced .meshbin files first.")
+        return
+    end
+    importing = true
+    cancelRequested = false
+    importCancelled = false
+    meshWriteCount = 0
+    selectMeshButton.Active = false
+    placeMeshButton.Active = false
+    importButton.Active = false
+    buildButton.Active = false
+    environmentButton.Active = false
+    generateAssetsButton.Active = false
+    local recording = ChangeHistoryService:TryBeginRecording(
+        "RBLXTerrainStudioMeshImport",
+        "Place RBLX Terrain Mesh Chunks"
+    )
+    if not recording then
+        importing = false
+        selectMeshButton.Active = true
+        placeMeshButton.Active = importedMesh ~= nil
+        importButton.Active = true
+        buildButton.Active = true
+        environmentButton.Active = imported ~= nil and imported.environment ~= nil
+        generateAssetsButton.Active = true
+        setStatus("Could not start a Studio undo recording. No terrain mesh chunks were placed.")
+        return
+    end
+    local ok, err = pcall(placeMeshPackage, importedMesh)
+    local finishOperation = meshWriteCount > 0
+        and Enum.FinishRecordingOperation.Commit
+        or Enum.FinishRecordingOperation.Cancel
+    local finishOk, finishError = pcall(function()
+        ChangeHistoryService:FinishRecording(recording, finishOperation)
+    end)
+    if not finishOk then
+        setStatus("Mesh placement finished, but Studio could not finalize its Undo record: " .. tostring(finishError))
+    elseif not ok then
+        setStatus("Mesh placement failed after " .. tostring(meshWriteCount) ..
+            " change(s): " .. tostring(err) .. ". One Studio Undo reverts partial changes.")
+    elseif importCancelled then
+        -- placeMeshPackage already set the partial-cancel status.
+    end
+    importing = false
+    selectMeshButton.Active = true
+    placeMeshButton.Active = importedMesh ~= nil
+    importButton.Active = true
+    buildButton.Active = imported ~= nil
     environmentButton.Active = imported ~= nil and imported.environment ~= nil
     generateAssetsButton.Active = true
 end)

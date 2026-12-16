@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Blender operators and scene settings."""
 import math
+import os
 
 import bpy
 from bpy.props import IntProperty, FloatProperty, EnumProperty, StringProperty, BoolProperty
@@ -8,6 +9,8 @@ from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_er
 from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
+from .rblxterrain.mesh_export import grid_lod_indices, write_mesh_binary
+from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute, create_point_color_attribute, copy_point_attribute
 from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid
 from .rblxterrain.materials import load_palette, classify_material_name, palette_color_linear, paint_color_grid_to_material_names
@@ -161,6 +164,20 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     environment_ecology_enabled: BoolProperty(name="Simulate Ecological Growth", default=True)
     environment_ecology_years: IntProperty(name="Ecological Age (years)", default=30, min=0, max=300)
     environment_lod_enabled: BoolProperty(name="Use Roblox Model LOD", default=True)
+    mesh_lod_enabled: BoolProperty(name="Export three mesh LOD tiers", default=True)
+    mesh_collision_enabled: BoolProperty(name="Export simplified collision proxy", default=True)
+    mesh_collision_stride: IntProperty(name="Collision Grid Stride", default=4, min=2, max=8, step=2)
+    mesh_collision_fidelity: EnumProperty(name="Collision Fidelity", items=[
+        ("BOX", "Box", "Lowest-cost bounding box"),
+        ("HULL", "Hull", "Convex hull collision"),
+        ("DEFAULT", "Default", "Roblox default approximate collision"),
+        ("PRECISE_CONVEX_DECOMPOSITION", "Precise Convex", "Highest-cost approximate collision")
+    ], default="DEFAULT")
+    mesh_render_fidelity: EnumProperty(name="Render Fidelity", items=[
+        ("PERFORMANCE", "Performance", "Prefer lower render cost for large terrain chunks"),
+        ("AUTOMATIC", "Automatic", "Use Roblox distance-based mesh render fidelity")
+    ], default="PERFORMANCE")
+    mesh_cast_shadows: BoolProperty(name="Terrain Meshes Cast Shadows", default=True)
     thermal_iterations: IntProperty(name="Thermal Passes", default=0, min=0, max=100)
     thermal_talus: FloatProperty(name="Talus Threshold", default=0.035, min=0, max=0.5)
     thermal_strength: FloatProperty(name="Thermal Strength", default=0.18, min=0, max=1)
@@ -937,6 +954,229 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
 
+class RBLX_OT_export_mesh_package(bpy.types.Operator):
+    bl_idname = "rblx_terrain.export_mesh_package"
+    bl_label = "Export Roblox Mesh Package"
+    bl_description = "Export actual chunk geometry, optional three-tier LOD and simplified collision meshes for Studio placement"
+    bl_options = {"REGISTER"}
+    directory: StringProperty(name="Mesh Package Directory", subtype="DIR_PATH")
+
+    def invoke(self, context, event):
+        s = context.scene.rblx_terrain
+        base = bpy.path.abspath(s.package_directory or "//RBLX_Terrain_Package")
+        self.directory = os.path.join(base, "MeshChunks")
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        s = context.scene.rblx_terrain
+        source = bpy.data.objects.get(s.output_name)
+        if source is None or source.type != "MESH":
+            self.report({"ERROR"}, "Generate the terrain mesh before exporting Roblox mesh chunks")
+            return {"CANCELLED"}
+        collection = bpy.data.collections.get(source.name + "_RobloxChunks")
+        if collection is None:
+            self.report({"ERROR"}, "Create Roblox Mesh Chunks before exporting the mesh package")
+            return {"CANCELLED"}
+        chunks = sorted(
+            [obj for obj in collection.objects if obj.type == "MESH"],
+            key=lambda obj: int(obj.get("rblxterrain_chunk_index", -1))
+        )
+        if not chunks:
+            self.report({"ERROR"}, "The Roblox chunk collection contains no mesh objects")
+            return {"CANCELLED"}
+
+        try:
+            import json
+            import os
+            import math
+            from .rblxterrain.materials import nearest_palette_material_name
+
+            palette = _palette_for_settings(s)
+            palette_rgb = {entry["name"]: tuple(int(channel) for channel in entry["rgb"])
+                           for entry in palette["materials"]}
+            fallback_entry = next(
+                (entry for entry in palette["materials"] if entry["name"] == "Grass"),
+                next((entry for entry in palette["materials"] if entry["name"] not in ("Air", "Water")), None)
+            )
+            if fallback_entry is None:
+                raise ValueError("The palette does not contain a solid surface color")
+            fallback_rgb = tuple(int(channel) for channel in fallback_entry["rgb"])
+            safe_prefix = "".join(
+                character if character.isascii() and (character.isalnum() or character in "_-") else "_"
+                for character in source.name
+            ).strip("_") or "Terrain"
+            os.makedirs(self.directory, exist_ok=True)
+
+            package_chunks = []
+            expected_index = 0
+            for chunk in chunks:
+                index = int(chunk.get("rblxterrain_chunk_index", -1))
+                if index != expected_index:
+                    raise ValueError("Chunk indices must be contiguous and start at zero; recreate the chunk collection")
+                expected_index += 1
+
+                nx = int(chunk.get("rblxterrain_chunk_samples_x", 0))
+                nz = int(chunk.get("rblxterrain_chunk_samples_z", 0))
+                width = float(chunk.get("rblxterrain_chunk_width_studs", 0.0))
+                depth = float(chunk.get("rblxterrain_chunk_depth_studs", 0.0))
+                if nx < 2 or nz < 2 or len(chunk.data.vertices) != nx * nz:
+                    raise ValueError("%s is not a regular-grid Roblox terrain chunk" % chunk.name)
+                if len(chunk.data.polygons) != (nx - 1) * (nz - 1):
+                    raise ValueError("%s has been topologically edited; recreate chunks before exporting" % chunk.name)
+                if any(len(poly.vertices) != 4 for poly in chunk.data.polygons):
+                    raise ValueError("%s must contain only regular grid quads" % chunk.name)
+                if width <= 0 or depth <= 0 or width > MAX_MESH_SIDE_STUDS + 1e-4 or depth > MAX_MESH_SIDE_STUDS + 1e-4:
+                    raise ValueError("%s exceeds the %.0f-stud mesh chunk side limit" % (chunk.name, MAX_MESH_SIDE_STUDS))
+                if any(abs(float(chunk.scale[axis]) - 1.0) > 1e-5 for axis in range(3)) or any(
+                    abs(float(value)) > 1e-5 for value in chunk.rotation_euler
+                ):
+                    raise ValueError("%s has unapplied scale or rotation" % chunk.name)
+
+                expected_faces = set()
+                for z in range(nz - 1):
+                    for x in range(nx - 1):
+                        a = z * nx + x
+                        expected_faces.add(tuple(sorted((a, a + 1, a + nx + 1, a + nx))))
+                actual_faces = {tuple(sorted(poly.vertices)) for poly in chunk.data.polygons}
+                if actual_faces != expected_faces:
+                    raise ValueError("%s no longer has its original regular grid connectivity" % chunk.name)
+
+                world_positions = []
+                for vertex in chunk.data.vertices:
+                    world = chunk.matrix_world @ vertex.co
+                    world_positions.append((float(world.x), float(world.z), float(world.y)))
+                if not all(math.isfinite(value) for position in world_positions for value in position):
+                    raise ValueError("%s contains non-finite world-space vertices" % chunk.name)
+                minima = tuple(min(position[axis] for position in world_positions) for axis in range(3))
+                maxima = tuple(max(position[axis] for position in world_positions) for axis in range(3))
+                origin = tuple((minima[axis] + maxima[axis]) * 0.5 for axis in range(3))
+                local_positions = [
+                    tuple(position[axis] - origin[axis] for axis in range(3))
+                    for position in world_positions
+                ]
+
+                paint = chunk.data.color_attributes.get("RBLX_MaterialPaint")
+                if paint is not None and (paint.domain != "POINT" or paint.data_type != "FLOAT_COLOR" or len(paint.data) != len(world_positions)):
+                    raise ValueError("%s has an invalid RBLX_MaterialPaint attribute" % chunk.name)
+                colors = []
+                for vertex_index in range(len(world_positions)):
+                    if paint is None:
+                        rgb = fallback_rgb
+                    else:
+                        color = paint.data[vertex_index].color
+                        material_name = nearest_palette_material_name(color, palette)
+                        rgb = palette_rgb[material_name]
+                    colors.append(rgb)
+
+                chunk_record = {
+                    "id": index,
+                    "name": chunk.name,
+                    "origin": list(origin),
+                    "bounds": list(minima + maxima),
+                    "samples_x": nx,
+                    "samples_z": nz,
+                    "lods": {},
+                }
+                lod_specs = ((0, 1, "High"), (1, 2, "Medium"), (2, 4, "Low"))
+                selected_tiers = lod_specs if s.mesh_lod_enabled else lod_specs[:1]
+                for tier, stride, label in selected_tiers:
+                    lod = grid_lod_indices(nx, nz, stride)
+                    selected_positions = [local_positions[source_index] for source_index in lod["source_indices"]]
+                    selected_colors = [colors[source_index] for source_index in lod["source_indices"]]
+                    if len(lod["triangles"]) > MAX_MESH_TRIANGLES:
+                        raise ValueError("%s LOD%d exceeds the %d-triangle limit" % (
+                            chunk.name, tier, MAX_MESH_TRIANGLES
+                        ))
+                    filename = "%s_Chunk_%04d_LOD%d.meshbin" % (safe_prefix, index, tier)
+                    stats = write_mesh_binary(
+                        os.path.join(self.directory, filename),
+                        selected_positions, lod["triangles"], selected_colors
+                    )
+                    chunk_record["lods"][str(tier)] = {
+                        "file": filename,
+                        "label": label,
+                        "stride": stride,
+                        "vertex_count": stats["vertex_count"],
+                        "triangle_count": stats["triangle_count"],
+                        "bytes": stats["bytes"],
+                    }
+
+                if s.mesh_collision_enabled:
+                    collision_lod = grid_lod_indices(nx, nz, s.mesh_collision_stride)
+                    collision_positions = [local_positions[source_index] for source_index in collision_lod["source_indices"]]
+                    collision_colors = [colors[source_index] for source_index in collision_lod["source_indices"]]
+                    filename = "%s_Chunk_%04d_Collision.meshbin" % (safe_prefix, index)
+                    stats = write_mesh_binary(
+                        os.path.join(self.directory, filename),
+                        collision_positions, collision_lod["triangles"], collision_colors
+                    )
+                    chunk_record["collision"] = {
+                        "file": filename,
+                        "stride": s.mesh_collision_stride,
+                        "vertex_count": stats["vertex_count"],
+                        "triangle_count": stats["triangle_count"],
+                        "bytes": stats["bytes"],
+                    }
+                package_chunks.append(chunk_record)
+
+            package = {
+                "format": "RBLX Terrain Studio Mesh Chunk Package",
+                "format_version": 1,
+                "source_name": source.name,
+                "coordinate_system": "Roblox XYZ studs; Blender X/Z/Y mapped to Roblox X/Y/Z",
+                "binary_format": {
+                    "magic": "RBLXMESH",
+                    "version": 1,
+                    "header_bytes": 20,
+                    "vertex_record_bytes": 15,
+                    "triangle_record_bytes": 12,
+                    "position_encoding": "little-endian float32 local XYZ",
+                    "color_encoding": "sRGB uint8 RGB per vertex",
+                    "triangle_encoding": "little-endian uint32 zero-based indices; front faces point toward positive Roblox Y",
+                },
+                "limits": {
+                    "maximum_triangles_per_mesh": MAX_MESH_TRIANGLES,
+                    "maximum_horizontal_side_studs": MAX_MESH_SIDE_STUDS,
+                },
+                "lod": {
+                    "enabled": bool(s.mesh_lod_enabled),
+                    "distance_tiers": [
+                        {"id": 0, "name": "High", "stride": 1},
+                        {"id": 1, "name": "Medium", "stride": 2},
+                        {"id": 2, "name": "Low", "stride": 4},
+                    ] if s.mesh_lod_enabled else [{"id": 0, "name": "High", "stride": 1}],
+                    "selection": "Choose one tier in the Studio companion; Roblox Model SLIM is an additional streaming-based far-field representation.",
+                },
+                "collision": {
+                    "enabled": bool(s.mesh_collision_enabled),
+                    "stride": int(s.mesh_collision_stride),
+                    "fidelity": s.mesh_collision_fidelity,
+                    "representation": "independent decimated terrain surface mesh" if s.mesh_collision_enabled else "disabled",
+                },
+                "render": {
+                    "fidelity": s.mesh_render_fidelity,
+                    "cast_shadows": bool(s.mesh_cast_shadows),
+                    "streaming_model_lod": "SLIM when instance streaming is enabled",
+                },
+                "chunk_count": len(package_chunks),
+                "chunks": package_chunks,
+            }
+            with open(os.path.join(self.directory, "MeshPackage.json"), "w", encoding="utf-8") as stream:
+                json.dump(package, stream, indent=2, allow_nan=False)
+                stream.write("\n")
+            self.report({"INFO"}, "Exported %d mesh chunks with %s LOD and %s collision to %s" % (
+                len(package_chunks),
+                "three-tier" if s.mesh_lod_enabled else "single-tier",
+                "simplified" if s.mesh_collision_enabled else "disabled",
+                self.directory
+            ))
+            return {"FINISHED"}
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+            self.report({"ERROR"}, "Roblox mesh export failed: %s" % exc)
+            return {"CANCELLED"}
+
+
 class RBLX_OT_preflight(bpy.types.Operator):
     bl_idname = "rblx_terrain.preflight"
     bl_label = "Validate Roblox Export"
@@ -1010,4 +1250,4 @@ class RBLX_OT_preflight(bpy.types.Operator):
 from .preview_ops import CLASSES as PREVIEW_CLASSES
 from .shaping_ops import CLASSES as SHAPING_CLASSES
 
-CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight) + PREVIEW_CLASSES + SHAPING_CLASSES
+CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight) + PREVIEW_CLASSES + SHAPING_CLASSES

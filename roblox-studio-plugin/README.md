@@ -56,3 +56,8 @@ In the companion, click Generate missing starter assets to create all missing pr
 GitHub Actions compiles the Luau source and builds the plugin model with Rojo on each push and pull request. This is a syntax/package check, not a substitute for a real Studio import and undo test.
 
 The native Terrain Editor heightmap/colormap workflow remains a surface-only alternative. Heightmaps cannot encode caves or overhangs; these require the companion's direct voxel writer. The companion streams the terrain in bounded blocks and supports the package's full 4096 × 4096-pixel tile dimensions. See `docs/ROBLOX_EXPORT.md`.
+
+
+## Mesh chunk package import
+
+Milestone 5 adds a separate mesh path. In Blender, create Roblox Mesh Chunks and export the MeshPackage. In Studio, select MeshPackage.json and all referenced .meshbin files, choose the render LOD tier and collision settings, then click Place mesh chunks. The companion validates the full package before Workspace changes, builds anchored MeshParts with AssetService EditableMesh APIs, and creates optional invisible simplified collision proxies. Placement is batched, cancellable and one Undo recording. See docs/MESH_EXPORT.md for the binary contract, API permissions and limitations. Studio plugins can normally use EditableMesh in edit mode without the published-experience permission toggle; Team Create or runtime use may require Allow Mesh & Image APIs.

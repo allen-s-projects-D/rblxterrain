@@ -81,3 +81,15 @@ For a validation report, record the Studio version/build, place setting for Expa
 ## Acceptance condition
 
 The cave/overhang/strata path is Studio-validated only after the six-file import, voxel visual inspection, tunnel/ledge continuity, depth-material inspection, five-sample read-back and Undo all pass. Environmental generation is Studio-validated only after asset preflight, placement alignment, adjacent-tile seam review, cancellation and Undo pass with real templates. Milestone 1 should be treated as Studio-validated only after the L fixture, production height mapping, neighboring tile seams, sculpt/pad transfer, exact material mapping, five-sample read-back and Undo all pass in a real Studio session. Automated repository tests and plugin code inspection alone do not meet that condition.
+
+
+## Mesh chunk package import and optimization
+
+1. In Blender, generate terrain, create Roblox Mesh Chunks, and export with three-tier LOD and collision enabled. Keep MeshPackage.json and all referenced .meshbin files together.
+2. In Studio, enable Allow Mesh & Image APIs for the test place if EditableMesh generation is blocked, install the companion and select the manifest plus all referenced binary files.
+3. Confirm the companion reports the correct chunk count and rejects a missing file, changed byte length, unsupported magic/version, NaN vertex, out-of-range triangle index and mismatched manifest count before it creates Workspace objects.
+4. Import with LOD0, LOD1 and LOD2 in separate test passes. Compare silhouettes at chunk edges and confirm the last row/column remains present when grid dimensions are not divisible by the LOD stride.
+5. Import with collision enabled. Toggle Studio collision visualization; the visible render part should have collision/touch disabled, and the separate invisible CollisionProxy should use the chosen Box/Hull/Default/PreciseConvexDecomposition fidelity. Confirm raycasts use the simplified proxy when present.
+6. Confirm the render fidelity and CastShadow settings, per-chunk SLIM setting when Workspace.StreamingEnabled is true, and the fallback to Disabled when streaming is off.
+7. Cancel during a multi-chunk import and verify one Studio Undo removes all partial MeshParts and restores any replaced generated package. Confirm an unmarked same-name folder is never removed.
+8. Test the package on the lowest target device class and record chunk count, total mesh triangles, collision fidelity, EditableMesh creation failures, memory use and frame time. A successful plugin build is not a substitute for this runtime/performance acceptance.
