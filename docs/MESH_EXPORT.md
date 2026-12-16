@@ -14,7 +14,21 @@ The exporter validates regular-grid topology and transforms before writing the p
 
 ## Palette-driven PBR maps
 
-Every version-3 chunk contains four aligned RGBA8 images: color, tangent-space normal, roughness and metalness. The normal map follows Roblox's OpenGL tangent-space convention, with neutral RGB `(127,127,255)`; UV U follows +world X and UV V follows -world Z. Procedural micro-relief is deterministic in world coordinates so shared chunk-border samples receive the same pattern. Roughness and metalness are palette-driven grayscale maps. Stock terrain materials use conservative non-metallic defaults. Custom palette entries may override `pbr.roughness`, `pbr.metalness` and `pbr.normal_strength` with values from 0 to 1.
+Every version-3 chunk contains four aligned RGBA8 images: color, tangent-space normal, roughness and metalness. The normal map follows Roblox's OpenGL tangent-space convention, with neutral RGB `(127,127,255)`; UV U follows +world X and UV V follows -world Z. Procedural micro-relief is deterministic in world coordinates so shared chunk-border samples receive the same pattern. Roughness and metalness are palette-driven grayscale maps. Stock terrain materials use conservative non-metallic defaults. Custom palette entries may override `pbr.roughness`, `pbr.metalness` and `pbr.normal_strength` with values from 0 to 1. For example, a custom palette material can include:
+
+```json
+{
+  "name": "WeatheredIron",
+  "rgb": [92, 96, 101],
+  "pbr": {
+    "roughness": 0.72,
+    "metalness": 0.86,
+    "normal_strength": 0.48
+  }
+}
+```
+
+Omitting `pbr` uses the stock material defaults or the generic non-metallic fallback for a new custom material.
 
 PBR maps are generated from the categorical material selected by the existing vertex-paint/palette workflow; they are not independently painted texture layers. All maps must have identical dimensions and valid RGBA8 byte lengths. Albedo and PBR maps share the 64 MiB texture-sidecar and 128 MiB complete-package budgets. Publish the color and all three PBR maps as persistent Roblox Image assets before placing the package to get a full `SurfaceAppearance`. If any PBR image is missing from the registry, the importer deliberately falls back to the color atlas only. It does not place server-local EditableImages into SurfaceAppearance because those do not replicate to clients. Arbitrary UV islands, multi-layer blending and artist-authored PBR source maps are not provided by this regular-grid exporter.
 

@@ -110,6 +110,7 @@ class EnvironmentalGenerationTests(unittest.TestCase):
             seed_dispersal_enabled=True,
             seed_dispersal_probability=1.0,
             seed_dispersal_distance_studs=64.0,
+            fire_return_interval_years=0,
             max_seedlings_per_tile=10000,
         )
         first = scatter(height, slope, biome, 128, 128, 0, 0, 320, 320, **options)
