@@ -632,4 +632,6 @@ class RBLX_OT_preflight(bpy.types.Operator):
             self.report({"INFO"}, "Roblox mesh preflight passed for %d mesh(es)" % len(objects))
         return {"FINISHED"}
 
-CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight)
+from .preview_ops import CLASSES as PREVIEW_CLASSES
+
+CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight) + PREVIEW_CLASSES
