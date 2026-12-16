@@ -176,7 +176,7 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
             metadata_path = os.path.join(tile_dir, "metadata.json")
             write_heightmap_png(
                 height_path, grid,
-                minimum=float(sea_level_y),
+                minimum=float(sea_level_y - cfg.ocean_depth * cfg.height),
                 maximum=float(sea_level_y + cfg.height),
                 value_scale=float(cfg.height),
                 value_offset=float(sea_level_y)
@@ -184,18 +184,19 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
             write_material_colormap_from_fields(color_path, grid, slope, palette)
             write_heightmap_raw16(
                 raw_height_path, grid,
-                minimum=float(sea_level_y), maximum=float(sea_level_y + cfg.height),
+                minimum=float(sea_level_y - cfg.ocean_depth * cfg.height), maximum=float(sea_level_y + cfg.height),
                 value_scale=float(cfg.height), value_offset=float(sea_level_y)
             )
             write_material_raw24_from_fields(raw_color_path, grid, slope, palette)
             write_roblox_studio_instructions(
-                studio_path, tile_width, tile_depth, cfg.height,
-                center_x, center_z, sea_level_y, tile_name
+                studio_path, tile_width, tile_depth, cfg.height * (1.0 + cfg.ocean_depth),
+                center_x, center_z, sea_level_y, tile_name,
+                sea_level_y - cfg.ocean_depth * cfg.height, sea_level_y + cfg.height
             )
             write_heightmap_metadata(
                 height_path, grid, tile_width, tile_depth, cfg.height, cfg.seed,
                 cfg.world_span, center_x, center_z, sea_level_y,
-                sea_level_y, sea_level_y + cfg.height,
+                sea_level_y - cfg.ocean_depth * cfg.height, sea_level_y + cfg.height,
                 value_scale=cfg.height, value_offset=sea_level_y
             )
             # Store the exact palette snapshot with each tile so later edits do not
@@ -237,6 +238,7 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         "world_origin_z_studs": cfg.origin_y,
         "world_envelope_studs": cfg.world_span,
         "vertical_range_studs": cfg.height,
+        "ocean_depth_studs": cfg.ocean_depth * cfg.height,
         "sea_level_y_studs": sea_level_y,
         "seed": cfg.seed,
         "tile_count": len(tiles),
