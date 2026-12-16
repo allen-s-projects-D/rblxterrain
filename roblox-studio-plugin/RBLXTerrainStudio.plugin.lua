@@ -343,11 +343,20 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
         ))
     end
 
+    -- Decode each source pixel once. Re-reading raw binary strings for every
+    -- vertical voxel would multiply file I/O by the terrain height.
+    local columns = table.create(data.width)
     local usedNames = {}
-    for z = 1, data.depth do
-        for x = 1, data.width do
-            usedNames[readSurfaceMaterial(data, x, z).name] = true
+    for pixelX = 1, data.width do
+        local column = table.create(data.depth)
+        for pixelZ = 1, data.depth do
+            local q = readHeight(data, pixelX, pixelZ)
+            local surfaceY = minHeight + (q / 65535) * (maxHeight - minHeight)
+            local surfaceEntry = readSurfaceMaterial(data, pixelX, pixelZ)
+            column[pixelZ] = { height = surfaceY, material = surfaceEntry }
+            usedNames[surfaceEntry.name] = true
         end
+        columns[pixelX] = column
     end
     usedNames.Rock = true
     local useMaterialSlots, materialSlots = prepareMaterialSlots(data, usedNames)
@@ -355,6 +364,10 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
     local fallbackMaterial = enumMaterial(fallbackEntry, Enum.Material.Ground)
     local rockMaterial = enumMaterial(data.byName.Rock, Enum.Material.Rock)
     local airMaterial = Enum.Material.Air
+    local materialEnums = { Rock = rockMaterial }
+    for name in pairs(usedNames) do
+        materialEnums[name] = enumMaterial(data.byName[name], fallbackMaterial)
+    end
 
     local maxChunkXY = 128
     local maxVoxelsPerWrite = 4000000
@@ -393,21 +406,25 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
                         local liquidY = table.create(sizeZ)
                         for localZ = 1, sizeZ do
                             local pixelZ = zStart + localZ - 1
-                            local q = readHeight(data, pixelX, pixelZ)
-                            local surfaceY = minHeight + (q / 65535) * (maxHeight - minHeight)
+                            local column = columns[pixelX][pixelZ]
+                            local surfaceY = column.height
                             local cellTop = cellBottom + 4
                             local solidOccupancy = math.clamp((surfaceY - cellBottom) / 4, 0, 1)
-                            local surfaceEntry = readSurfaceMaterial(data, pixelX, pixelZ)
+                            local surfaceEntry = column.material
                             local chosenEntry = surfaceEntry
                             if surfaceEntry.name == "Water" then
                                 chosenEntry = fallbackEntry
                             end
-                            local materialValue
+                            local materialName = "Air"
+                            local materialValue = airMaterial
                             if solidOccupancy > 0 and (surfaceY - cellBottom) > 8 then
+                                materialName = "Rock"
                                 materialValue = rockMaterial
                             elseif chosenEntry and chosenEntry.name ~= "Water" and chosenEntry.name ~= "Air" then
-                                materialValue = enumMaterial(chosenEntry, fallbackMaterial)
-                            else
+                                materialName = chosenEntry.name
+                                materialValue = materialEnums[materialName] or fallbackMaterial
+                            elseif solidOccupancy > 0 then
+                                materialName = "Ground"
                                 materialValue = fallbackMaterial
                             end
 
@@ -439,9 +456,8 @@ local function buildVoxelTile(data, caveStrength, foundationDepth)
                             end
 
                             if useMaterialSlots then
-                                local name = (solidOccupancy > 0) and
-                                    ((surfaceY - cellBottom) > 8 and "Rock" or chosenEntry.name) or "Air"
-                                matY[localZ] = (name == "Air") and 0 or (materialSlots[name] or materialSlots.Rock or 2)
+                                matY[localZ] = (materialName == "Air") and 0 or
+                                    (materialSlots[materialName] or materialSlots.Rock or 2)
                             else
                                 matY[localZ] = (solidOccupancy > 0) and materialValue or airMaterial
                             end
@@ -547,7 +563,6 @@ buildButton.Activated:Connect(function()
     cancelRequested = false
     buildButton.Active = false
     importButton.Active = false
-    local oldStatus = statusLabel.Text
     ChangeHistoryService:SetWaypoint("Before RBLX Terrain Studio voxel import")
     local ok, err = pcall(buildVoxelTile, imported, caveStrength, foundationDepth)
     if ok then
