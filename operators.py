@@ -3,7 +3,7 @@
 import bpy
 from bpy.props import IntProperty, FloatProperty, EnumProperty, StringProperty, BoolProperty
 from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion, apply_river_carving
-from .rblxterrain.export import write_heightmap_png
+from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 
 class RBLXTerrainSettings(bpy.types.PropertyGroup):
     width: FloatProperty(name="World Width (studs)", default=4096, min=64, max=65536)
@@ -155,6 +155,7 @@ class RBLX_OT_export_heightmap(bpy.types.Operator):
             apply_thermal_erosion(grid,s.thermal_iterations,s.thermal_talus,s.thermal_strength)
         try:
             write_heightmap_png(self.filepath,grid)
+            write_heightmap_metadata(self.filepath,grid,s.width,s.depth,s.height,s.seed)
         except (OSError,ValueError) as exc:
             self.report({"ERROR"},str(exc))
             return {"CANCELLED"}
