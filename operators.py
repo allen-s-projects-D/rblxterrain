@@ -8,6 +8,9 @@ from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 class RBLXTerrainSettings(bpy.types.PropertyGroup):
     width: FloatProperty(name="World Width (studs)", default=4096, min=64, max=65536)
     depth: FloatProperty(name="World Depth (studs)", default=4096, min=64, max=65536)
+    world_span: FloatProperty(name="World Envelope (studs)", default=36864, min=64, max=262144)
+    origin_x: FloatProperty(name="Tile Origin X", default=0, min=-131072, max=131072)
+    origin_y: FloatProperty(name="Tile Origin Y", default=0, min=-131072, max=131072)
     height: FloatProperty(name="Vertical Range (studs)", default=900, min=1, max=16384)
     resolution: IntProperty(name="Grid Resolution", default=257, min=17, max=1025)
     seed: IntProperty(name="Random Seed", default=42, min=0, max=2147483647)
@@ -49,7 +52,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
 def _config(s):
     preset = {"TEMPERATE":(1,1,1),"ALPINE":(1.22,1.15,1.0),"ARID":(0.62,0.8,0.65),
               "TROPICAL":(0.78,1.0,1.25),"VOLCANIC":(1.35,1.2,0.8)}[s.biome]
-    return TerrainConfig(width=s.width, depth=s.depth, height=s.height, resolution=s.resolution,
+    return TerrainConfig(width=s.width, depth=s.depth, world_span=s.world_span, origin_x=s.origin_x, origin_y=s.origin_y, height=s.height, resolution=s.resolution,
         seed=s.seed, landmass=s.landmass, continent_scale=s.continent_scale,
         continent_power=s.continent_power, warp_strength=s.warp_strength,
         macro_amplitude=s.macro_amplitude*preset[0], hills_amplitude=s.hills_amplitude*preset[1],
@@ -106,6 +109,9 @@ class RBLX_OT_generate(bpy.types.Operator):
         obj["rblxterrain_seed"] = s.seed
         obj["rblxterrain_width_studs"] = s.width
         obj["rblxterrain_depth_studs"] = s.depth
+        obj["rblxterrain_world_span_studs"] = s.world_span
+        obj["rblxterrain_origin_x_studs"] = s.origin_x
+        obj["rblxterrain_origin_y_studs"] = s.origin_y
         obj["rblxterrain_height_studs"] = s.height
         obj["rblxterrain_resolution"] = n
         # Per-vertex attributes provide useful elevation/slope data for material authoring.
@@ -155,7 +161,7 @@ class RBLX_OT_export_heightmap(bpy.types.Operator):
             apply_thermal_erosion(grid,s.thermal_iterations,s.thermal_talus,s.thermal_strength)
         try:
             write_heightmap_png(self.filepath,grid)
-            write_heightmap_metadata(self.filepath,grid,s.width,s.depth,s.height,s.seed)
+            write_heightmap_metadata(self.filepath,grid,s.width,s.depth,s.height,s.seed,s.world_span,s.origin_x,s.origin_y)
         except (OSError,ValueError) as exc:
             self.report({"ERROR"},str(exc))
             return {"CANCELLED"}
