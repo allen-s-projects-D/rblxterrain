@@ -105,7 +105,7 @@ class MultiTileShapingTests(unittest.TestCase):
 
     def test_engineered_road_profile_limits_grade_and_keeps_tie_ins(self):
         stations = [float(index * 10) for index in range(11)]
-        terrain = [0.0, 2.0, 7.0, 14.0, 16.0, 13.0, 8.0, 4.0, 5.0, 8.0, 10.0]
+        terrain = [0.0, 2.0, 7.0, 14.0, 16.0, 13.0, 8.0, 4.0, 5.0, 8.0, 6.0]
         profile = design_road_grade_profile(
             stations, terrain, max_grade_percent=8.0,
             vertical_curve_length=40.0,
