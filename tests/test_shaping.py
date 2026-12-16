@@ -118,6 +118,11 @@ class MultiTileShapingTests(unittest.TestCase):
             for index in range(len(profile) - 1)
         ]
         self.assertLessEqual(max(grades), 8.0001)
+        grade_changes = [
+            abs(grades[index + 1] - grades[index])
+            for index in range(len(grades) - 1)
+        ]
+        self.assertLessEqual(max(grade_changes), (2.0 * 0.08 / 40.0) * 10.0 + 1.0e-6)
         self.assertNotEqual(profile[4], terrain[4])
 
     def test_engineered_road_profile_rejects_impossible_endpoint_grade(self):
