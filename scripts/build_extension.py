@@ -23,7 +23,7 @@ def add_tree(archive, base, prefix=""):
         archive.write(path, str(Path(prefix) / relative).replace("\\", "/"))
 
 with zipfile.ZipFile(DIST / extension_name, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-    for name in ("blender_manifest.toml", "__init__.py", "operators.py", "preview_ops.py", "ui.py", "blender_compat.py", "rblxterrain", "data"):
+    for name in ("blender_manifest.toml", "__init__.py", "operators.py", "preview_ops.py", "shaping_ops.py", "ui.py", "blender_compat.py", "rblxterrain", "data"):
         path = ROOT / name
         if path.is_dir():
             add_tree(zf, path, name)
