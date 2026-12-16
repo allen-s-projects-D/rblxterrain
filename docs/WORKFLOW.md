@@ -22,7 +22,7 @@ Use range direction to establish coherent connected mountain systems before chan
 
 ## Recommended stages
 
-1. Preview the full region at 129 or 257 samples.
+1. Preview the overall region at 129 or 257 mesh samples. For a small area, create the exact 4-stud stepped preview and compare the scale dummy and slope overlay.
 2. Establish continent shape, coast, great lake/valley basins and mountain-chain direction.
 3. Generate focused region meshes at 513–1025 samples for hand sculpting.
 4. Use sculpting to adjust shoulders and landmarks. The generator stores sculpt deltas separately and reapplies them when the same region is regenerated.
