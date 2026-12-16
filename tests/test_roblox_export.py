@@ -204,7 +204,7 @@ class RobloxExportTests(unittest.TestCase):
                 self.assertTrue(os.path.isfile(instances_path))
                 with open(instances_path, encoding="utf-8") as stream:
                     instances = json.load(stream)
-                self.assertEqual(instances["format_version"], 1)
+                self.assertEqual(instances["format_version"], 2)
                 self.assertEqual(instances["tile"]["name"], tile["name"])
                 self.assertEqual(instances["tile"]["origin_x_studs"], tile["origin_x_studs"])
                 self.assertEqual(instances["tile"]["origin_z_studs"], tile["origin_z_studs"])
@@ -212,6 +212,9 @@ class RobloxExportTests(unittest.TestCase):
                 self.assertEqual(instances["tile"]["depth_studs"], tile["depth_studs"])
                 self.assertEqual(len(instances["instances"]), tile["environment_instance_count"])
                 self.assertEqual(instances["generation"]["counts"], tile["environment_counts"])
+                self.assertTrue(instances["generation"]["collision"]["enabled"])
+                self.assertTrue(instances["generation"]["ecology"]["enabled"])
+                self.assertEqual(instances["generation"]["lod"]["model_level_of_detail"], "SLIM")
                 with open(os.path.join(directory, tile["biome_raw8"]), "rb") as stream:
                     biome_bytes = stream.read()
                 self.assertEqual(len(biome_bytes), tile["width_pixels"] * tile["height_pixels"])

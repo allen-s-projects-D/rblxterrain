@@ -156,6 +156,11 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     environment_min_scale: FloatProperty(name="Minimum Instance Scale", default=0.78, min=0.25, max=2.5)
     environment_max_scale: FloatProperty(name="Maximum Instance Scale", default=1.28, min=0.25, max=2.5)
     environment_max_instances_per_tile: IntProperty(name="Maximum Instances per Tile (0 = unlimited)", default=12000, min=0, max=50000)
+    environment_collision_enabled: BoolProperty(name="Avoid Environment Collisions", default=True)
+    environment_collision_margin_studs: FloatProperty(name="Collision Clearance (studs)", default=1.0, min=0.0, max=8.0)
+    environment_ecology_enabled: BoolProperty(name="Simulate Ecological Growth", default=True)
+    environment_ecology_years: IntProperty(name="Ecological Age (years)", default=30, min=0, max=300)
+    environment_lod_enabled: BoolProperty(name="Use Roblox Model LOD", default=True)
     thermal_iterations: IntProperty(name="Thermal Passes", default=0, min=0, max=100)
     thermal_talus: FloatProperty(name="Talus Threshold", default=0.035, min=0, max=0.5)
     thermal_strength: FloatProperty(name="Thermal Strength", default=0.18, min=0, max=1)
@@ -784,6 +789,11 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     environment_min_scale=s.environment_min_scale,
                     environment_max_scale=s.environment_max_scale,
                     environment_max_instances_per_tile=s.environment_max_instances_per_tile,
+                    environment_collision_enabled=s.environment_collision_enabled,
+                    environment_collision_margin_studs=s.environment_collision_margin_studs,
+                    environment_ecology_enabled=s.environment_ecology_enabled,
+                    environment_ecology_years=s.environment_ecology_years,
+                    environment_lod_enabled=s.environment_lod_enabled,
                 )
                 s.package_directory = self.directory
                 self.report({"INFO"}, "Exported %s Roblox terrain tiles to %s" % (

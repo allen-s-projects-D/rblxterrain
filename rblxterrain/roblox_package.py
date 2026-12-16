@@ -11,7 +11,9 @@ from .materials import load_palette
 from .biomes import build_biome_fields
 from .caves import build_geology_features, add_tile_boundary_cave_connections
 from .strata import build_strata_profiles
-from .environment import build_environment_manifest, asset_catalog_manifest
+from .environment import (
+    ENVIRONMENT_HALO_PIXELS, build_environment_manifest, asset_catalog_manifest
+)
 from .export import (
     write_heightmap_png, write_heightmap_png_8bit, write_material_colormap_from_fields,
     write_roblox_studio_instructions, write_heightmap_metadata, write_colormap_png,
@@ -185,15 +187,19 @@ def _apply_world_delta(grid, delta_grid, cfg, target_x0, target_z0, multiplier):
     return grid
 
 
-def _crop_halo(grid):
-    """Return the tile interior after border-aware slope evaluation."""
+def _crop_halo(grid, padding=1):
+    """Return the tile interior after border-aware field evaluation."""
+    padding = int(padding)
+    if padding < 1:
+        raise ValueError("Halo padding must be at least one sample")
+    end = -padding
     try:
         import numpy as np
         if hasattr(grid, "__array__"):
-            return grid[1:-1, 1:-1]
+            return grid[padding:end, padding:end]
     except ImportError:
         pass
-    return [row[1:-1] for row in grid[1:-1]]
+    return [row[padding:end] for row in grid[padding:end]]
 
 
 def _validate_export_dimensions(width_studs, depth_studs, tile_size_studs, origin_x=0.0, origin_z=0.0):
@@ -259,7 +265,11 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                         tree_spacing_studs=88.0, rock_spacing_studs=64.0,
                         vegetation_spacing_studs=28.0,
                         environment_min_scale=0.78, environment_max_scale=1.28,
-                        environment_max_instances_per_tile=12000):
+                        environment_max_instances_per_tile=12000,
+                        environment_collision_enabled=True,
+                        environment_collision_margin_studs=1.0,
+                        environment_ecology_enabled=True, environment_ecology_years=30,
+                        environment_lod_enabled=True):
     """Generate a tiled, fixed-scale, 4-stud-per-pixel Roblox import package.
 
     cfg.width/depth describe the full map; cfg.origin_x/origin_y are its world-space
@@ -330,20 +340,23 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
             os.makedirs(tile_dir, exist_ok=True)
             # Generate a one-cell halo so slope classification at tile edges
             # sees the same adjacent world samples as a monolithic heightfield.
+            halo_padding_pixels = ENVIRONMENT_HALO_PIXELS if environment_enabled else 1
+            halo_margin_studs = halo_padding_pixels * STUDS_PER_PIXEL
             halo_cfg = replace(
                 cfg,
-                width=tile_width + 2 * STUDS_PER_PIXEL,
-                depth=tile_depth + 2 * STUDS_PER_PIXEL,
+                width=tile_width + 2 * halo_margin_studs,
+                depth=tile_depth + 2 * halo_margin_studs,
                 origin_x=center_x,
                 origin_y=center_z,
-                resolution=(pixel_width + 2, pixel_height + 2),
+                resolution=(pixel_width + 2 * halo_padding_pixels,
+                            pixel_height + 2 * halo_padding_pixels),
                 sample_spacing=float(STUDS_PER_PIXEL),
                 erosion_iterations=0,
                 thermal_iterations=0,
                 river_strength=0.0,
             )
-            halo_x0 = tile_x0 - STUDS_PER_PIXEL
-            halo_z0 = tile_z0 - STUDS_PER_PIXEL
+            halo_x0 = tile_x0 - halo_margin_studs
+            halo_z0 = tile_z0 - halo_margin_studs
             halo_grid = generate_heightfield(halo_cfg)
             _apply_world_delta(halo_grid, erosion_delta, cfg, halo_x0, halo_z0, -1.0)
             if sculpt_delta_grid is not None:
@@ -353,8 +366,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                     1.0 / float(cfg.height),
                 )
             slope_halo = compute_slope_field(halo_grid, cfg.height, STUDS_PER_PIXEL)
-            grid = _crop_halo(halo_grid)
-            slope = _crop_halo(slope_halo)
+            grid = _crop_halo(halo_grid, halo_padding_pixels)
+            slope = _crop_halo(slope_halo, halo_padding_pixels)
             # Compute climate on the same one-cell halo used for slope
             # evaluation. This gives scatter candidates next to tile borders
             # the same biome/material sampling as a monolithic export.
@@ -369,7 +382,7 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 pixel_centers=True, palette=palette,
             )
             biome_fields = {
-                key: (_crop_halo(value) if key in (
+                key: (_crop_halo(value, halo_padding_pixels) if key in (
                     "temperature", "moisture", "biome_ids", "materials"
                 ) else value)
                 for key, value in biome_halo_fields.items()
@@ -381,8 +394,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                     halo_grid, slope_halo, biome_halo_fields["biome_ids"],
                     tile_width, tile_depth, center_x, center_z,
                     cfg.height, sea_level_y, cfg.seed,
-                    sample_width_studs=tile_width + 2 * STUDS_PER_PIXEL,
-                    sample_depth_studs=tile_depth + 2 * STUDS_PER_PIXEL,
+                    sample_width_studs=tile_width + 2 * halo_margin_studs,
+                    sample_depth_studs=tile_depth + 2 * halo_margin_studs,
                     tree_density=tree_density,
                     rock_density=rock_density,
                     vegetation_density=vegetation_density,
@@ -393,6 +406,12 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                     maximum_scale=environment_max_scale,
                     max_instances_per_tile=environment_max_instances_per_tile,
                     water_below=float(palette.get("rules", {}).get("water_below", 0.015)),
+                    collision_enabled=environment_collision_enabled,
+                    collision_margin_studs=environment_collision_margin_studs,
+                    ecology_enabled=environment_ecology_enabled,
+                    ecology_years=environment_ecology_years,
+                    lod_enabled=environment_lod_enabled,
+                    interaction_buffer_studs=64.0,
                 )
                 environment["tile"]["name"] = tile_name
                 with open(environment_path, "w", encoding="utf-8") as stream:
@@ -566,7 +585,7 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         "environment_instances_file": "per-tile Instances.json" if environment_enabled else None,
         "environment_asset_catalog": environment_asset_file,
         "environment_asset_folder": "ServerStorage/RBLXTerrainAssets" if environment_enabled else None,
-        "environment_generation_model": "world-anchored clustered biome-and-slope weighted scatter v1",
+        "environment_generation_model": "world-anchored collision-aware age-cohort ecology with canopy competition and native Roblox LOD v2",
         "sculpted_elevation_applied": sculpt_delta_grid is not None,
         "erosion_mode": "single shared world-domain erosion field with one-sample tile halos",
         "axis_mapping": {"Blender X": "Roblox X", "Blender Y": "Roblox Z", "Blender Z": "Roblox Y"},

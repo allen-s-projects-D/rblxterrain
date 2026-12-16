@@ -35,6 +35,8 @@ def scatter(height, slope, biome, width, depth, origin_x, origin_z,
         height, slope, biome, width, depth, origin_x, origin_z,
         vertical_range_studs=900.0, sea_level_y=12.0, seed=42,
         sample_width_studs=sample_width, sample_depth_studs=sample_depth,
+        interaction_buffer_studs=64.0, collision_enabled=True,
+        ecology_enabled=True, ecology_years=30, lod_enabled=True,
         tree_density=1.0, rock_density=0.55, vegetation_density=0.3,
         tree_spacing_studs=16.0, rock_spacing_studs=12.0,
         vegetation_spacing_studs=8.0,
@@ -45,19 +47,23 @@ def scatter(height, slope, biome, width, depth, origin_x, origin_z,
 
 class EnvironmentalGenerationTests(unittest.TestCase):
     def test_repeat_generation_is_identical(self):
-        height, slope, biome = sample_fields(0, 0, 40, 40, 10, 10)
-        first = scatter(height, slope, biome, 32, 32, 0, 0, 40, 40)
-        second = scatter(height, slope, biome, 32, 32, 0, 0, 40, 40)
+        height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
+        first = scatter(height, slope, biome, 32, 32, 0, 0, 192, 192)
+        second = scatter(height, slope, biome, 32, 32, 0, 0, 192, 192)
         self.assertEqual(first, second)
         self.assertGreater(len(first["instances"]), 0)
+        self.assertEqual(first["format_version"], 2)
+        self.assertTrue(first["generation"]["collision"]["enabled"])
+        self.assertTrue(first["generation"]["ecology"]["enabled"])
+        self.assertEqual(first["generation"]["lod"]["model_level_of_detail"], "SLIM")
 
     def test_world_anchored_scatter_is_invariant_to_tile_partition(self):
-        full_fields = sample_fields(0, 0, 72, 72, 18, 18)
-        full = scatter(*full_fields, 64, 64, 0, 0, 72, 72)
+        full_fields = sample_fields(0, 0, 224, 224, 56, 56)
+        full = scatter(*full_fields, 64, 64, 0, 0, 224, 224)
         split_instances = []
         for origin_x in (-16, 16):
-            fields = sample_fields(origin_x, 0, 40, 72, 10, 18)
-            split = scatter(*fields, 32, 64, origin_x, 0, 40, 72)
+            fields = sample_fields(origin_x, 0, 192, 224, 48, 56)
+            split = scatter(*fields, 32, 64, origin_x, 0, 192, 224)
             split_instances.extend(split["instances"])
         full_by_id = {item["id"]: item for item in full["instances"]}
         split_by_id = {item["id"]: item for item in split_instances}
@@ -65,27 +71,27 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         self.assertEqual(full_by_id, split_by_id)
 
     def test_water_and_coastal_biome_do_not_receive_land_instances(self):
-        height = [[0.0 for _ in range(12)] for _ in range(12)]
-        slope = [[0.0 for _ in range(12)] for _ in range(12)]
-        water_biome = [[9 for _ in range(12)] for _ in range(12)]
-        manifest = scatter(height, slope, water_biome, 40, 40, 0, 0, 48, 48)
+        height = [[0.0 for _ in range(50)] for _ in range(50)]
+        slope = [[0.0 for _ in range(50)] for _ in range(50)]
+        water_biome = [[9 for _ in range(50)] for _ in range(50)]
+        manifest = scatter(height, slope, water_biome, 40, 40, 0, 0, 200, 200)
         self.assertEqual(manifest["instances"], [])
         self.assertEqual(manifest["generation"]["counts"], {
             "tree": 0, "rock": 0, "vegetation": 0
         })
 
     def test_per_tile_budget_is_deterministic_and_enforced(self):
-        height, slope, biome = sample_fields(0, 0, 72, 72, 18, 18)
+        height, slope, biome = sample_fields(0, 0, 224, 224, 56, 56)
         options = {"max_instances_per_tile": 10}
-        first = scatter(height, slope, biome, 64, 64, 0, 0, 72, 72, **options)
-        second = scatter(height, slope, biome, 64, 64, 0, 0, 72, 72, **options)
+        first = scatter(height, slope, biome, 64, 64, 0, 0, 224, 224, **options)
+        second = scatter(height, slope, biome, 64, 64, 0, 0, 224, 224, **options)
         self.assertEqual(len(first["instances"]), 10)
         self.assertEqual(first, second)
         self.assertGreater(first["generation"]["candidate_count_before_budget"], 10)
 
     def test_instance_records_include_valid_transform_and_asset_keys(self):
-        height, slope, biome = sample_fields(0, 0, 40, 40, 10, 10)
-        manifest = scatter(height, slope, biome, 32, 32, 0, 0, 40, 40)
+        height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
+        manifest = scatter(height, slope, biome, 32, 32, 0, 0, 192, 192)
         for item in manifest["instances"]:
             self.assertIn(item["asset_key"], ASSET_CATALOG)
             self.assertIn(item["category"], ("tree", "rock", "vegetation"))
@@ -95,35 +101,66 @@ class EnvironmentalGenerationTests(unittest.TestCase):
             self.assertGreater(item["normal"][1], 0)
             self.assertGreaterEqual(item["scale"], 0.78)
             self.assertLessEqual(item["scale"], 1.28)
+            self.assertIn("ecology", item)
+            self.assertGreaterEqual(item["ecology"]["age_years"], 0)
+            self.assertLessEqual(item["ecology"]["age_years"], 30)
+            self.assertGreaterEqual(item["ecology"]["growth"], 0.0)
+            self.assertLessEqual(item["ecology"]["growth"], 1.0)
+            self.assertGreaterEqual(item["ecology"]["health"], 0.0)
+            self.assertLessEqual(item["ecology"]["health"], 1.0)
             self.assertGreaterEqual(item["position"][0], -16)
             self.assertLess(item["position"][0], 16)
             self.assertGreaterEqual(item["position"][2], -16)
             self.assertLess(item["position"][2], 16)
 
+    def test_collision_filter_prevents_overlapping_footprints(self):
+        height, slope, biome = sample_fields(0, 0, 224, 224, 56, 56)
+        manifest = scatter(height, slope, biome, 64, 64, 0, 0, 224, 224)
+        instances = manifest["instances"]
+        for index, left in enumerate(instances):
+            for right in instances[index + 1:]:
+                lx, _, lz = left["position"]
+                rx, _, rz = right["position"]
+                required = left["collision_radius_studs"] + right["collision_radius_studs"] + 1.0
+                self.assertGreaterEqual(math.hypot(lx - rx, lz - rz) + 1e-4, required)
+
+    def test_ecology_can_be_disabled(self):
+        height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
+        enabled = scatter(height, slope, biome, 32, 32, 0, 0, 192, 192)
+        disabled = scatter(height, slope, biome, 32, 32, 0, 0, 192, 192, ecology_enabled=False)
+        self.assertTrue(enabled["generation"]["ecology"]["enabled"])
+        self.assertFalse(disabled["generation"]["ecology"]["enabled"])
+
     def test_asset_catalog_lists_all_template_keys(self):
         catalog = asset_catalog_manifest()
-        self.assertEqual(catalog["format_version"], 1)
+        self.assertEqual(catalog["format_version"], 2)
         self.assertEqual(catalog["asset_folder"], "ServerStorage/RBLXTerrainAssets")
         self.assertEqual(
             {entry["asset_key"] for entry in catalog["assets"]},
             set(ASSET_CATALOG),
         )
+        for asset in catalog["assets"]:
+            self.assertGreater(asset["collision_radius_studs"], 0)
+            if asset["category"] == "tree":
+                self.assertGreater(asset["maturity_years"], 0)
+            if asset["category"] == "vegetation":
+                self.assertGreaterEqual(asset["shade_tolerance"], 0)
 
     def test_invalid_environment_grids_and_scatter_controls_are_rejected(self):
         height = [[0.5, 0.5], [0.5, 0.5]]
         slope = [[0.0, 0.0], [0.0, 0.0]]
         biome = [[2, 2], [2, 2]]
         with self.assertRaisesRegex(ValueError, "must match"):
-            build_environment_manifest(height, slope, [[2]], 8, 8, 0, 0, 100)
+            build_environment_manifest(height, slope, [[2]], 8, 8, 0, 0, 100, sample_width_studs=144, sample_depth_studs=144)
         with self.assertRaisesRegex(ValueError, "density must be 0-1"):
             build_environment_manifest(
                 height, slope, biome, 8, 8, 0, 0, 100,
-                tree_density=2.0,
+                tree_density=2.0, sample_width_studs=144, sample_depth_studs=144,
             )
         with self.assertRaisesRegex(ValueError, "spacing at least 8"):
             build_environment_manifest(
                 height, slope, biome, 8, 8, 0, 0, 100,
-                tree_spacing_studs=4.0,
+                tree_spacing_studs=4.0, sample_width_studs=144, sample_depth_studs=144,
             )
 
 

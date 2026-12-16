@@ -192,8 +192,8 @@ def _collision_filter(candidates, margin_studs):
         bx, bz = math.floor(x / _COLLISION_BUCKET_STUDS), math.floor(z / _COLLISION_BUCKET_STUDS)
         key = (candidate["_priority"], candidate["id"])
         blocked = False
-        for dz in (-1, 0, 1):
-            for dx in (-1, 0, 1):
+        for dz in (-2, -1, 0, 1, 2):
+            for dx in (-2, -1, 0, 1, 2):
                 for other in buckets.get((bx + dx, bz + dz), ()):
                     if other is candidate or (other["_priority"], other["id"]) >= key:
                         continue
