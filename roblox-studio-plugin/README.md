@@ -1,40 +1,37 @@
 # RBLX Terrain Studio — Roblox Studio companion
 
-This is the Studio-side counterpart to the Blender extension. It imports one tile's raw export files and writes 4-stud Terrain voxels using `Terrain:WriteVoxelChannels`.
+This is the Studio-side counterpart to the Blender extension. It imports one tile's raw export files and writes native 4-stud Terrain voxels through `Terrain:WriteVoxelChannels`.
 
 ## Build with Rojo
 
-Use Rojo 7.5 or newer so `.plugin.lua` files are emitted as Plugin-run-context scripts.
-
-From this directory:
+Use Rojo 7.5 or newer. From this directory:
 
 ```bash
 rojo build default.project.json --plugin RBLXTerrainStudio.rbxm
 ```
 
-Rojo writes the plugin model into the local Roblox Studio plugins directory. Restart Studio or use Plugins > Manage Plugins to enable RBLX Terrain Studio.
+Install the resulting plugin model in Roblox Studio's plugins folder, restart Studio, and enable RBLX Terrain Studio.
 
-## Import one tile
+## Import a tile
 
-In Blender, choose a smaller tile size for direct voxel writes. The companion currently rejects imports above 30 million cells to protect Studio memory and responsiveness. For larger tiles, use Roblox's native Terrain Heightmap Importer instead.
+Use a smaller tile size for direct voxel writes. The plugin rejects imports above 30 million cells. For the entire Legends of War world, use the native Terrain heightmap importer.
 
 Select all four files from the *same* exported tile folder:
 
-- `Height.raw16`: top-down, unsigned big-endian 16-bit elevation.
-- `Colormap.raw24`: top-down, exact RGB material keys.
-- `Height.json`: tile size, origin, vertical range, sea level and axis mapping.
-- `palette.json`: the RGB-to-material table and Expanded Terrain slot definitions.
+- `Height.raw16`: top-down, unsigned big-endian 16-bit height samples.
+- `Colormap.raw24`: top-down, exact RGB palette keys.
+- `Height.json`: tile sample count, world dimensions, origin, vertical range, sea level and axes.
+- `palette.json`: exact RGB-to-material entries and optional Expanded Terrain slot definitions.
 
-Then click **Write voxel Terrain**. Writes are split into small regions; the panel reports progress and allows cancellation between writes. A cancellation does not roll back already-written regions; use Studio Undo to revert the import.
+Then click **Write voxel Terrain**. The plugin caches each source pixel, builds bounded voxel write regions, and shows progress. Cancellation stops before the next write; already written regions remain in Terrain and should be reverted with Studio Undo.
 
-## Capabilities and limits
+## Capabilities
 
-- Produces native Roblox Terrain voxels at 4-stud resolution.
-- Applies surface material from the exact exported RGB key.
-- Adds a rock subsurface and water liquid occupancy below the configured sea level.
-- Optional procedural tunnel carving creates cavities in solid terrain. It is an early noise-based cave pass, not a cave graph or authorable spline system.
-- Uses Expanded Terrain custom material indices when custom slots are present and enabled for the place.
-- Maximum direct import is 30 million voxel cells. Use the native importer for full-size world tiles.
-- It does not yet create arbitrary overhangs, cave entrances from Blender curves, layered biome painting by strata, vegetation instances, or mesh proxies automatically.
+- Writes native 4-stud solid material and occupancy channels.
+- Uses exact palette RGB keys to resolve surface materials.
+- Adds a rock subsurface and liquid occupancy below sea level.
+- Supports Expanded Terrain material slots 2–63 when enabled in the place.
+- Experimental noise-based tunnel carving can create enclosed cavities in sufficiently thick land. This is not yet a hand-authored cave graph or overhang generator.
+- 30 million voxel-cell safety cap per import.
 
-See the root `docs/ROBLOX_EXPORT.md` for the heightmap-first workflow.
+The large-map workflow remains the native Terrain Editor heightmap/colormap importer. This plugin exists for smaller tiles that need direct voxel channels. See `docs/ROBLOX_EXPORT.md`.
