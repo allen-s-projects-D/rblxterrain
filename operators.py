@@ -69,7 +69,19 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         ("RIVER","River","River / water guide")], default="ROAD")
     curve_width_studs: FloatProperty(name="Curve Width", default=18, min=1, max=256)
     curve_surface_offset_studs: FloatProperty(name="Curve Surface Offset", default=0.25, min=-32, max=32)
-    river_depth_studs: FloatProperty(name="River Depth Metadata", default=3, min=0, max=64)
+    river_depth_studs: FloatProperty(name="River Channel Depth", default=6, min=0.25, max=128)
+    road_shoulder_studs: FloatProperty(name="Road Shoulder", default=12, min=0, max=512)
+    road_crown_studs: FloatProperty(name="Road Crown", default=0.5, min=-8, max=8)
+    river_bank_studs: FloatProperty(name="River Bank Width", default=12, min=0, max=512)
+    deform_mode: EnumProperty(name="Brush Mode", items=[
+        ("RAISE", "Raise", "Raise terrain"),
+        ("LOWER", "Lower", "Lower terrain"),
+        ("SMOOTH", "Smooth", "Smooth local elevation variation"),
+        ("FLATTEN", "Flatten", "Blend terrain toward the height under the cursor")], default="RAISE")
+    deform_radius_studs: FloatProperty(name="Brush Radius", default=64, min=4, max=4096)
+    deform_strength_studs: FloatProperty(name="Brush Strength", default=12, min=0.01, max=512)
+    deform_falloff: FloatProperty(name="Brush Falloff", default=0.25, min=0, max=0.95)
+    deform_smooth_factor: FloatProperty(name="Smooth Amount", default=0.35, min=0, max=1)
     resolution: IntProperty(name="Grid Resolution", default=257, min=17, max=1025)
     seed: IntProperty(name="Random Seed", default=42, min=0, max=2147483647)
     landmass: FloatProperty(name="Land Coverage", default=0.48, min=0.05, max=1.0)
@@ -503,7 +515,7 @@ class RBLX_OT_generate(bpy.types.Operator):
         if s.smooth_shading:
             for poly in mesh.polygons:
                 poly.use_smooth = True
-        obj["rblxterrain_version"] = "0.5.1"
+        obj["rblxterrain_version"] = "0.6.0"
         obj["rblxterrain_config_signature"] = _terrain_config_signature(cfg, s.sea_level_y)
         obj["rblxterrain_seed"] = s.seed
         obj["rblxterrain_region_profile"] = s.region_profile
