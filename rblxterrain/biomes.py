@@ -92,13 +92,15 @@ def apply_biome_id_overrides(fields, overrides, height_grid, slope_grid, palette
     )
     if fallback is None:
         raise ValueError("Palette needs at least one solid material")
-    ids = fields["biome_ids"]
-    materials = fields["materials"]
     try:
         import numpy as np
         override_array = np.asarray(overrides, dtype=np.uint8)
         if np.any(override_array > max(allowed)):
             raise ValueError("Biome paint contains an unknown biome ID")
+        ids = np.asarray(fields["biome_ids"], dtype=np.uint8).copy()
+        materials = np.asarray(fields["materials"], dtype=object).copy()
+        if ids.shape != override_array.shape or materials.shape != override_array.shape:
+            raise ValueError("Biome override fields must have identical dimensions")
         mask = override_array > 0
         ids[mask] = override_array[mask]
         for biome_id, material in names.items():
@@ -110,6 +112,8 @@ def apply_biome_id_overrides(fields, overrides, height_grid, slope_grid, palette
         slopes = np.asarray(slope_grid)
         steep = mask & (slopes >= rock_slope) & (override_array != 9) & (override_array != 8)
         materials[steep] = "Rock" if "Rock" in available else fallback
+        fields["biome_ids"] = ids
+        fields["materials"] = materials
         return fields
     except ImportError:
         for y in range(rows):
