@@ -405,7 +405,7 @@ class RBLX_OT_export_heightmap(bpy.types.Operator):
             apply_thermal_erosion(grid,s.thermal_iterations,s.thermal_talus,s.thermal_strength)
         try:
             write_heightmap_png(self.filepath,grid,minimum=s.sea_level_y-s.ocean_depth*s.height,maximum=s.sea_level_y+s.height,value_scale=s.height,value_offset=s.sea_level_y)
-            write_heightmap_metadata(self.filepath,grid,s.width,s.depth,s.height,s.seed,s.world_span,s.origin_x,s.origin_y,s.sea_level_y,s.sea_level_y-s.ocean_depth*s.height,s.sea_level_y+s.height,value_scale=s.height,value_offset=s.sea_level_y)
+            write_heightmap_metadata(self.filepath,grid,s.width,s.depth,s.height,s.seed,s.world_span,s.origin_x,s.origin_y,s.sea_level_y,s.sea_level_y-s.ocean_depth*s.height,s.sea_level_y+s.height,value_scale=s.height,value_offset=s.sea_level_y,studs_per_pixel=None,sample_spacing_x_studs=s.width/max(1,len(grid[0])-1),sample_spacing_z_studs=s.depth/max(1,len(grid)-1))
         except (OSError,ValueError) as exc:
             self.report({"ERROR"},str(exc))
             return {"CANCELLED"}
