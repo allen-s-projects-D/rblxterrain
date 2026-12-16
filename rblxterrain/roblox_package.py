@@ -551,6 +551,15 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                         ))))
                         row_materials.append(painted_material_grid[sy][sx])
                     tile_materials.append(row_materials)
+                if biome_paint_grid is not None:
+                    tile_biome_overrides = {
+                        "biome_ids": biome_fields["biome_ids"],
+                        "materials": tile_materials,
+                    }
+                    apply_biome_id_overrides(
+                        tile_biome_overrides, biome_fields["biome_ids"], grid, slope, palette
+                    )
+                    tile_materials = tile_biome_overrides["materials"]
                 write_colormap_png(color_path, tile_materials, palette)
             else:
                 tile_materials = biome_fields["materials"]
@@ -647,7 +656,13 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         "tile_count": len(tiles),
         "tiles": tiles,
         "palette_file": "per-tile palette.json",
-        "material_source": "preserved Blender vertex paint" if painted_material_grid is not None else "world-coordinate climate biomes",
+        "material_source": (
+            "preserved Blender material paint with explicit biome overrides"
+            if painted_material_grid is not None and biome_paint_grid is not None else
+            "preserved Blender vertex paint" if painted_material_grid is not None else
+            "world-coordinate climate biomes with explicit biome overrides"
+            if biome_paint_grid is not None else "world-coordinate climate biomes"
+        ),
         "biome_model": "world-coordinate temperature-moisture-elevation-slope-v1",
         "biome_paint_override_enabled": bool(biome_paint_grid is not None),
         "biome_paint_model": "discrete Blender vertex paint IDs 1-9; ID 0 preserves automatic climate classification",
