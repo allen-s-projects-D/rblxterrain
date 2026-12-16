@@ -15,7 +15,7 @@ class RBLX_PT_terrain(bpy.types.Panel):
         box=layout.box(); box.label(text="World Dimensions",icon="WORLD")
         row=box.row(align=True); row.prop(s,"width"); row.prop(s,"depth")
         box.prop(s,"world_span"); row=box.row(align=True); row.prop(s,"origin_x"); row.prop(s,"origin_y")
-        box.prop(s,"height"); box.prop(s,"sea_level_y"); box.prop(s,"resolution"); box.prop(s,"seed")
+        box.prop(s,"height"); box.prop(s,"sea_level_y"); box.prop(s,"ocean_depth"); box.prop(s,"resolution"); box.prop(s,"seed")
         box=layout.box(); box.label(text="Landmass & Climate",icon="IMAGE_DATA")
         box.prop(s,"region_profile"); box.prop(s,"biome"); box.prop(s,"landmass"); box.prop(s,"continent_scale")
         box.prop(s,"continent_power"); box.prop(s,"coastal_shelf"); box.prop(s,"edge_falloff")
