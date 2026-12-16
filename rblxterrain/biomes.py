@@ -132,7 +132,7 @@ def apply_biome_id_overrides(fields, overrides, height_grid, slope_grid, palette
                 elif (biome_id not in (8, 9) and float(slope_grid[y][x]) >= rock_slope):
                     material = "Rock"
                 if material not in available:
-                    material = "Ground" if "Ground" in available else "Grass"
+                    material = fallback
                 materials[y][x] = material
         return fields
 _CLIMATE = {
