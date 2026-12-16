@@ -50,7 +50,7 @@ Connected erosion normalizes the selected world elevations to the generated heig
 
 ## Roblox export paths
 
-1. **Native Terrain Importer:** 16-bit height PNG plus exact-byte RGB colormap PNG, one 4-stud voxel per pixel, with an 8-bit height fallback using identical elevation bounds. Black/white heights use a fixed shared world range; every tile carries exact selection size and center instructions. Sculpt/pad deltas are sampled from Blender's regular-grid edit layer and applied before export. This is the recommended path for large world tiles.
+1. **Native Terrain Importer:** 16-bit height PNG plus exact-byte RGB colormap PNG, one 4-stud voxel per pixel, with an 8-bit height fallback using identical elevation bounds. Black/white heights use a fixed shared world range; every tile carries exact selection size and center instructions. Sculpt, pad, road, river, deformation and connected-erosion deltas are sampled from Blender's regular-grid edit layer and applied before export. This is the recommended path for large world tiles.
 2. **Studio companion plugin:** raw16 elevation and raw24 material streams are read directly and written with `Terrain:WriteVoxelChannels`. It is intended for smaller feature tiles, additional voxel channels, water and the early cave pass.
 3. **Mesh chunks:** conventional meshes are split into regular patches under the configured triangle and side-length limits. Chunks reuse source border samples exactly.
 
