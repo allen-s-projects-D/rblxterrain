@@ -345,6 +345,7 @@ local function prepareMeshPackage(files)
     local usedFiles = {}
     local binaryInfo = {}
     local textureInfo = {}
+    local pbrTextureInfo = {}
     local seenIds = {}
     local requiredTiers = manifest.lod.enabled and {0, 1, 2} or {0}
     local function validateFile(entry, fileKind, chunkId)
@@ -429,6 +430,37 @@ local function prepareMeshPackage(files)
                 height = textureHeight,
                 file = texture.file,
             }
+            if chunk.pbr ~= nil then
+                if type(chunk.pbr) ~= "table" or type(chunk.pbr.maps) ~= "table" or
+                    chunk.pbr.normal_encoding ~= "Roblox tangent-space RGB; neutral=(127,127,255)" then
+                    error("Mesh chunk " .. tostring(chunk.id) .. " has invalid PBR map metadata")
+                end
+                local maps = {}
+                for _, mapName in ipairs({"normal", "roughness", "metalness"}) do
+                    local map = chunk.pbr.maps[mapName]
+                    if type(map) ~= "table" or type(map.file) ~= "string" or map.file == "" or
+                        string.find(map.file, "[/\\]") or map.file == "." or map.file == ".." or
+                        usedFiles[map.file] then
+                        error("Mesh chunk " .. tostring(chunk.id) .. " has an invalid " .. mapName .. " map file")
+                    end
+                    local mapWidth, mapHeight = tonumber(map.width), tonumber(map.height)
+                    local mapBytes = byName[map.file]
+                    if mapWidth ~= textureWidth or mapHeight ~= textureHeight or
+                        map.format ~= "RGBA8" or map.origin ~= "top-left" or
+                        type(mapBytes) ~= "string" or #mapBytes ~= mapWidth * mapHeight * 4 or
+                        tonumber(map.bytes) ~= #mapBytes then
+                        error("Mesh chunk " .. tostring(chunk.id) .. " has an invalid or unaligned " .. mapName .. " PBR sidecar")
+                    end
+                    usedFiles[map.file] = true
+                    maps[mapName] = {
+                        bytes = mapBytes,
+                        width = mapWidth,
+                        height = mapHeight,
+                        file = map.file,
+                    }
+                end
+                pbrTextureInfo[chunk.id] = maps
+            end
         end
         if manifest.collision.enabled then
             if manifest.format_version >= 2 then
@@ -453,6 +485,7 @@ local function prepareMeshPackage(files)
         manifest = manifest,
         binaries = binaryInfo,
         textures = textureInfo,
+        pbr_textures = pbrTextureInfo,
         package_name = string.gsub(manifest.source_name, "[^%w_%-]", "_"),
     }
 end
@@ -2098,6 +2131,9 @@ local function meshAssetKey(chunkId, kind, tier)
     if kind == "LOD" then
         return string.format("Chunk_%04d_LOD%d", chunkId, tier)
     end
+    if kind == "Normal" or kind == "Roughness" or kind == "Metalness" then
+        return string.format("Chunk_%04d_%s", chunkId, kind)
+    end
     return string.format("Chunk_%04d_Collision_%03d", chunkId, tier)
 end
 
@@ -2174,6 +2210,46 @@ local function publishMeshPackage(data)
         if existingId then updated += 1 else published += 1 end
     end
 
+    local function publishImage(texture, key, assetName, description)
+        local editableImage = createEditableImageFromTexture(texture, false)
+        local existingId = meshAssetRegistryId(data, key)
+        local existingNumericId = existingId and tonumber(existingId) or nil
+        if existingId and (
+            not meshIsFinite(existingNumericId) or existingNumericId <= 0 or existingNumericId % 1 ~= 0
+        ) then
+            editableImage:Destroy()
+            error("Persistent image asset registry contains an invalid ID for " .. key)
+        end
+        local requestParameters = {
+            Name = string.sub(assetName, 1, 50),
+            Description = description,
+            CreatorType = creatorType,
+        }
+        if creatorId then requestParameters.CreatorId = creatorId end
+        local ok, result, value = pcall(function()
+            if existingId then
+                return AssetService:CreateAssetVersionAsync(
+                    editableImage, Enum.AssetType.Image, existingNumericId, requestParameters
+                )
+            end
+            return AssetService:CreateAssetAsync(editableImage, Enum.AssetType.Image, requestParameters)
+        end)
+        pcall(function() editableImage:Destroy() end)
+        if not ok then
+            error("PBR/color image publishing failed for " .. key .. ": " .. tostring(result) ..
+                ". Check the plugin's asset-creation permission and creator access.")
+        end
+        if result ~= successResult then
+            error("Roblox rejected image asset " .. key .. ": " .. tostring(result) .. " / " .. tostring(value))
+        end
+        local assetId = existingId or value
+        if not assetId then
+            error("Roblox reported a successful image upload without returning an asset ID for " .. key)
+        end
+        storeMeshAssetRegistryId(data, key, assetId, existingId and value or 1)
+        if existingId then updated += 1 else published += 1 end
+    end
+
     for _, chunk in ipairs(data.manifest.chunks) do
         for tier = 0, (data.manifest.lod.enabled and 2 or 0) do
             if stopIfCancelled() then return false end
@@ -2186,45 +2262,26 @@ local function publishMeshPackage(data)
         local texture = data.textures[chunk.id]
         if texture then
             if stopIfCancelled() then return false end
-            local key = meshAssetKey(chunk.id, "Texture", 0)
-            local editableImage = createEditableImageFromTexture(texture, false)
-            local existingId = meshAssetRegistryId(data, key)
-            local existingNumericId = existingId and tonumber(existingId) or nil
-            if existingId and (
-                not meshIsFinite(existingNumericId) or existingNumericId <= 0 or existingNumericId % 1 ~= 0
-            ) then
-                editableImage:Destroy()
-                error("Persistent texture asset registry contains an invalid ID for " .. key)
-            end
-            local requestParameters = {
-                Name = string.sub(string.format("%s %s Chunk %04d Texture", prefix, data.manifest.source_name, chunk.id), 1, 50),
-                Description = "Generated terrain color texture for " .. data.manifest.source_name,
-                CreatorType = creatorType,
-            }
-            if creatorId then requestParameters.CreatorId = creatorId end
-            local ok, result, value = pcall(function()
-                if existingId then
-                    return AssetService:CreateAssetVersionAsync(
-                        editableImage, Enum.AssetType.Image, existingNumericId, requestParameters
-                    )
-                end
-                return AssetService:CreateAssetAsync(editableImage, Enum.AssetType.Image, requestParameters)
-            end)
-            pcall(function() editableImage:Destroy() end)
-            if not ok then
-                error("Terrain texture asset publishing failed for " .. key .. ": " .. tostring(result) ..
-                    ". Check the plugin's asset-creation permission and creator access.")
-            end
-            if result ~= successResult then
-                error("Roblox rejected terrain texture " .. key .. ": " .. tostring(result) .. " / " .. tostring(value))
-            end
-            local assetId = existingId or value
-            if not assetId then
-                error("Roblox reported a successful texture upload without returning an asset ID for " .. key)
-            end
-            storeMeshAssetRegistryId(data, key, assetId, existingId and value or 1)
-            if existingId then updated += 1 else published += 1 end
+            publishImage(
+                texture, meshAssetKey(chunk.id, "Texture", 0),
+                string.format("%s %s Chunk %04d Color", prefix, data.manifest.source_name, chunk.id),
+                "Generated terrain color atlas for " .. data.manifest.source_name
+            )
             task.wait()
+        end
+        local pbrMaps = data.pbr_textures[chunk.id]
+        if pbrMaps then
+            for _, mapName in ipairs({"normal", "roughness", "metalness"}) do
+                if stopIfCancelled() then return false end
+                local registryType = string.upper(string.sub(mapName, 1, 1)) .. string.sub(mapName, 2)
+                publishImage(
+                    pbrMaps[mapName],
+                    meshAssetKey(chunk.id, registryType, 0),
+                    string.format("%s %s Chunk %04d %s", prefix, data.manifest.source_name, chunk.id, registryType),
+                    "Generated terrain " .. mapName .. " PBR map for " .. data.manifest.source_name
+                )
+                task.wait()
+            end
         end
         if data.manifest.collision.enabled then
             local pieces = data.manifest.format_version >= 2
@@ -2260,6 +2317,28 @@ local function setVisibleTier(state, tier)
     state.tier = tier
 end
 
+local function applyStateAppearance(part, state)
+    if state.pbrAssetIds and state.textureAssetId then
+        local ok, appearance = pcall(function()
+            return AssetService:CreateSurfaceAppearanceAsync({
+                ColorMap = Content.fromAssetId(state.textureAssetId),
+                NormalMap = Content.fromAssetId(state.pbrAssetIds.normal),
+                RoughnessMap = Content.fromAssetId(state.pbrAssetIds.roughness),
+                MetalnessMap = Content.fromAssetId(state.pbrAssetIds.metalness),
+            })
+        end)
+        if ok and appearance then
+            appearance.Name = "RBLXTerrainPBR"
+            appearance.Parent = part
+            return
+        end
+        warn("RBLX Terrain PBR appearance could not be created; using the color atlas. " .. tostring(appearance))
+    end
+    if state.textureAssetId then
+        part.TextureContent = Content.fromAssetId(state.textureAssetId)
+    end
+end
+
 local function setLazyTier(state, tier)
     if state.tier == tier then return end
     local assetId = state.assetIds[tier]
@@ -2281,9 +2360,7 @@ local function setLazyTier(state, tier)
     newPart.CanQuery = state.canQuery
     newPart.CastShadow = state.castShadow
     newPart.CFrame = state.cframe
-    if state.textureAssetId then
-        newPart.TextureContent = Content.fromAssetId(state.textureAssetId)
-    end
+    applyStateAppearance(newPart, state)
     newPart:SetAttribute("RBLXTerrainGenerated", true)
     newPart:SetAttribute("RBLXTerrainLODTier", tier)
     newPart.Parent = state.model
@@ -2329,6 +2406,11 @@ local function attach(model)
         canQuery = model:GetAttribute("RBLXTerrainLODCanQuery") == true,
         renderFidelity = firstPart.RenderFidelity,
         textureAssetId = tonumber(model:GetAttribute("RBLXTerrainLODTextureAsset")),
+        pbrAssetIds = {
+            normal = tonumber(model:GetAttribute("RBLXTerrainLODNormalAsset")),
+            roughness = tonumber(model:GetAttribute("RBLXTerrainLODRoughnessAsset")),
+            metalness = tonumber(model:GetAttribute("RBLXTerrainLODMetalnessAsset")),
+        },
         assetIds = {
             [0] = tonumber(model:GetAttribute("RBLXTerrainLODAsset0")),
             [1] = tonumber(model:GetAttribute("RBLXTerrainLODAsset1")),
@@ -2341,7 +2423,14 @@ local function attach(model)
         hysteresis = math.max(0, tonumber(model:GetAttribute("RBLXTerrainLODHysteresis")) or 100),
         tier = -1,
     }
-    if lazy and (not state.assetIds[0] or not state.assetIds[1] or not state.assetIds[2]) then
+    if state.pbrAssetIds.normal == nil or state.pbrAssetIds.roughness == nil or
+        state.pbrAssetIds.metalness == nil then
+        state.pbrAssetIds = nil
+    end
+    if lazy and (
+        not state.assetIds[0] or not state.assetIds[1] or not state.assetIds[2] or
+        (model:GetAttribute("RBLXTerrainLODHasPBR") == true and not state.pbrAssetIds)
+    ) then
         state.lazy = false
         state.parts = {
             firstPart,
@@ -2435,6 +2524,33 @@ end
 
 local function meshPackageCFrame(origin)
     return CFrame.new(origin[1], origin[2], origin[3])
+end
+
+local function applyPackageAppearance(part, colorAssetId, pbrAssetIds, localTextureImage)
+    if pbrAssetIds and colorAssetId then
+        local ok, appearance = pcall(function()
+            return AssetService:CreateSurfaceAppearanceAsync({
+                ColorMap = Content.fromAssetId(colorAssetId),
+                NormalMap = Content.fromAssetId(pbrAssetIds.normal),
+                RoughnessMap = Content.fromAssetId(pbrAssetIds.roughness),
+                MetalnessMap = Content.fromAssetId(pbrAssetIds.metalness),
+            })
+        end)
+        if ok and appearance then
+            appearance.Name = "RBLXTerrainPBR"
+            appearance.Parent = part
+            return true
+        end
+        setStatus("PBR appearance could not be created; using the color atlas. " .. tostring(appearance))
+    end
+    if colorAssetId then
+        part.TextureContent = Content.fromAssetId(colorAssetId)
+        return false
+    end
+    if localTextureImage then
+        part.TextureContent = Content.fromObject(localTextureImage)
+    end
+    return false
 end
 
 local function placeMeshPackage(data)
@@ -2548,6 +2664,31 @@ local function placeMeshPackage(data)
         local lazyAssetLod = isDynamicPackage
         local renderAssetIds = {}
         local textureAssetId = nil
+        if data.textures[chunk.id] then
+            local registeredTexture = meshAssetRegistryId(data, meshAssetKey(chunk.id, "Texture", 0))
+            textureAssetId = tonumber(registeredTexture)
+            if not textureAssetId or textureAssetId <= 0 or textureAssetId % 1 ~= 0 then
+                textureAssetId = nil
+            end
+        end
+        local pbrAssetIds = nil
+        local pbrTextures = data.pbr_textures[chunk.id]
+        if pbrTextures and textureAssetId then
+            local candidateIds = {}
+            local allMapsPublished = true
+            for _, mapName in ipairs({"normal", "roughness", "metalness"}) do
+                local registryType = string.upper(string.sub(mapName, 1, 1)) .. string.sub(mapName, 2)
+                local id = tonumber(meshAssetRegistryId(data, meshAssetKey(chunk.id, registryType, 0)))
+                if not id or id <= 0 or id % 1 ~= 0 then
+                    allMapsPublished = false
+                    break
+                end
+                candidateIds[mapName] = id
+            end
+            if allMapsPublished then
+                pbrAssetIds = candidateIds
+            end
+        end
         if lazyAssetLod then
             for tier = 0, 2 do
                 local assetId = meshAssetRegistryId(data, meshAssetKey(chunk.id, "LOD", tier))
@@ -2558,13 +2699,11 @@ local function placeMeshPackage(data)
                 end
                 renderAssetIds[tier] = numericId
             end
-            if lazyAssetLod and data.textures[chunk.id] then
-                local registeredTexture = meshAssetRegistryId(data, meshAssetKey(chunk.id, "Texture", 0))
-                textureAssetId = tonumber(registeredTexture)
-                if not textureAssetId or textureAssetId <= 0 or textureAssetId % 1 ~= 0 then
-                    lazyAssetLod = false
-                    textureAssetId = nil
-                end
+            if lazyAssetLod and data.textures[chunk.id] and not textureAssetId then
+                lazyAssetLod = false
+            end
+            if lazyAssetLod and pbrTextures and not pbrAssetIds then
+                lazyAssetLod = false
             end
         end
         if isDynamicPackage then
@@ -2591,6 +2730,12 @@ local function placeMeshPackage(data)
             if lazyAssetLod then
                 if textureAssetId then
                     chunkModel:SetAttribute("RBLXTerrainLODTextureAsset", textureAssetId)
+                end
+                if pbrAssetIds then
+                    chunkModel:SetAttribute("RBLXTerrainLODHasPBR", true)
+                    chunkModel:SetAttribute("RBLXTerrainLODNormalAsset", pbrAssetIds.normal)
+                    chunkModel:SetAttribute("RBLXTerrainLODRoughnessAsset", pbrAssetIds.roughness)
+                    chunkModel:SetAttribute("RBLXTerrainLODMetalnessAsset", pbrAssetIds.metalness)
                 end
                 chunkModel:SetAttribute("RBLXTerrainLODAsset0", renderAssetIds[0])
                 chunkModel:SetAttribute("RBLXTerrainLODAsset1", renderAssetIds[1])
@@ -2622,11 +2767,7 @@ local function placeMeshPackage(data)
             renderPart.CFrame = meshPackageCFrame(chunk.origin)
             local texture = data.textures[chunk.id]
             if texture then
-                if textureAssetId then
-                    renderPart.TextureContent = Content.fromAssetId(textureAssetId)
-                else
-                    renderPart.TextureContent = Content.fromObject(localTextureImage)
-                end
+                applyPackageAppearance(renderPart, textureAssetId, pbrAssetIds, localTextureImage)
             end
             renderPart:SetAttribute("RBLXTerrainGenerated", true)
             renderPart:SetAttribute("RBLXTerrainChunkId", chunk.id)
