@@ -319,9 +319,14 @@ class RBLX_OT_connected_erosion(bpy.types.Operator):
 
     def execute(self, context):
         settings = context.scene.rblx_terrain
-        from .operators import _region_river_scale
+        from .operators import _config, _region_river_scale, _terrain_field_signature
         try:
             _, mosaic = _collect_selected_tiles(context)
+            active_signature = _terrain_field_signature(_config(settings), settings.sea_level_y)
+            if active_signature != mosaic["field_signature"]:
+                raise ValueError(
+                    "Terrain generation settings differ from the selected tiles. Restore their shared profile/seed/world settings before running connected erosion."
+                )
             if not (settings.erosion_iterations or settings.river_strength or settings.thermal_iterations):
                 raise ValueError("Enable at least one hydraulic, river or thermal erosion pass first")
             apply_connected_erosion(
