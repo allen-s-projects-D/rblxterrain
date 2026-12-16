@@ -3,7 +3,7 @@
 bl_info = {
     "name": "RBLX Terrain Studio",
     "author": "RBLX Terrain Studio contributors",
-    "version": (0, 6, 0),
+    "version": (0, 7, 0),
     "blender": (4, 5, 0),
     "location": "View3D > Sidebar > RBLX Terrain",
     "description": "Procedural terrain generation, connected shaping and Roblox terrain export",
