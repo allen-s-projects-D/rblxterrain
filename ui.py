@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: MIT
+"""Sidebar interface for RBLX Terrain Studio."""
+import bpy
+from .operators import CLASSES
+
+class RBLX_PT_terrain(bpy.types.Panel):
+    bl_label = "RBLX Terrain Studio"
+    bl_idname = "RBLX_PT_terrain"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "RBLX Terrain"
+    def draw(self, context):
+        s = context.scene.rblx_terrain
+        layout = self.layout
+        box=layout.box(); box.label(text="World Dimensions",icon="WORLD")
+        row=box.row(align=True); row.prop(s,"width"); row.prop(s,"depth")
+        box.prop(s,"height"); box.prop(s,"resolution"); box.prop(s,"seed")
+        box=layout.box(); box.label(text="Landmass & Climate",icon="IMAGE_DATA")
+        box.prop(s,"biome"); box.prop(s,"landmass"); box.prop(s,"continent_scale")
+        box.prop(s,"continent_power"); box.prop(s,"coastal_shelf"); box.prop(s,"edge_falloff")
+        box=layout.box(); box.label(text="Terrain Structure",icon="MOUNTAIN")
+        box.prop(s,"macro_amplitude"); box.prop(s,"hills_amplitude"); box.prop(s,"detail_amplitude")
+        box.prop(s,"warp_strength"); box.prop(s,"plateau_strength"); box.prop(s,"terrace_steps")
+        box=layout.box(); box.label(text="Mountain Systems",icon="MOD_DISPLACE")
+        box.prop(s,"mountain_amplitude"); box.prop(s,"mountain_scale")
+        box.prop(s,"mountain_ridge_width"); box.prop(s,"range_angle")
+        box.prop(s,"range_frequency"); box.prop(s,"valley_strength")
+        box=layout.box(); box.label(text="Erosion",icon="MOD_FLUID")
+        col=box.column(align=True); col.prop(s,"erosion_iterations"); col.prop(s,"erosion_rain")
+        col.prop(s,"erosion_capacity"); col.prop(s,"erosion_deposition")
+        col.separator(); col.prop(s,"thermal_iterations"); col.prop(s,"thermal_talus"); col.prop(s,"thermal_strength")
+        box=layout.box(); box.label(text="Output",icon="EXPORT")
+        box.prop(s,"output_name"); box.prop(s,"smooth_shading")
+        box.operator("rblx_terrain.generate",icon="MESH_GRID")
+        box.operator("rblx_terrain.export_heightmap",icon="IMAGE")
+        layout.label(text="Heightmap values are normalized to 16-bit.",icon="INFO")
+
+def register():
+    for cls in CLASSES + (RBLX_PT_terrain,):
+        bpy.utils.register_class(cls)
+    bpy.types.Scene.rblx_terrain = bpy.props.PointerProperty(type=__import__(__package__ + ".operators",fromlist=["RBLXTerrainSettings"]).RBLXTerrainSettings)
+
+def unregister():
+    if hasattr(bpy.types.Scene,"rblx_terrain"):
+        del bpy.types.Scene.rblx_terrain
+    for cls in reversed(CLASSES + (RBLX_PT_terrain,)):
+        try: bpy.utils.unregister_class(cls)
+        except RuntimeError: pass
