@@ -5,9 +5,10 @@ import os
 import struct
 
 MESH_MAGIC = b"RBLXMESH"
-MESH_FORMAT_VERSION = 1
+MESH_FORMAT_VERSION = 2
 MESH_HEADER = struct.Struct("<8sIII")
-MESH_VERTEX = struct.Struct("<fffBBB")
+MESH_VERTEX_V1 = struct.Struct("<fffBBB")
+MESH_VERTEX = struct.Struct("<fffBBBff")
 MESH_TRIANGLE = struct.Struct("<III")
 MAX_MESH_BINARY_TRIANGLES = 19998
 
@@ -21,13 +22,24 @@ def _finite_triplet(value, label):
     return result
 
 
-def encode_mesh_binary(vertices, triangles, colors):
-    """Encode local XYZ positions, exact RGB vertex colors and zero-based triangles.
+def _finite_pair(value, label):
+    if len(value) != 2:
+        raise ValueError("%s must contain exactly two values" % label)
+    result = tuple(float(component) for component in value)
+    if not all(math.isfinite(component) for component in result):
+        raise ValueError("%s contains a non-finite component" % label)
+    return result
 
-    The format is little-endian:
+
+def encode_mesh_binary(vertices, triangles, colors, uvs=None):
+    """Encode local XYZ positions, RGB vertex colors, UVs and triangle indices.
+
+    Version 2 is little-endian:
       header: 8-byte magic, uint32 version, uint32 vertex count, uint32 triangle count
-      vertices: float32 x/y/z followed by uint8 r/g/b (15 bytes)
+      vertices: float32 x/y/z, uint8 r/g/b, float32 u/v (23 bytes)
       triangles: three uint32 zero-based vertex indices (12 bytes)
+
+    If UVs are omitted, a planar X/Z projection is generated automatically.
     """
     vertex_values = [_finite_triplet(vertex, "Vertex") for vertex in vertices]
     color_values = []
@@ -44,6 +56,21 @@ def encode_mesh_binary(vertices, triangles, colors):
         raise ValueError("A mesh chunk must contain at least one vertex")
     if len(color_values) != len(vertex_values):
         raise ValueError("Vertex color count must match vertex count")
+    if uvs is None:
+        minimum_x = min(vertex[0] for vertex in vertex_values)
+        maximum_x = max(vertex[0] for vertex in vertex_values)
+        minimum_z = min(vertex[2] for vertex in vertex_values)
+        maximum_z = max(vertex[2] for vertex in vertex_values)
+        scale_x = max(1e-8, maximum_x - minimum_x)
+        scale_z = max(1e-8, maximum_z - minimum_z)
+        uv_values = [
+            ((vertex[0] - minimum_x) / scale_x, (vertex[2] - minimum_z) / scale_z)
+            for vertex in vertex_values
+        ]
+    else:
+        uv_values = [_finite_pair(uv, "UV") for uv in uvs]
+        if len(uv_values) != len(vertex_values):
+            raise ValueError("UV coordinate count must match vertex count")
     triangle_values = []
     if len(triangles) > MAX_MESH_BINARY_TRIANGLES:
         raise ValueError("Mesh chunk exceeds the %d-triangle export cap" % MAX_MESH_BINARY_TRIANGLES)
@@ -64,37 +91,44 @@ def encode_mesh_binary(vertices, triangles, colors):
     output = bytearray(MESH_HEADER.pack(
         MESH_MAGIC, MESH_FORMAT_VERSION, len(vertex_values), len(triangle_values)
     ))
-    for position, color in zip(vertex_values, color_values):
-        output.extend(MESH_VERTEX.pack(*(position + color)))
+    for position, color, uv in zip(vertex_values, color_values, uv_values):
+        output.extend(MESH_VERTEX.pack(*(position + color + uv)))
     for triangle in triangle_values:
         output.extend(MESH_TRIANGLE.pack(*triangle))
     return bytes(output)
 
 
 def decode_mesh_binary(data):
-    """Decode and validate a mesh payload. Primarily used by regression tests."""
+    """Decode and validate version-1 or version-2 mesh payloads."""
     raw = bytes(data)
     if len(raw) < MESH_HEADER.size:
         raise ValueError("Mesh binary is shorter than its header")
     magic, version, vertex_count, triangle_count = MESH_HEADER.unpack_from(raw, 0)
     if magic != MESH_MAGIC:
         raise ValueError("Mesh binary has an invalid magic signature")
-    if version != MESH_FORMAT_VERSION:
+    if version not in (1, 2):
         raise ValueError("Mesh binary version is unsupported")
     if vertex_count < 3 or triangle_count < 1 or triangle_count > MAX_MESH_BINARY_TRIANGLES:
         raise ValueError("Mesh binary has invalid vertex or triangle counts")
-    expected_size = MESH_HEADER.size + vertex_count * MESH_VERTEX.size + triangle_count * MESH_TRIANGLE.size
+    vertex_record = MESH_VERTEX_V1 if version == 1 else MESH_VERTEX
+    expected_size = MESH_HEADER.size + vertex_count * vertex_record.size + triangle_count * MESH_TRIANGLE.size
     if len(raw) != expected_size:
         raise ValueError("Mesh binary byte length does not match its declared counts")
-    vertices, colors = [], []
+    vertices, colors, uvs = [], [], []
     offset = MESH_HEADER.size
     for _ in range(vertex_count):
-        x, y, z, red, green, blue = MESH_VERTEX.unpack_from(raw, offset)
+        values = vertex_record.unpack_from(raw, offset)
+        x, y, z, red, green, blue = values[:6]
         if not all(math.isfinite(value) for value in (x, y, z)):
             raise ValueError("Mesh binary contains a non-finite vertex")
         vertices.append((x, y, z))
         colors.append((red, green, blue))
-        offset += MESH_VERTEX.size
+        if version == 2:
+            uv = values[6:8]
+            if not all(math.isfinite(value) for value in uv):
+                raise ValueError("Mesh binary contains non-finite UV coordinates")
+            uvs.append(uv)
+        offset += vertex_record.size
     triangles = []
     for _ in range(triangle_count):
         triangle = MESH_TRIANGLE.unpack_from(raw, offset)
@@ -106,6 +140,7 @@ def decode_mesh_binary(data):
         "version": version,
         "vertices": vertices,
         "colors": colors,
+        "uvs": uvs if version == 2 else None,
         "triangles": triangles,
     }
 
@@ -149,9 +184,9 @@ def grid_lod_indices(samples_x, samples_z, stride=1):
     }
 
 
-def write_mesh_binary(path, vertices, triangles, colors):
+def write_mesh_binary(path, vertices, triangles, colors, uvs=None):
     """Write one validated binary chunk and return compact package statistics."""
-    payload = encode_mesh_binary(vertices, triangles, colors)
+    payload = encode_mesh_binary(vertices, triangles, colors, uvs=uvs)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "wb") as stream:
         stream.write(payload)
@@ -159,4 +194,5 @@ def write_mesh_binary(path, vertices, triangles, colors):
         "bytes": len(payload),
         "vertex_count": len(vertices),
         "triangle_count": len(triangles),
+        "uv_count": len(vertices),
     }
