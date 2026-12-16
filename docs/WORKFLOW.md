@@ -32,7 +32,7 @@ Use range direction to establish coherent connected mountain systems before chan
 8. Set the palette-driven Vertex Paint brush and paint biome materials. `RBLX_MaterialPaint` is preserved across regeneration and chunking.
 9. Use mesh chunking and the Roblox preflight checker for the mesh route.
 10. Export the tiled Roblox package. Import the L orientation fixture before production tiles.
-11. Import large surface-only tiles through Roblox's native Terrain heightmap/colormap workflow. For smaller regions requiring material strata, water, caves or overhangs, use the Studio companion and select all six files (`Height.raw16`, `Colormap.raw24`, `Height.json`, `palette.json`, `Biome.raw8`, `Geology.json`) from the same tile folder. Keep direct voxel imports below the 30-million-cell limit.
+11. Use Roblox's native Terrain heightmap/colormap workflow for surface-only terrain. For material strata, water, caves or overhangs, use the Studio companion and select all six files (`Height.raw16`, `Colormap.raw24`, `Height.json`, `palette.json`, `Biome.raw8`, `Geology.json`) from the same tile folder. Direct voxel writes are streamed in bounded blocks and can process the full 4096 × 4096-pixel export tile.
 
 ## Road grades and river flow
 
@@ -52,4 +52,4 @@ Hydraulic erosion advances seeded droplets with inertia, bilinear terrain sampli
 - Generate the full-region mesh only at a resolution appropriate to the sculpting task.
 - Use 4-stud pixel sampling only for Roblox heightmap export.
 - Prefer default 8,192-stud export tiles. Use smaller tiles for direct voxel companion imports.
-- The direct Studio plugin stops before writing more than 30 million voxel cells in a tile.
+- The companion bounds each Terrain API write and only decodes the active XY tile block; the full tile is not expanded into a world-sized voxel array.
