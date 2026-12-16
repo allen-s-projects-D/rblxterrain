@@ -45,6 +45,12 @@ The Material Palette JSON points to the editable Roblox stock/custom palette. Th
 
 During Roblox export, painted colors are quantized back to exact palette RGB keys. Keep the palette file with the tile package.
 
+## Preview and scale analysis
+
+- **Create 4-Stud Terrain Preview** builds a stepped local surface at one cell per 4 × 4 studs. It is limited to 16,384 cells; shrink the working region and change its world origin for larger projects.
+- **Toggle Steep-Slope Overlay** displays green-to-red slope analysis using the generated `RBLX_Slope` attribute.
+- **Create Character Scale Dummy** places a 4.82-stud block humanoid at the center of the generated terrain.
+
 ## Mesh and Roblox output
 
 Generated meshes carry `RBLX_Elevation`, `RBLX_BaseElevation`, `RBLX_Slope` and `RBLX_MaterialPaint` point attributes, plus custom properties for seed, scale, tile origin and profiles.
