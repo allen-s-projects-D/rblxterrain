@@ -25,12 +25,14 @@ Use range direction to establish coherent connected mountain systems before chan
 1. Preview the overall region at 129 or 257 mesh samples. For a small area, create the exact 4-stud stepped preview and compare the scale dummy and slope overlay.
 2. Establish continent shape, coast, great lake/valley basins and mountain-chain direction.
 3. Generate focused region meshes at 513–1025 samples for hand sculpting.
-4. Use sculpting to adjust shoulders and landmarks. The generator stores sculpt deltas separately and reapplies them when the same region is regenerated.
-5. Place the 3D cursor at settlement/building locations and use the building-pad operator. Draw road/river curves as Blender Bézier or Poly curves, style them from the selected palette and conform them to the terrain surface.
-6. Set the palette-driven Vertex Paint brush and paint biome materials. `RBLX_MaterialPaint` is preserved across regeneration and chunking.
-7. Use mesh chunking and the Roblox preflight checker for the mesh route.
-8. Export the tiled Roblox package. Import the L orientation fixture before production tiles.
-9. Import large tiles through Roblox's native Terrain heightmap/colormap workflow. Use the Studio companion for smaller regions that need direct voxel channels, water or experimental cave carving.
+4. Use the cursor-centered deformation brush or Blender sculpting to raise, lower, smooth and flatten local terrain. The generator stores sculpt deltas separately and reapplies them when the same region is regenerated.
+5. For building pads, road cut/fill, river channels or erosion across tile edges, select every adjoining generated tile that should participate. The selected tiles must make one complete rectangular sample mosaic and must not be Roblox mesh chunks.
+6. Place the 3D cursor at settlement/building locations and use the building-pad operator. Draw Bézier or Poly road/river curves, style them from the selected palette, conform them to terrain if needed, then apply the curve to cut/fill roads or carve river beds.
+7. Use **Run Connected Erosion** on the selected tile mosaic to run hydraulic, D8 drainage and thermal passes across tile boundaries. Do not run erosion independently on adjoining tiles when continuous drainage is required.
+8. Set the palette-driven Vertex Paint brush and paint biome materials. `RBLX_MaterialPaint` is preserved across regeneration and chunking.
+9. Use mesh chunking and the Roblox preflight checker for the mesh route.
+10. Export the tiled Roblox package. Import the L orientation fixture before production tiles.
+11. Import large tiles through Roblox's native Terrain heightmap/colormap workflow. Use the Studio companion for smaller regions that need direct voxel channels, water or experimental cave carving.
 
 ## Erosion
 
