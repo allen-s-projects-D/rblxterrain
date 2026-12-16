@@ -11,6 +11,7 @@ class TerrainConfig:
     world_span: float = 36864.0
     origin_x: float = 0.0
     origin_y: float = 0.0
+    sample_spacing: float = 0.0
     height: float = 900.0
     resolution: int = 257
     seed: int = 42
@@ -51,49 +52,146 @@ def _smoothstep(a, b, x):
 def _clamp(v, lo=0.0, hi=1.0):
     return max(lo, min(hi, v))
 
-def generate_heightfield(cfg, progress=None):
-    n = max(17, min(1025, int(cfg.resolution)))
-    if n % 2 == 0:
-        n += 1
-    grid = [[0.0] * n for _ in range(n)]
+def _np_hash(ix, iy, seed, np):
+    n = (ix.astype(np.int64) * 374761393 + iy.astype(np.int64) * 668265263 + int(seed) * 1442695041) & 0xFFFFFFFF
+    n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
+    n ^= n >> 16
+    return n.astype(np.float64) / 2147483647.5 - 1.0
+
+def _np_fade(t):
+    return t*t*t*(t*(t*6.0-15.0)+10.0)
+
+def _np_value_noise(x, y, seed, np):
+    x0, y0 = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64)
+    tx, ty = _np_fade(x-x0), _np_fade(y-y0)
+    a = _np_hash(x0, y0, seed, np)
+    b = _np_hash(x0+1, y0, seed, np)
+    c = _np_hash(x0, y0+1, seed, np)
+    d = _np_hash(x0+1, y0+1, seed, np)
+    ab = a + (b-a)*tx
+    cd = c + (d-c)*tx
+    return ab + (cd-ab)*ty
+
+def _np_fbm(x, y, seed, np, octaves=5, lacunarity=2.0, persistence=0.5):
+    total = np.zeros_like(x, dtype=np.float64)
+    norm, amp, freq = 0.0, 1.0, 1.0
+    for octave in range(max(1, int(octaves))):
+        total += _np_value_noise(x*freq, y*freq, seed+octave*1013, np)*amp
+        norm += amp
+        amp *= persistence
+        freq *= lacunarity
+    return total / max(norm, 1e-12)
+
+def _np_ridged(x, y, seed, np, octaves=6, lacunarity=2.05, persistence=0.52):
+    total = np.zeros_like(x, dtype=np.float64)
+    norm, amp, freq = 0.0, 1.0, 1.0
+    for octave in range(max(1, int(octaves))):
+        signal = np.maximum(0.0, 1.0-np.abs(_np_value_noise(x*freq,y*freq,seed+octave*1597,np)))
+        total += signal*signal*amp
+        norm += amp
+        amp *= persistence
+        freq *= lacunarity
+    return total / max(norm, 1e-12)
+
+def _generate_heightfield_numpy(cfg, nx, ny, progress=None):
+    import numpy as np
+    if cfg.sample_spacing > 0:
+        xv = cfg.origin_x-cfg.width*0.5+(np.arange(nx,dtype=np.float64)+0.5)*cfg.sample_spacing
+        yv = cfg.origin_y-cfg.depth*0.5+(np.arange(ny,dtype=np.float64)+0.5)*cfg.sample_spacing
+    else:
+        xv = cfg.origin_x+(np.arange(nx,dtype=np.float64)/max(1,nx-1)-0.5)*cfg.width
+        yv = cfg.origin_y+(np.arange(ny,dtype=np.float64)/max(1,ny-1)-0.5)*cfg.depth
+    xx, yy = np.meshgrid(xv/max(1.0,cfg.world_span*0.5), yv/max(1.0,cfg.world_span*0.5))
+    wx = xx + _np_fbm(xx*cfg.warp_scale+17.3,yy*cfg.warp_scale-9.1,cfg.seed+71,np,3)*cfg.warp_strength
+    wy = yy + _np_fbm(xx*cfg.warp_scale-31.7,yy*cfg.warp_scale+23.9,cfg.seed+193,np,3)*cfg.warp_strength
+    radial = np.sqrt((wx*0.92)**2+(wy*1.04)**2)
+    continent_noise = _np_fbm(wx*cfg.continent_scale+8,wy*cfg.continent_scale-4,cfg.seed+3,np,5)
+    land = np.clip((cfg.landmass+continent_noise*0.22-radial*0.62+0.38)*cfg.continent_power,0.0,1.0)
+    macro = _np_fbm(wx*1.7,wy*1.7,cfg.seed+11,np,5)*cfg.macro_amplitude
+    hills = _np_fbm(wx*7.0,wy*7.0,cfg.seed+23,np,5)*cfg.hills_amplitude
+    detail = _np_fbm(wx*28.0,wy*28.0,cfg.seed+37,np,4)*cfg.detail_amplitude
     angle = math.radians(cfg.range_angle)
     ca, sa = math.cos(angle), math.sin(angle)
-    for j in range(n):
-        world_y = cfg.origin_y + (j / (n-1) - 0.5) * cfg.depth
-        y = world_y / max(1.0, cfg.world_span * 0.5)
-        row = grid[j]
-        for i in range(n):
-            world_x = cfg.origin_x + (i / (n-1) - 0.5) * cfg.width
-            x = world_x / max(1.0, cfg.world_span * 0.5)
-            wx, wy = domain_warp(x, y, cfg.seed, cfg.warp_strength, cfg.warp_scale)
-            radial = math.sqrt((wx*0.92)**2 + (wy*1.04)**2)
-            continent_noise = fbm(wx*cfg.continent_scale+8, wy*cfg.continent_scale-4, cfg.seed+3, 5)
-            land = _clamp((cfg.landmass + continent_noise*0.22 - radial*0.62 + 0.38) * cfg.continent_power)
-            macro = fbm(wx*1.7, wy*1.7, cfg.seed+11, 5) * cfg.macro_amplitude
-            hills = fbm(wx*7.0, wy*7.0, cfg.seed+23, 5) * cfg.hills_amplitude
-            detail = fbm(wx*28.0, wy*28.0, cfg.seed+37, 4) * cfg.detail_amplitude
-            # Directional ridges form coherent mountain chains instead of isolated spikes.
-            rx = (wx*ca + wy*sa) * cfg.range_frequency
-            ry = (-wx*sa + wy*ca) * cfg.range_frequency
-            ridge_field = ridged(rx*cfg.mountain_scale, ry*cfg.mountain_scale, cfg.seed+47, 6)
-            ridge_mask = _smoothstep(0.12, 0.78, fbm(rx*1.4, ry*1.4, cfg.seed+59, 4))
-            ridge = (ridge_field ** max(0.25, cfg.mountain_ridge_width)) * ridge_mask
-            valley = abs(fbm(rx*1.2+9, ry*1.2-6, cfg.seed+67, 4))
-            mountain = ridge * cfg.mountain_amplitude * _clamp(1.0 - valley*cfg.valley_strength)
-            base = (0.42 + macro + hills + detail + mountain) * land
-            # Broad, softened shelf near the coastline; edge falloff avoids a square tile boundary.
-            shelf = _smoothstep(0.0, max(0.02, cfg.coastal_shelf), land)
-            edge = min(1.0, max(0.0, (1.0-max(abs(x),abs(y))) / max(0.01,cfg.edge_falloff)))
-            h = (base * (0.35 + 0.65*shelf) + cfg.sea_level) * _smoothstep(0.0,1.0,edge)
+    rx = (wx*ca+wy*sa)*cfg.range_frequency
+    ry = (-wx*sa+wy*ca)*cfg.range_frequency
+    ridge_field = _np_ridged(rx*cfg.mountain_scale,ry*cfg.mountain_scale,cfg.seed+47,np,6)
+    ridge_mask = np.clip((_np_fbm(rx*1.4,ry*1.4,cfg.seed+59,np,4)-0.12)/(0.78-0.12),0.0,1.0)
+    ridge_mask = ridge_mask*ridge_mask*(3.0-2.0*ridge_mask)
+    ridge = np.power(np.maximum(ridge_field,0.0),max(0.25,cfg.mountain_ridge_width))*ridge_mask
+    valley = np.abs(_np_fbm(rx*1.2+9,ry*1.2-6,cfg.seed+67,np,4))
+    mountain = ridge*cfg.mountain_amplitude*np.clip(1.0-valley*cfg.valley_strength,0.0,1.0)
+    base = (0.42+macro+hills+detail+mountain)*land
+    shelf_t = np.clip(land/max(0.02,cfg.coastal_shelf),0.0,1.0)
+    shelf = shelf_t*shelf_t*(3.0-2.0*shelf_t)
+    edge = np.clip((1.0-np.maximum(np.abs(xx),np.abs(yy)))/max(0.01,cfg.edge_falloff),0.0,1.0)
+    h = (base*(0.35+0.65*shelf)+cfg.sea_level)*edge
+    if cfg.plateau_strength:
+        plateau = np.round(h*5.0)/5.0
+        h = h*(1.0-cfg.plateau_strength)+plateau*cfg.plateau_strength
+    if cfg.terrace_steps > 1:
+        h = np.round(h*cfg.terrace_steps)/float(cfg.terrace_steps)
+    result = np.maximum(0.0,h).astype(np.float64)
+    if progress:
+        progress(1.0,"Built NumPy terrain field")
+    return result
+
+def _generate_heightfield_python(cfg, nx, ny, progress=None):
+    grid = [[0.0]*nx for _ in range(ny)]
+    angle = math.radians(cfg.range_angle)
+    ca, sa = math.cos(angle), math.sin(angle)
+    for j in range(ny):
+        if cfg.sample_spacing > 0:
+            world_y = cfg.origin_y-cfg.depth*0.5+(j+0.5)*cfg.sample_spacing
+        else:
+            world_y = cfg.origin_y+(j/max(1,ny-1)-0.5)*cfg.depth
+        y = world_y/max(1.0,cfg.world_span*0.5)
+        for i in range(nx):
+            if cfg.sample_spacing > 0:
+                world_x = cfg.origin_x-cfg.width*0.5+(i+0.5)*cfg.sample_spacing
+            else:
+                world_x = cfg.origin_x+(i/max(1,nx-1)-0.5)*cfg.width
+            x = world_x/max(1.0,cfg.world_span*0.5)
+            wx, wy = domain_warp(x,y,cfg.seed,cfg.warp_strength,cfg.warp_scale)
+            radial = math.sqrt((wx*0.92)**2+(wy*1.04)**2)
+            continent_noise = fbm(wx*cfg.continent_scale+8,wy*cfg.continent_scale-4,cfg.seed+3,5)
+            land = _clamp((cfg.landmass+continent_noise*0.22-radial*0.62+0.38)*cfg.continent_power)
+            macro = fbm(wx*1.7,wy*1.7,cfg.seed+11,5)*cfg.macro_amplitude
+            hills = fbm(wx*7.0,wy*7.0,cfg.seed+23,5)*cfg.hills_amplitude
+            detail = fbm(wx*28.0,wy*28.0,cfg.seed+37,4)*cfg.detail_amplitude
+            rx=(wx*ca+wy*sa)*cfg.range_frequency
+            ry=(-wx*sa+wy*ca)*cfg.range_frequency
+            ridge_field=ridged(rx*cfg.mountain_scale,ry*cfg.mountain_scale,cfg.seed+47,6)
+            ridge_mask=_smoothstep(0.12,0.78,fbm(rx*1.4,ry*1.4,cfg.seed+59,4))
+            ridge=(ridge_field**max(0.25,cfg.mountain_ridge_width))*ridge_mask
+            valley=abs(fbm(rx*1.2+9,ry*1.2-6,cfg.seed+67,4))
+            mountain=ridge*cfg.mountain_amplitude*_clamp(1.0-valley*cfg.valley_strength)
+            base=(0.42+macro+hills+detail+mountain)*land
+            shelf=_smoothstep(0.0,max(0.02,cfg.coastal_shelf),land)
+            edge=min(1.0,max(0.0,(1.0-max(abs(x),abs(y)))/max(0.01,cfg.edge_falloff)))
+            h=(base*(0.35+0.65*shelf)+cfg.sea_level)*edge
             if cfg.plateau_strength:
-                plateau = round(h*5.0)/5.0
-                h = h*(1.0-cfg.plateau_strength)+plateau*cfg.plateau_strength
+                plateau=round(h*5.0)/5.0
+                h=h*(1.0-cfg.plateau_strength)+plateau*cfg.plateau_strength
             if cfg.terrace_steps > 1:
-                h = round(h*cfg.terrace_steps)/float(cfg.terrace_steps)
-            row[i] = max(0.0, h)
-        if progress and j % max(1,n//20) == 0:
-            progress(j / float(n), "Building landforms")
+                h=round(h*cfg.terrace_steps)/float(cfg.terrace_steps)
+            grid[j][i]=max(0.0,h)
+        if progress and j%max(1,ny//20)==0:
+            progress(j/float(ny),"Building landforms")
     return grid
+
+def generate_heightfield(cfg, progress=None):
+    """Generate a deterministic float grid; NumPy is used when available."""
+    resolution = cfg.resolution
+    if isinstance(resolution,(tuple,list)):
+        nx, ny = int(resolution[0]), int(resolution[1])
+    else:
+        nx = ny = int(resolution)
+    nx, ny = max(2,min(4096,nx)), max(2,min(4096,ny))
+    try:
+        import numpy  # noqa: F401
+        return _generate_heightfield_numpy(cfg,nx,ny,progress)
+    except ImportError:
+        return _generate_heightfield_python(cfg,nx,ny,progress)
 
 def apply_hydraulic_erosion(grid, iterations=20, rain=0.035, capacity=3.0, deposition=0.3, seed=42):
     """Deterministic droplet erosion with bounded work and conservative sediment updates."""
