@@ -92,7 +92,16 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     river_depth_studs: FloatProperty(name="River Channel Depth", default=6, min=0.25, max=128)
     road_shoulder_studs: FloatProperty(name="Road Shoulder", default=12, min=0, max=512)
     road_crown_studs: FloatProperty(name="Road Crown", default=0.5, min=-8, max=8)
+    road_max_grade_percent: FloatProperty(name="Maximum Road Grade (%)", default=12.0, min=0.5, max=35.0)
+    road_vertical_curve_length_studs: FloatProperty(name="Vertical Curve Length", default=64.0, min=0.0, max=2048.0)
     river_bank_studs: FloatProperty(name="River Bank Width", default=12, min=0, max=512)
+    river_discharge_m3_s: FloatProperty(name="River Discharge (m³/s)", default=1.5, min=0.01, max=1000.0)
+    river_manning_roughness: FloatProperty(name="Manning Roughness", default=0.035, min=0.005, max=0.2)
+    river_time_step_seconds: FloatProperty(name="River Time Step (s)", default=1.0, min=0.01, max=60.0)
+    river_simulation_steps: IntProperty(name="River Simulation Steps", default=128, min=1, max=4096)
+    river_sediment_capacity: FloatProperty(name="Sediment Capacity", default=0.15, min=0.0, max=2.0)
+    river_erosion_rate_m_per_hour: FloatProperty(name="Bed Erosion (m/hour)", default=2.0, min=0.0, max=100.0)
+    river_deposition_rate_m_per_hour: FloatProperty(name="Sediment Deposition (m/hour)", default=2.0, min=0.0, max=100.0)
     deform_mode: EnumProperty(name="Brush Mode", items=[
         ("RAISE", "Raise", "Raise terrain"),
         ("LOWER", "Lower", "Lower terrain"),
