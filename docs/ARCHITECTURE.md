@@ -15,6 +15,7 @@ RBLX Terrain Studio separates the procedural field, Blender authoring, Roblox pa
 - rblxterrain/environment.py: world-anchored scatter lattices; biome/slope suitability; spatial-hash footprint exclusion; age-cohort growth, tree competition, canopy shade and ecological metadata.
 - `rblxterrain/roblox_package.py`: 4-stud sample generation, balanced tiling, climate material maps, raw height/material/biome streams, geology and environment sidecars, metadata and Studio instructions.
 - `rblxterrain/mesh_chunks.py`: crack-free regular-grid chunk planning and Roblox mesh preflight metrics.
+- `rblxterrain/mesh_export.py`: versioned binary MeshPart payloads, endpoint-preserving render LOD grids and validated triangle/color streams.
 - `rblxterrain/export.py`: streaming, stdlib PNG and raw binary writers.
 - `operators.py`, `preview_ops.py`, `shaping_ops.py`, `advanced_shaping_ops.py` and `ui.py`: Blender properties, generation, painting, environmental scatter controls, mesh splitting, preflight, Roblox export, stepped 4-stud preview, slope visualization, character scale reference and terrain editing.
 - `rblxterrain/shaping.py`: Blender-independent multi-tile mosaics, building pads, constrained road-grade profiles with vertical-curve smoothing, river reach hydraulics and sediment transport, deformation brushes, slope recomputation and connected erosion.
@@ -76,3 +77,8 @@ The version-2 environment manifest carries collision radii, age/growth/health/bi
 ## Version policy
 
 The supported baseline is Blender 4.5 LTS and newer, with no maximum-version cap. Blender 3.6 and 4.2 are intentionally not supported. The extension package includes `blender_manifest.toml`; the source also retains `bl_info` for Blender's manual add-on installer. The 4.5, 5.2 and 5.3.1 compatibility matrix is defined in `.github/workflows/blender-compatibility.yml`.
+
+
+## Roblox mesh packages
+
+The mesh exporter reads the post-sculpt Blender chunk meshes, validates their regular-grid topology and writes versioned .meshbin payloads. The Studio companion preflights every binary stream, creates EditableMesh geometry and converts it to MeshParts. Per-chunk render variants use endpoint-preserving grid decimation; collision is a separate decimated MeshPart with configurable Roblox CollisionFidelity. Studio placement is batched, cancellable and recorded as one undoable package operation. Model SLIM is set per bounded chunk model only when instance streaming is enabled.

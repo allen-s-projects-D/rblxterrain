@@ -3,10 +3,10 @@
 bl_info = {
     "name": "RBLX Terrain Studio",
     "author": "RBLX Terrain Studio contributors",
-    "version": (0, 9, 0),
+    "version": (0, 10, 0),
     "blender": (4, 5, 0),
     "location": "View3D > Sidebar > RBLX Terrain",
-    "description": "Procedural terrain, environmental scattering, biome geology and Roblox export",
+    "description": "Procedural terrain, optimized mesh chunks, biome geology and Roblox export",
     "category": "Add Mesh",
 }
 

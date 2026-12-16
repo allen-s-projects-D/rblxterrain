@@ -63,3 +63,14 @@ Environment placement is a separate Studio action and is not part of native Heig
 Heightmaps represent one surface height at each X/Z coordinate. They cannot represent caves or overhangs. Use mesh chunks or the Studio companion direct voxel importer with the `Biome.raw8` and `Geology.json` sidecars for those features. Mesh chunk planning keeps each regular-grid patch below 20,000 triangles and no horizontal side above 2,048 studs. Mesh export preflight checks dimensions, triangle count, one material slot, object scale and rotation, and palette names.
 
 The direct voxel companion source and build instructions are in `roblox-studio-plugin/`.
+
+
+## Actual mesh chunk packages
+
+The separate mesh route exports Blender chunk geometry instead of converting it into a heightmap. Run Create Roblox Mesh Chunks, then Export Roblox Mesh Package. The exporter reads each chunk object's current vertices and paint colors, so edits made to the chunk objects are included. It rejects non-grid topology, unapplied chunk rotation/scale and chunks exceeding 19,998 triangles or 2,048 horizontal studs.
+
+The package consists of MeshPackage.json and binary .meshbin payloads. The header is 20 bytes: RBLXMESH, format version 1, vertex count and triangle count. Vertex records are 15 bytes (local float32 Roblox XYZ and sRGB uint8 RGB); triangle records are 12 bytes (zero-based uint32 indices). The Studio companion checks the magic, version, payload length, finite vertex coordinates, triangle indices and hard per-chunk limits before Workspace is modified.
+
+When enabled, chunks contain LOD0/LOD1/LOD2 grids at source strides 1/2/4. Each tier preserves the last grid row and column. Studio selects one tier for the imported package; it does not switch these tiers dynamically by camera distance. Roblox Automatic/Performance MeshPart render fidelity and per-chunk Model SLIM (when streaming is enabled) provide separate engine-managed optimization. Optional collision payloads are decimated independently and imported as invisible anchored MeshParts with configurable CollisionFidelity. The visible render MeshPart has CanCollide and CanTouch disabled.
+
+Studio imports the mesh package by selecting MeshPackage.json and every referenced .meshbin file. It creates objects beneath Workspace/RBLX_TerrainMeshes/<source name>. The package replacement is protected by a generated-folder marker, creation is batched and cancellable, and one Studio Undo reverts the package. MeshPart generation uses AssetService EditableMesh APIs and requires the place's Mesh & Image API permission and available editable-mesh memory. The mesh route does not publish mesh assets to the Roblox asset inventory or replace native Terrain when voxel caves, strata, overhangs or volumetric behavior are required. See docs/MESH_EXPORT.md.

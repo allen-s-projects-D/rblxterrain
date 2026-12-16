@@ -98,3 +98,17 @@ Generated meshes carry `RBLX_Elevation`, `RBLX_BaseElevation`, `RBLX_Slope`, `RB
 **Create Roblox Mesh Chunks** splits regular grid meshes into patches under 20,000 triangles and 2,048 studs per horizontal side. **Validate Roblox Export** checks triangle count, dimensions, unapplied transform, material slot count, palette names and paint attribute format.
 
 **Export Roblox Terrain Package** creates 16-bit heightmap PNGs, exact-byte RGB colormaps, raw streams for the Studio companion, tile metadata, palette snapshots, Studio position/size instructions and an orientation test.
+
+
+## Mesh export and optimization
+
+| Setting | Default | Meaning |
+|---|---:|---|
+| Export three mesh LOD tiers | On | Writes full, half-resolution and quarter-resolution regular-grid render meshes for each chunk. Studio selects one tier package-wide; it is not camera-switched. |
+| Export simplified collision proxy | On | Writes a separate decimated collision surface. Studio can disable the proxy at import time. |
+| Collision Grid Stride | 4 | Retains every Nth grid sample for collision; the last row/column is always retained. Higher values reduce collision geometry. |
+| Collision Fidelity | Default | Roblox MeshPart collision approximation for the proxy: Box, Hull, Default or PreciseConvexDecomposition. |
+| Render Fidelity | Performance | Roblox MeshPart render detail setting. Automatic uses distance-dependent fidelity; Performance prioritizes lower render cost. |
+| Terrain Meshes Cast Shadows | On | Controls shadow casting on the visible MeshParts. Collision proxies never cast shadows. |
+
+Create chunks before exporting. The Studio companion exposes selected LOD tier, collision enable/disable, collision fidelity and chunk batch size. It uses EditableMesh APIs and requires Studio Mesh & Image API permission. See docs/MESH_EXPORT.md.

@@ -57,3 +57,8 @@ Hydraulic erosion advances seeded droplets with inertia, bilinear terrain sampli
 - Prefer default 8,192-stud export tiles. Use smaller tiles for direct voxel companion imports.
 - The companion bounds each Terrain API write and only decodes the active XY tile block; the full tile is not expanded into a world-sized voxel array.
 - Import environment manifests one tile at a time. The default 12,000-instance tile budget is a guardrail, not a guarantee that a very dense map will be performant. Use grouped vegetation-clump assets rather than one part per blade.
+
+
+## Roblox MeshPart route
+
+For a custom MeshPart world rather than native Terrain, generate the terrain mesh and click Create Roblox Mesh Chunks. Sculpt the generated chunk objects (not the hidden master), configure LOD/collision/render settings and click Export Roblox Mesh Package. In Studio, select MeshPackage.json and every referenced .meshbin payload, choose the LOD tier and collision options and place the package. Keep the original heightmap/voxel workflow for native Terrain caves, strata, overhangs and large voxel-world imports. Full steps and limits are in docs/MESH_EXPORT.md.

@@ -61,9 +61,7 @@ These are Blender inspection tools. The stepped preview is not native voxel Terr
 
 ### Mesh output
 
-- Regular terrain meshes can be split into chunks with shared border vertices.
-- Chunk planning targets fewer than 20,000 triangles and no horizontal side over 2,048 studs.
-- Preflight checks triangle count, dimensions, unapplied scale/rotation, material slots, palette names and material-paint attribute type.
+Regular terrain meshes can be split into chunks with shared border vertices and exported as real Roblox MeshPart payloads. The mesh package includes optional full/medium/low LOD tiers, a separate decimated collision proxy, palette-derived vertex colors, render fidelity and shadow controls, plus cancellable Studio placement. See docs/MESH_EXPORT.md.
 
 ## Installation
 
@@ -75,7 +73,7 @@ python scripts/build_extension.py
 
 For Blender 4.5 LTS and newer, choose **Edit → Preferences → Get Extensions → Install from Disk** and select:
 
-`dist/rblx_terrain_studio-0.9.0.zip`
+`dist/rblx_terrain_studio-0.10.0.zip`
 
 The script also produces a manual add-on ZIP for environments that use the legacy add-on installer. It does **not** restore Blender 3.6 compatibility.
 
@@ -96,6 +94,16 @@ The default Roblox export tile ceiling is 8,192 studs. The exporter balances til
 5. Import the 64×64 L fixture before the production world to verify axes in your Studio environment. Use `docs/STUDIO_VALIDATION.md` for the acceptance checklist.
 6. Use the Studio companion whenever the export requires depth-based strata, water, cave networks, chambers or overhangs. Select the six terrain handoff files from the same tile folder. The companion processes large tiles in bounded voxel-write blocks; the native importer remains a surface-only alternative.
 7. For environmental placement, use Generate missing starter assets in the Studio companion or supply custom Models/BaseParts using the keys in the package's EnvironmentAssets.json. Select the same six terrain files plus that tile's Instances.json, then click Place environment instances. Enable Workspace instance streaming to use Model SLIM LOD. See docs/ENVIRONMENT.md.
+
+## Mesh chunk workflow
+
+1. Generate the terrain and click Create Roblox Mesh Chunks.
+2. Configure LOD, collision, render-fidelity and shadow settings, then click Export Roblox Mesh Package.
+3. Keep MeshPackage.json and every referenced .meshbin file together.
+4. In the Studio companion, select the manifest and all referenced binary files, choose an LOD tier and collision settings, then click Place mesh chunks.
+5. The companion creates anchored MeshParts under Workspace/RBLX_TerrainMeshes. One Studio Undo reverts the package import.
+
+The mesh route uses EditableMesh generation and requires Studio Mesh & Image API permission. It is separate from native Terrain/voxel import and does not publish reusable mesh assets to the Roblox asset inventory. The three exported tiers are selected package-wide rather than camera-switched; Roblox Model SLIM provides an additional streaming-based far-field representation.
 
 ## Build the Studio companion
 
