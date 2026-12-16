@@ -7,8 +7,14 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
-from rblxterrain.biomes import BIOME_IDS, build_biome_fields
-from rblxterrain.caves import build_geology_features, add_tile_boundary_cave_connections
+from rblxterrain.biomes import (
+    BIOME_IDS, BIOME_PAINT_COLORS, build_biome_fields,
+    biome_paint_grid_to_ids, apply_biome_id_overrides,
+)
+from rblxterrain.caves import (
+    build_geology_features, add_tile_boundary_cave_connections,
+    clip_cave_segments_to_rect,
+)
 from rblxterrain.strata import build_strata_profiles, material_for_depth, strata_layer_for_depth
 
 
@@ -60,6 +66,29 @@ class BiomeGenerationTests(unittest.TestCase):
         self.assertAlmostEqual(float(left["moisture"][4][-1]), float(right["moisture"][4][0]), places=6)
         self.assertEqual(int(left["biome_ids"][4][-1]), int(right["biome_ids"][4][0]))
 
+    def test_painted_biome_colors_decode_to_discrete_ids_and_auto(self):
+        colors = [[BIOME_PAINT_COLORS[0], BIOME_PAINT_COLORS[1], BIOME_PAINT_COLORS[6]] for _ in range(3)]
+        decoded = biome_paint_grid_to_ids(colors)
+        self.assertEqual(decoded[1], [0, 1, 6])
+
+    def test_manual_biome_overrides_update_ids_and_palette_materials(self):
+        heights = [[0.4 for _ in range(3)] for _ in range(3)]
+        slopes = [[0.1 for _ in range(3)] for _ in range(3)]
+        fields = build_biome_fields(heights, slopes, world_span=128, width_studs=128,
+                                    depth_studs=128, palette=PALETTE)
+        overrides = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+        apply_biome_id_overrides(fields, overrides, heights, slopes, PALETTE)
+        self.assertEqual([[int(value) for value in row] for row in fields["biome_ids"]], overrides)
+        self.assertEqual(fields["materials"][0][0], "Grass")
+        self.assertEqual(fields["materials"][0][1], "LeafyGrass")
+        self.assertEqual(fields["materials"][0][2], "Mud")
+        self.assertEqual(fields["materials"][1][0], "Sand")
+        self.assertEqual(fields["materials"][2][1], "Basalt")
+
+    def test_biome_paint_rejects_non_finite_colors(self):
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            biome_paint_grid_to_ids([[(float("nan"), 0, 0, 1)] for _ in range(2)])
+
     def test_climate_offsets_are_bounded_and_affect_temperature(self):
         heights = [[0.25 for _ in range(5)] for _ in range(5)]
         slopes = [[0.1 for _ in range(5)] for _ in range(5)]
@@ -104,6 +133,26 @@ def _sample_bilinear(grid, u, v):
 
 
 class CaveAndOverhangTests(unittest.TestCase):
+
+    def test_manual_cave_segments_clip_to_tile_bounds_with_interpolated_elevation(self):
+        segments = [
+            {"start": [-5.0, 10.0, 5.0], "end": [15.0, 30.0, 5.0], "radius": 4.0, "network": "manual"},
+            {"start": [-10.0, 0.0, -10.0], "end": [-2.0, 0.0, -2.0], "radius": 4.0},
+        ]
+        clipped = clip_cave_segments_to_rect(segments, 0.0, 0.0, 10.0, 10.0)
+        self.assertEqual(len(clipped), 1)
+        self.assertAlmostEqual(clipped[0]["start"][0], 0.0)
+        self.assertAlmostEqual(clipped[0]["start"][1], 15.0)
+        self.assertAlmostEqual(clipped[0]["end"][0], 10.0)
+        self.assertAlmostEqual(clipped[0]["end"][1], 25.0)
+        self.assertEqual(clipped[0]["network"], "manual")
+
+    def test_manual_cave_clip_rejects_invalid_segments(self):
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            clip_cave_segments_to_rect(
+                [{"start": [0, float("nan"), 0], "end": [5, 0, 5], "radius": 4}],
+                0, 0, 10, 10,
+            )
 
     def test_small_two_by_two_tile_generates_supported_features(self):
         heights = [[0.48, 0.62], [0.56, 0.70]]
