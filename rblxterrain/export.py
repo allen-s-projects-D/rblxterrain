@@ -50,5 +50,5 @@ def write_heightmap_metadata(path, grid, width_studs, depth_studs, vertical_scal
     metadata_path = os.path.splitext(path)[0] + ".json"
     with open(metadata_path, "w", encoding="utf-8") as stream:
         json.dump(metadata, stream, indent=2)
-        stream.write("\\n")
+        stream.write("\n")
     return metadata_path
