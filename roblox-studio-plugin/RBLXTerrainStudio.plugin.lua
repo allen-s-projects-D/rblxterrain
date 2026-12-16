@@ -661,6 +661,7 @@ local function prepareFiles(files)
                 seasonal_climate_variability = {0, 1},
                 seed_dispersal_probability = {0, 1},
                 seed_dispersal_distance_studs = {8, 64},
+                seed_dispersal_generations = {1, 4},
                 fire_return_interval_years = {0, 1000},
             }
             for field, bounds in pairs(optionalEcologyRanges) do

@@ -312,21 +312,25 @@ def _generate_seed_dispersal_candidates(
     water_below, minimum_scale, maximum_scale, ecology_years,
     soil_fertility, seasonal_variability, dispersal_distance,
     dispersal_probability, maximum_seedlings, work_bounds,
+    generation_index=1, generation_count=3, occupied_cells=None,
 ):
     """Generate deterministic new tree cohorts around mature viable parent trees."""
     if maximum_seedlings <= 0 or dispersal_probability <= 0.0:
         return []
     work_min_x, work_max_x, work_min_z, work_max_z = work_bounds
-    result, occupied = [], set()
+    result = []
+    occupied = occupied_cells if occupied_cells is not None else set()
     for parent in parents:
         maturity = float(ASSET_CATALOG[parent["asset_key"]].get("maturity_years", 40.0))
         if float(parent.get("_age_years", 0)) < maturity * 0.62:
             continue
         parent_x, _, parent_z = parent["position"]
+        root_x = float(parent.get("_root_seed_x", parent_x))
+        root_z = float(parent.get("_root_seed_z", parent_z))
         cell_x, cell_z = parent["_cell_x"], parent["_cell_z"]
         local_nutrient = float(parent.get("_soil_nutrient", soil_fertility))
         for attempt in range(2):
-            salt = 1401 + attempt * 17
+            salt = 1401 + generation_index * 1009 + attempt * 17
             if _random01(cell_x, cell_z, seed, salt) >= dispersal_probability:
                 continue
             angle = _random01(cell_x, cell_z, seed, salt + 1) * math.tau
@@ -334,6 +338,9 @@ def _generate_seed_dispersal_candidates(
             world_x = parent_x + math.cos(angle) * distance
             world_z = parent_z + math.sin(angle) * distance
             if not (work_min_x <= world_x < work_max_x and work_min_z <= world_z < work_max_z):
+                continue
+            # Limit total lineage displacement, not each individual hop.
+            if math.hypot(world_x - root_x, world_z - root_z) > dispersal_distance:
                 continue
             cell_key = (math.floor(world_x / 12.0), math.floor(world_z / 12.0))
             if cell_key in occupied:
@@ -379,8 +386,13 @@ def _generate_seed_dispersal_candidates(
             scale = minimum_scale + (maximum_scale - minimum_scale) * _random01(
                 cell_x, cell_z, seed, salt + 7
             )
+            remaining_age_window = ecology_years * (
+                generation_count - generation_index + 1
+            ) / float(generation_count + 1)
             seed_age = int(math.floor(
-                _random01(cell_x, cell_z, seed, salt + 8) * min(5, ecology_years + 1)
+                remaining_age_window * (
+                    0.4 + 0.6 * _random01(cell_x, cell_z, seed, salt + 8)
+                )
             ))
             radius = ASSET_CATALOG[asset_key]["collision_radius_studs"] * scale
             footprint_width = ASSET_CATALOG[asset_key].get(
@@ -389,16 +401,20 @@ def _generate_seed_dispersal_candidates(
             footprint_depth = ASSET_CATALOG[asset_key].get(
                 "collision_half_depth_studs", ASSET_CATALOG[asset_key]["collision_radius_studs"]
             ) * scale
+            seed_cell_x = math.floor(world_x / 12.0)
+            seed_cell_z = math.floor(world_z / 12.0)
             result.append({
-                "_priority": _hash32(cell_x, cell_z, seed, salt + 9),
-                "_cell_x": cell_x, "_cell_z": cell_z, "_seed": seed,
+                "_priority": _hash32(seed_cell_x, seed_cell_z, seed, salt + 9),
+                "_cell_x": seed_cell_x, "_cell_z": seed_cell_z, "_seed": seed,
                 "_base_scale": scale, "_age_years": seed_age,
+                "_root_seed_x": root_x, "_root_seed_z": root_z,
+                "_seedling_generation": generation_index,
                 "_quality": max(0.05, min(1.0, suitability * local_soil)),
                 "_soil_nutrient": local_soil,
                 "_water_availability": moisture,
                 "_fire_risk": _BIOME_FIRE_RISK.get(biome_id, 0.3),
                 "_seedling": True,
-                "id": "seed:%s:%d" % (parent["id"], attempt),
+                "id": "seed:%s:g%d:%d" % (parent["id"], generation_index, attempt),
                 "category": "tree", "asset_key": asset_key,
                 "position": [
                     round(world_x, 4),
@@ -406,7 +422,7 @@ def _generate_seed_dispersal_candidates(
                     round(world_z, 4),
                 ],
                 "normal": [round(value, 7) for value in normal],
-                "yaw_radians": round(_random01(cell_x, cell_z, seed, salt + 10) * math.tau, 7),
+                "yaw_radians": round(_random01(seed_cell_x, seed_cell_z, seed, salt + 10) * math.tau, 7),
                 "scale": round(scale, 5),
                 "collision_radius_studs": round(radius, 4),
                 "collision_footprint_half_extents_studs": [
@@ -485,6 +501,7 @@ def _ecological_snapshot(
                 "water_availability": item.get("_water_availability", 0.5),
                 "drought_stress": 0.0, "fire_event": False,
                 "seedling": bool(item.get("_seedling", False)),
+                "seedling_generation": int(item.get("_seedling_generation", 0)),
             }
             item["scale"] = round(item["_base_scale"], 5)
         return candidates, 0, {"ignitions": 0, "spread": 0}
@@ -560,7 +577,8 @@ def _ecological_snapshot(
                            "water_availability": round(moisture, 5),
                            "drought_stress": round(drought_stress, 5),
                            "fire_event": bool(fire_event),
-                           "seedling": bool(item.get("_seedling", False))}
+                           "seedling": bool(item.get("_seedling", False)),
+                           "seedling_generation": int(item.get("_seedling_generation", 0))}
         item["scale"] = round(item["_base_scale"] * (0.58 + 0.42 * growth), 5)
         surviving_trees.append(item)
 
@@ -576,7 +594,7 @@ def _ecological_snapshot(
                 "soil_nutrient": round(float(item.get("_soil_nutrient", 0.65)), 5),
                 "water_availability": round(float(item.get("_water_availability", 0.5)), 5),
                 "drought_stress": 0.0, "fire_event": False,
-                "seedling": False,
+                "seedling": False, "seedling_generation": 0,
             }
             item["scale"] = round(item["_base_scale"], 5)
             output.append(item)
@@ -618,7 +636,8 @@ def _ecological_snapshot(
                            "water_availability": round(moisture, 5),
                            "drought_stress": round(drought_stress, 5),
                            "fire_event": bool(fire_event),
-                           "seedling": bool(item.get("_seedling", False))}
+                           "seedling": bool(item.get("_seedling", False)),
+                           "seedling_generation": int(item.get("_seedling_generation", 0))}
         item["scale"] = round(item["_base_scale"] * (0.62 + 0.38 * growth), 5)
         output.append(item)
     for item in candidates:
@@ -640,7 +659,7 @@ def build_environment_manifest(
     soil_fertility=0.68, seasonal_climate_variability=0.35,
     fire_return_interval_years=60, seed_dispersal_enabled=True,
     seed_dispersal_probability=0.32, seed_dispersal_distance_studs=48.0,
-    max_seedlings_per_tile=5000,
+    seed_dispersal_generations=3, max_seedlings_per_tile=5000,
     lod_medium_distance_studs=320.0,
     lod_low_distance_studs=900.0,
     lod_hysteresis_studs=40.0,
@@ -710,6 +729,9 @@ def build_environment_manifest(
         raise ValueError("Seed dispersal probability must be between 0 and 1")
     if not 8.0 <= seed_dispersal_distance_studs <= 64.0:
         raise ValueError("Seed dispersal distance must be from 8 to 64 studs")
+    seed_dispersal_generations = int(seed_dispersal_generations)
+    if not 1 <= seed_dispersal_generations <= 4:
+        raise ValueError("Seed dispersal generations must be from 1 to 4")
     if not 0 <= max_seedlings_per_tile <= 10000:
         raise ValueError("Maximum new seedling candidates must be from 0 to 10,000")
     water_below, seed = _finite(water_below, "Water threshold"), int(seed)
@@ -813,17 +835,29 @@ def build_environment_manifest(
                 })
 
     seedling_candidates = []
+    seedling_generation_counts = []
     if ecology_enabled and seed_dispersal_enabled and max_seedlings_per_tile > 0:
-        seedling_candidates = _generate_seed_dispersal_candidates(
-            [item for item in emitted if item["category"] == "tree"],
-            height_grid, slope_grid, biome_grid, origin_x, origin_z,
-            sample_width, sample_depth, vertical_range, sea_level_y, seed,
-            water_below, minimum_scale, maximum_scale, ecology_years,
-            soil_fertility, seasonal_climate_variability,
-            seed_dispersal_distance_studs, seed_dispersal_probability,
-            max_seedlings_per_tile,
-            (work_min_x, work_max_x, work_min_z, work_max_z),
-        )
+        seedling_parents = [item for item in emitted if item["category"] == "tree"]
+        occupied_seed_cells = set()
+        for generation_index in range(1, seed_dispersal_generations + 1):
+            remaining_budget = max_seedlings_per_tile - len(seedling_candidates)
+            if remaining_budget <= 0 or not seedling_parents:
+                break
+            generation_candidates = _generate_seed_dispersal_candidates(
+                seedling_parents,
+                height_grid, slope_grid, biome_grid, origin_x, origin_z,
+                sample_width, sample_depth, vertical_range, sea_level_y, seed,
+                water_below, minimum_scale, maximum_scale, ecology_years,
+                soil_fertility, seasonal_climate_variability,
+                seed_dispersal_distance_studs, seed_dispersal_probability,
+                remaining_budget, (work_min_x, work_max_x, work_min_z, work_max_z),
+                generation_index, seed_dispersal_generations, occupied_seed_cells,
+            )
+            seedling_generation_counts.append(len(generation_candidates))
+            if not generation_candidates:
+                break
+            seedling_candidates.extend(generation_candidates)
+            seedling_parents = generation_candidates
         emitted.extend(seedling_candidates)
     candidate_count = len(emitted)
     if collision_enabled:
@@ -843,6 +877,7 @@ def build_environment_manifest(
             for key in (
                 "_cell_x", "_cell_z", "_seed", "_base_scale", "_age_years",
                 "_quality", "_soil_nutrient", "_water_availability", "_fire_risk", "_seedling",
+                "_root_seed_x", "_root_seed_z", "_seedling_generation",
                 "_fire_event", "_fire_spread",
             ):
                 item.pop(key, None)
@@ -888,6 +923,11 @@ def build_environment_manifest(
                 "seed_dispersal_enabled": bool(seed_dispersal_enabled),
                 "seed_dispersal_probability": seed_dispersal_probability,
                 "seed_dispersal_distance_studs": seed_dispersal_distance_studs,
+                "seed_dispersal_generations_requested": seed_dispersal_generations,
+                "seed_dispersal_generations_generated": sum(
+                    1 for count in seedling_generation_counts if count > 0
+                ),
+                "seedling_candidates_by_generation": seedling_generation_counts,
                 "seedling_candidates_generated": len(seedling_candidates),
                 "seedling_candidates_surviving": sum(
                     1 for item in eco_survivors if item.get("_seedling", False)

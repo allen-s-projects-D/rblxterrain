@@ -187,6 +187,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     environment_seed_dispersal_enabled: BoolProperty(name="Enable Seed Dispersal", default=True)
     environment_seed_dispersal_probability: FloatProperty(name="Seed Dispersal Probability", default=0.32, min=0.0, max=1.0)
     environment_seed_dispersal_distance: FloatProperty(name="Seed Dispersal Distance (studs)", default=48.0, min=8.0, max=64.0)
+    environment_seed_dispersal_generations: IntProperty(name="Seed Dispersal Generations", default=3, min=1, max=4)
     environment_max_seedlings: IntProperty(name="Maximum New Seedlings per Tile", default=5000, min=0, max=10000)
     environment_lod_enabled: BoolProperty(name="Use Environment LOD", default=False)
     environment_lod_medium_distance: FloatProperty(name="Environment LOD Medium Distance", default=320.0, min=50.0, max=5000.0)
@@ -1054,6 +1055,7 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     environment_seed_dispersal_enabled=s.environment_seed_dispersal_enabled,
                     environment_seed_dispersal_probability=s.environment_seed_dispersal_probability,
                     environment_seed_dispersal_distance=s.environment_seed_dispersal_distance,
+                    environment_seed_dispersal_generations=s.environment_seed_dispersal_generations,
                     environment_max_seedlings=s.environment_max_seedlings,
                     environment_lod_enabled=s.environment_lod_enabled,
                     environment_lod_medium_distance=s.environment_lod_medium_distance,

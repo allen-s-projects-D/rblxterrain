@@ -114,7 +114,16 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         first = scatter(height, slope, biome, 128, 128, 0, 0, 320, 320, **options)
         second = scatter(height, slope, biome, 128, 128, 0, 0, 320, 320, **options)
         self.assertEqual(first, second)
-        self.assertGreater(first["generation"]["ecology"]["seedling_candidates_generated"], 0)
+        ecology = first["generation"]["ecology"]
+        self.assertGreater(ecology["seedling_candidates_generated"], 0)
+        self.assertEqual(ecology["seed_dispersal_generations_requested"], 3)
+        self.assertGreater(ecology["seed_dispersal_generations_generated"], 1)
+        self.assertEqual(len(ecology["seedling_candidates_by_generation"]),
+                         ecology["seed_dispersal_generations_generated"])
+        self.assertTrue(all(
+            item["ecology"]["seedling_generation"] in (1, 2, 3)
+            for item in first["instances"] if item["ecology"]["seedling"]
+        ))
         # A small hard budget forces sorting of IDs prefixed with "seed:".
         limited = scatter(
             height, slope, biome, 128, 128, 0, 0, 320, 320,
@@ -230,6 +239,12 @@ class EnvironmentalGenerationTests(unittest.TestCase):
                 max_instances_per_tile=50001,
             )
 
+    def test_seed_dispersal_generation_count_is_bounded(self):
+        height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
+        with self.assertRaisesRegex(ValueError, "Seed dispersal generations"):
+            scatter(height, slope, biome, 32, 32, 0, 0, 192, 192,
+                    seed_dispersal_generations=5)
+
     def test_climate_fire_and_seed_dispersal_are_deterministic(self):
         height, slope, biome = sample_fields(0, 0, 224, 224, 56, 56)
         options = {
@@ -249,7 +264,7 @@ class EnvironmentalGenerationTests(unittest.TestCase):
             if item["category"] == "tree" and item["ecology"].get("seedling")
         ]
         self.assertGreater(len(seedlings), 0)
-        self.assertTrue(all(item["ecology"]["age_years"] <= 4 for item in seedlings))
+        self.assertTrue(all(item["ecology"]["age_years"] <= 300 for item in seedlings))
         self.assertTrue(all(not item["ecology"]["fire_event"] for item in first["instances"]))
         for item in first["instances"]:
             self.assertIn("soil_nutrient", item["ecology"])

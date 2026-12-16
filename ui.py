@@ -76,6 +76,7 @@ class RBLX_PT_terrain(bpy.types.Panel):
         dispersal=ecology.column(align=True); dispersal.enabled=s.environment_seed_dispersal_enabled
         dispersal.prop(s,"environment_seed_dispersal_probability")
         dispersal.prop(s,"environment_seed_dispersal_distance")
+        dispersal.prop(s,"environment_seed_dispersal_generations")
         dispersal.prop(s,"environment_max_seedlings")
         col.separator(); col.prop(s,"environment_lod_enabled")
         lod=col.column(align=True); lod.enabled=s.environment_lod_enabled
