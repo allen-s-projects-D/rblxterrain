@@ -97,7 +97,8 @@ def write_rgb_png(path, rows_rgb):
 def write_heightmap_metadata(path, grid, width_studs, depth_studs, vertical_scale_studs, seed,
                              world_span_studs=0.0, origin_x_studs=0.0, origin_y_studs=0.0,
                              sea_level_y=0.0, minimum_height=None, maximum_height=None,
-                             value_scale=1.0, value_offset=0.0):
+                             value_scale=1.0, value_offset=0.0, studs_per_pixel=None,
+                             sample_spacing_x_studs=None, sample_spacing_z_studs=None):
     """Write a sidecar JSON describing the exact Studio selection settings."""
     height, width = len(grid), len(grid[0]) if grid else 0
     observed_min = min(min(float(v) for v in row) for row in grid) if height else 0.0
@@ -109,7 +110,9 @@ def write_heightmap_metadata(path, grid, width_studs, depth_studs, vertical_scal
         "encoding": "PNG grayscale unsigned 16-bit big-endian",
         "width_samples": width,
         "height_samples": height,
-        "studs_per_pixel": 4,
+        "studs_per_pixel": int(studs_per_pixel) if studs_per_pixel is not None else None,
+        "sample_spacing_x_studs": float(sample_spacing_x_studs) if sample_spacing_x_studs is not None else None,
+        "sample_spacing_z_studs": float(sample_spacing_z_studs) if sample_spacing_z_studs is not None else None,
         "width_studs": float(width_studs),
         "depth_studs": float(depth_studs),
         "world_span_studs": float(world_span_studs),
@@ -121,6 +124,7 @@ def write_heightmap_metadata(path, grid, width_studs, depth_studs, vertical_scal
         "heightmap_maximum_y_studs": float(maximum_height if maximum_height is not None else sea_level_y + vertical_scale_studs),
         "observed_minimum_y_studs": float(observed_min * value_scale + value_offset),
         "observed_maximum_y_studs": float(observed_max * value_scale + value_offset),
+        "maximum_elevation_studs": float(observed_max * value_scale + value_offset),
         "seed": int(seed),
         "axes": {"blender_x": "roblox_x", "blender_y": "roblox_z", "blender_z": "roblox_y"},
         "image_orientation": "left_to_right is negative-to-positive X; top_to_bottom is positive-to-negative Z",
