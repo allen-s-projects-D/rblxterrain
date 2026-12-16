@@ -544,7 +544,7 @@ class RBLX_OT_generate(bpy.types.Operator):
         if s.smooth_shading:
             for poly in mesh.polygons:
                 poly.use_smooth = True
-        obj["rblxterrain_version"] = "0.6.0"
+        obj["rblxterrain_version"] = "0.7.0"
         obj["rblxterrain_config_signature"] = _terrain_config_signature(cfg, s.sea_level_y)
         obj["rblxterrain_field_signature"] = _terrain_field_signature(cfg, s.sea_level_y)
         obj["rblxterrain_seed"] = s.seed
