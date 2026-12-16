@@ -1517,7 +1517,11 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                         {"id": 1, "name": "Medium", "stride": 2},
                         {"id": 2, "name": "Low", "stride": 4},
                     ] if s.mesh_lod_enabled else [{"id": 0, "name": "High", "stride": 1}],
-                    "selection": "Client-side camera-distance switching with per-chunk bounding-sphere distance and hysteresis.",
+                    "selection": (
+                        "Client-side camera-distance switching with per-chunk bounding-sphere distance and hysteresis"
+                        if s.mesh_lod_enabled else
+                        "Single High mesh per chunk; Roblox Automatic MeshPart render fidelity and engine SLIM/atomic streaming when enabled"
+                    ),
                     "distance_switching": {
                         "medium_distance_studs": float(s.mesh_lod_medium_distance),
                         "low_distance_studs": float(s.mesh_lod_low_distance),
