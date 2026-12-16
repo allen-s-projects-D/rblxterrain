@@ -130,6 +130,10 @@ class MeshExportTests(unittest.TestCase):
         normal, _, _ = first["normal"]
         self.assertTrue(any(normal[i:i + 3] != bytes((127, 127, 255))
                             for i in range(0, len(normal), 4)))
+        flat_normal, _, _ = bake_pbr_texture_maps(
+            ["Air"] * 4, 2, 2, positions
+        )["normal"]
+        self.assertEqual(flat_normal[:4], bytes((127, 127, 255, 255)))
 
     def test_pbr_baker_rejects_invalid_world_coordinates_and_dimensions(self):
         with self.assertRaisesRegex(ValueError, "matching material"):

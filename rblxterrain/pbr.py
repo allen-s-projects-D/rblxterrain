@@ -142,9 +142,9 @@ def bake_pbr_texture_maps(material_names, samples_x, samples_z, world_positions,
             normal_y = -dv * material["normal_strength"] * 3.5
             length = math.sqrt(normal_x * normal_x + normal_y * normal_y + 1.0)
             channels = (
-                int(round((normal_x / length * 0.5 + 0.5) * 255.0)),
-                int(round((normal_y / length * 0.5 + 0.5) * 255.0)),
-                int(round((1.0 / length * 0.5 + 0.5) * 255.0)),
+                max(0, min(255, int(round(127.0 + normal_x / length * 127.0)))),
+                max(0, min(255, int(round(127.0 + normal_y / length * 127.0)))),
+                max(0, min(255, int(round(127.0 + (1.0 / length) * 128.0)))),
                 255,
             )
             rough_byte = int(round(material["roughness"] * 255.0))
