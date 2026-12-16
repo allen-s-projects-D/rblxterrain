@@ -552,12 +552,16 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                         row_materials.append(painted_material_grid[sy][sx])
                     tile_materials.append(row_materials)
                 if biome_paint_grid is not None:
+                    tile_biome_override_grid = _sample_categorical_grid_world(
+                        biome_paint_grid, world_min_x, world_min_z, cfg.width, cfg.depth,
+                        tile_x0, tile_z0, pixel_width, pixel_height, STUDS_PER_PIXEL,
+                    )
                     tile_biome_overrides = {
                         "biome_ids": biome_fields["biome_ids"],
                         "materials": tile_materials,
                     }
                     apply_biome_id_overrides(
-                        tile_biome_overrides, biome_fields["biome_ids"], grid, slope, palette
+                        tile_biome_overrides, tile_biome_override_grid, grid, slope, palette
                     )
                     tile_materials = tile_biome_overrides["materials"]
                 write_colormap_png(color_path, tile_materials, palette)
