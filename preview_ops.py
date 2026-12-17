@@ -9,8 +9,41 @@ from mathutils import Vector
 from .blender_compat import create_point_color_attribute
 from .rblxterrain.engine import generate_heightfield
 from .rblxterrain.materials import classify_material_name, palette_color_linear
-from .rblxterrain.roblox_package import compute_slope_field, _apply_export_erosion
+from .rblxterrain import roblox_package as _roblox_package
 from .operators import _config, _palette_for_settings
+
+
+compute_slope_field = _roblox_package.compute_slope_field
+
+
+def _apply_export_erosion(grid, cfg):
+    """Apply the shared export erosion delta used by current and transitional installs.
+
+    Older 0.13.0 installations may contain the refactored delta builders but
+    not the compatibility wrapper. Resolve the API at runtime so importing
+    this module never fails solely because that wrapper is absent.
+    """
+    apply_erosion = getattr(_roblox_package, "_apply_export_erosion", None)
+    if callable(apply_erosion):
+        return apply_erosion(grid, cfg)
+
+    build_delta = getattr(_roblox_package, "_build_export_erosion_delta", None)
+    apply_delta = getattr(_roblox_package, "_apply_world_delta", None)
+    if not callable(build_delta) or not callable(apply_delta):
+        raise RuntimeError(
+            "This RBLX Terrain Studio install is too old for the preview erosion API. "
+            "Rebuild and install version 0.13.1 or newer."
+        )
+
+    delta = build_delta(cfg)
+    if delta is None:
+        return grid
+    return apply_delta(
+        grid, delta, cfg,
+        cfg.origin_x - float(cfg.width) * 0.5,
+        cfg.origin_y - float(cfg.depth) * 0.5,
+        -1.0,
+    )
 
 
 def _vertex_color_material(name, layer_name):
