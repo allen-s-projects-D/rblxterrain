@@ -464,6 +464,8 @@ def _capture_sculpt_delta_grid(source, samples_x, samples_z):
                 continue
             base_attr = obj.data.attributes.get("RBLX_WorldBaseElevation")
             if base_attr is None:
+                base_attr = obj.data.attributes.get("RBLX_WorldBaseElevation")
+            if base_attr is None:
                 base_attr = obj.data.attributes.get("RBLX_BaseElevation")
             if (base_attr is None or base_attr.domain != "POINT" or
                     base_attr.data_type != "FLOAT"):
