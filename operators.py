@@ -983,6 +983,8 @@ class RBLX_OT_generate(bpy.types.Operator):
     bl_description = "Generate a deterministic terrain mesh from the current settings"
     bl_options = {"REGISTER", "UNDO"}
     def invoke(self, context, event):
+        self._pending_generation_object = None
+        self._pending_generation_mesh = None
         self._generation_steps = self._generate_steps(context)
         self._generation_timer = context.window_manager.event_timer_add(0.02, window=context.window)
         self._generation_progress_started = True
@@ -999,6 +1001,10 @@ class RBLX_OT_generate(bpy.types.Operator):
             if mesh is not None and mesh.users == 0:
                 bpy.data.meshes.remove(mesh)
             self._pending_generation_object = None
+        pending_mesh = getattr(self, "_pending_generation_mesh", None)
+        if pending_mesh is not None and pending_mesh.users == 0:
+            bpy.data.meshes.remove(pending_mesh)
+        self._pending_generation_mesh = None
 
     def _finish_modal(self, context):
         timer = getattr(self, "_generation_timer", None)
@@ -1211,6 +1217,7 @@ class RBLX_OT_generate(bpy.types.Operator):
                     "message": "Building terrain faces (%d/%d rows)" % (y + 1, n - 1),
                 }
         mesh = bpy.data.meshes.new(s.output_name+"_Mesh")
+        self._pending_generation_mesh = mesh
         mesh.from_pydata(verts, [], faces)
         mesh.update()
 
@@ -1218,6 +1225,7 @@ class RBLX_OT_generate(bpy.types.Operator):
         # generated mesh, fields and custom attributes have all been completed.
         obj = bpy.data.objects.new(s.output_name + "_GenerationPending", mesh)
         self._pending_generation_object = obj
+        self._pending_generation_mesh = None
         yield {"stage": "attributes", "progress": 0.02, "message": "Created staged terrain mesh; calculating surface attributes"}
         obj.location = (s.origin_x, s.origin_y, 0.0)
         obj.rotation_mode = "XYZ"
@@ -1410,6 +1418,7 @@ class RBLX_OT_generate(bpy.types.Operator):
             context.collection.objects.link(obj)
         obj.hide_set(False)
         self._pending_generation_object = None
+        self._pending_generation_mesh = None
         bpy.ops.object.select_all(action="DESELECT")
         obj.select_set(True)
         context.view_layer.objects.active = obj
