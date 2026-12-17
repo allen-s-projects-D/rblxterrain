@@ -74,6 +74,9 @@ try:
     assert settings.layers[0].kind == "BASE_LANDMASS"
     assert settings.layers[0].enabled
     original_layer_surface = [vertex.co.z for vertex in obj.data.vertices]
+    original_layer_hash = obj.get("rblxterrain_layer_stack_sha256")
+    original_field_signature = obj.get("rblxterrain_field_signature")
+    assert original_layer_hash and original_field_signature
     mountain_index = next(
         index for index, layer in enumerate(settings.layers)
         if layer.kind == "CONTINENTAL_MOUNTAINS"
@@ -83,6 +86,8 @@ try:
     assert "FINISHED" in result, result
     obj = bpy.data.objects.get(settings.output_name)
     without_mountains = [vertex.co.z for vertex in obj.data.vertices]
+    assert obj.get("rblxterrain_layer_stack_sha256") != original_layer_hash
+    assert obj.get("rblxterrain_field_signature") != original_field_signature
     assert any(
         abs(a - b) > 1e-4
         for a, b in zip(original_layer_surface, without_mountains)
@@ -92,6 +97,8 @@ try:
     assert "FINISHED" in result, result
     obj = bpy.data.objects.get(settings.output_name)
     restored_layer_surface = [vertex.co.z for vertex in obj.data.vertices]
+    assert obj.get("rblxterrain_layer_stack_sha256") == original_layer_hash
+    assert obj.get("rblxterrain_field_signature") == original_field_signature
     assert all(
         abs(a - b) < 1e-4
         for a, b in zip(original_layer_surface, restored_layer_surface)
@@ -135,6 +142,7 @@ try:
     assert "FINISHED" in result, result
     assert abs(settings.landmass - saved_landmass) < 1e-6
     assert settings.layers[mountain_index].enabled
+    assert settings.layer_active_index == thermal_index
     version_text = bpy.data.texts.get("RBLX_TerrainLayerVersion_baseline-smoke-test")
     assert version_text is not None
     assert json.loads(version_text.as_string())["schema_version"] == 1
