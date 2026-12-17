@@ -218,39 +218,48 @@ def build_region_mask_grid(
         y_values = origin_y - depth * 0.5 + (
             np.arange(rows, dtype=np.float64) / float(rows - 1)
         ) * depth
-        xx, yy = np.meshgrid(x_values, y_values)
         combined = np.zeros((rows, columns), dtype=np.float32)
+        batch_rows = max(8, min(64, 262144 // max(1, columns)))
         for region, polygon, transition in selected:
-            inside = np.zeros((rows, columns), dtype=bool)
-            minimum_sq = np.full((rows, columns), np.inf, dtype=np.float64)
-            for index, (x1, y1) in enumerate(polygon):
-                x2, y2 = polygon[(index + 1) % len(polygon)]
-                dx, dy = x2 - x1, y2 - y1
-                length_sq = dx * dx + dy * dy
-                if length_sq > 1.0e-12:
+            for row_start in range(0, rows, batch_rows):
+                row_end = min(rows, row_start + batch_rows)
+                yy = y_values[row_start:row_end, None]
+                xx = x_values[None, :]
+                inside = np.zeros((row_end - row_start, columns), dtype=bool)
+                minimum_sq = np.full(
+                    (row_end - row_start, columns), np.inf, dtype=np.float64
+                )
+                for index, (x1, y1) in enumerate(polygon):
+                    x2, y2 = polygon[(index + 1) % len(polygon)]
+                    dx, dy = x2 - x1, y2 - y1
+                    length_sq = dx * dx + dy * dy
+                    if length_sq > 1.0e-12:
+                        amount = np.clip(
+                            ((xx - x1) * dx + (yy - y1) * dy) / length_sq,
+                            0.0, 1.0,
+                        )
+                        nearest_x = x1 + amount * dx
+                        nearest_y = y1 + amount * dy
+                        distance_sq = (xx - nearest_x) ** 2 + (yy - nearest_y) ** 2
+                        np.minimum(minimum_sq, distance_sq, out=minimum_sq)
+                    crossing_rows = (y1 > yy) != (y2 > yy)
+                    if abs(dy) > 1.0e-12:
+                        crossing_x = x1 + (yy - y1) * dx / dy
+                        inside ^= crossing_rows & (xx < crossing_x)
+                signed_distance = np.sqrt(minimum_sq)
+                signed_distance = np.where(inside, signed_distance, -signed_distance)
+                if transition <= 1.0e-9:
+                    weights = (signed_distance >= 0.0).astype(np.float32)
+                else:
                     amount = np.clip(
-                        ((xx - x1) * dx + (yy - y1) * dy) / length_sq,
+                        (signed_distance + transition) / (2.0 * transition),
                         0.0, 1.0,
                     )
-                    nearest_x = x1 + amount * dx
-                    nearest_y = y1 + amount * dy
-                    distance_sq = (xx - nearest_x) ** 2 + (yy - nearest_y) ** 2
-                    np.minimum(minimum_sq, distance_sq, out=minimum_sq)
-                crossing_rows = (y1 > yy) != (y2 > yy)
-                if abs(dy) > 1.0e-12:
-                    crossing_x = x1 + (yy - y1) * dx / dy
-                    inside ^= crossing_rows & (xx < crossing_x)
-            signed_distance = np.sqrt(minimum_sq)
-            signed_distance = np.where(inside, signed_distance, -signed_distance)
-            if transition <= 1.0e-9:
-                weights = (signed_distance >= 0.0).astype(np.float32)
-            else:
-                amount = np.clip(
-                    (signed_distance + transition) / (2.0 * transition),
-                    0.0, 1.0,
+                    weights = (amount * amount * (3.0 - 2.0 * amount)).astype(np.float32)
+                np.maximum(
+                    combined[row_start:row_end], weights,
+                    out=combined[row_start:row_end],
                 )
-                weights = (amount * amount * (3.0 - 2.0 * amount)).astype(np.float32)
-            np.maximum(combined, weights, out=combined)
         result = 1.0 - combined if mode == "EXCLUDE" else combined
         return result.astype(np.float32, copy=False)
     except ImportError:
@@ -269,7 +278,7 @@ def build_region_mask_grid(
                         amount,
                         region_weight(
                             distance,
-                            float(region.get("transition_distance", 0.0)),
+                            transition,
                         ),
                     )
                 result[z][x] = 1.0 - amount if mode == "EXCLUDE" else amount
