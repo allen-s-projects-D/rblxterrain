@@ -393,7 +393,7 @@ def build_landform_delta(
                 ice_field = max(
                     0.0, _finite(params["ice_field_height_studs"], "Ice-field height")
                 ) * math.exp(
-                    -((station / max(half_width * 2.0, 1.0)) ** 2)
+                    -((station / max(half_width * 1.4, 1.0)) ** 2)
                     -((distance / max(half_width * 1.6, 1.0)) ** 2)
                 )
                 output_row[x] = (
