@@ -114,7 +114,7 @@ def _iter_generate_heightfield_numpy(cfg, nx, ny, batch_rows=None):
     angle = math.radians(cfg.range_angle)
     ca, sa = math.cos(angle), math.sin(angle)
     result = np.empty((ny,nx),dtype=np.float32)
-    batch_rows = int(batch_rows or max(8,min(64,262144//max(1,nx)))
+    batch_rows = int(batch_rows or max(8,min(64,262144//max(1,nx))))
     for row_start in range(0,ny,batch_rows):
         row_end = min(ny,row_start+batch_rows)
         yrow = yv[row_start:row_end]/max(1.0,cfg.world_span*0.5)
