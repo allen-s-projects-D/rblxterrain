@@ -443,7 +443,7 @@ def _erode_bilinear(grid, x, y, amount):
     return removed_total
 
 
-def apply_hydraulic_erosion(
+def iter_hydraulic_erosion(
     grid,
     iterations=20,
     rain=0.035,
@@ -453,6 +453,7 @@ def apply_hydraulic_erosion(
     inertia=0.32,
     evaporation=0.015,
     min_slope=0.01,
+    batch_drops=2048,
 ):
     """Run deterministic advected-droplet hydraulic erosion.
 
@@ -547,10 +548,36 @@ def apply_hydraulic_erosion(
         else:
             if sediment > 0:
                 _deposit_bilinear(grid, x, y, sediment)
+        if (drop + 1) % max(1, int(batch_drops)) == 0 or drop == iterations - 1:
+            yield {
+                "stage": "erosion",
+                "progress": (drop + 1) / float(iterations),
+                "message": "Hydraulic erosion droplets (%d/%d)" % (drop + 1, iterations),
+            }
     return grid
 
 
-def apply_thermal_erosion(grid, iterations=8, talus=0.035, strength=0.18):
+
+
+def apply_hydraulic_erosion(
+    grid, iterations=20, rain=0.035, capacity=3.0, deposition=0.3,
+    seed=42, inertia=0.32, evaporation=0.015, min_slope=0.01,
+    progress=None,
+):
+    """Synchronous compatibility wrapper around the cancellable droplet iterator."""
+    steps = iter_hydraulic_erosion(
+        grid, iterations, rain, capacity, deposition, seed,
+        inertia, evaporation, min_slope,
+    )
+    while True:
+        try:
+            update = next(steps)
+        except StopIteration as completed:
+            return completed.value
+        if progress is not None:
+            progress(float(update["progress"]), str(update["message"]))
+
+def iter_thermal_erosion(grid, iterations=8, talus=0.035, strength=0.18, batch_rows=16):
     """Conservatively relax steep slopes by distributing material to lower neighbors.
 
     Every pass computes simultaneous outflows, limits the amount removed from
@@ -561,6 +588,19 @@ def apply_thermal_erosion(grid, iterations=8, talus=0.035, strength=0.18):
     width = len(grid[0]) if height else 0
     if width < 2 or height < 2:
         return grid
+
+
+def apply_thermal_erosion(grid, iterations=8, talus=0.035, strength=0.18, progress=None):
+    """Synchronous compatibility wrapper around the cancellable thermal iterator."""
+    steps = iter_thermal_erosion(grid, iterations, talus, strength)
+    while True:
+        try:
+            update = next(steps)
+        except StopIteration as completed:
+            return completed.value
+        if progress is not None:
+            progress(float(update["progress"]), str(update["message"]))
+
     if any(len(row) != width for row in grid):
         raise ValueError("Thermal erosion requires a rectangular heightfield")
     iterations = max(0, min(100, int(iterations)))
