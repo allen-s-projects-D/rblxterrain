@@ -111,7 +111,7 @@ The current World Designer does not automatically create river networks, tributa
 Run the regional engine tests:
 
 ~~~bash
-python -m unittest tests.test_regions -v
+python -m unittest discover -s tests -p 'test_regions.py' -v
 ~~~
 
 Run the complete Python suite:
