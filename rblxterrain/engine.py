@@ -578,29 +578,11 @@ def apply_hydraulic_erosion(
             progress(float(update["progress"]), str(update["message"]))
 
 def iter_thermal_erosion(grid, iterations=8, talus=0.035, strength=0.18, batch_rows=16):
-    """Conservatively relax steep slopes by distributing material to lower neighbors.
-
-    Every pass computes simultaneous outflows, limits the amount removed from
-    each source sample, and transfers the same amount to its lower neighbors.
-    Boundary cells participate, so no sediment silently disappears at tile edges.
-    """
+    """Yield bounded progress while conservatively relaxing steep slopes."""
     height = len(grid)
     width = len(grid[0]) if height else 0
     if width < 2 or height < 2:
         return grid
-
-
-def apply_thermal_erosion(grid, iterations=8, talus=0.035, strength=0.18, progress=None):
-    """Synchronous compatibility wrapper around the cancellable thermal iterator."""
-    steps = iter_thermal_erosion(grid, iterations, talus, strength)
-    while True:
-        try:
-            update = next(steps)
-        except StopIteration as completed:
-            return completed.value
-        if progress is not None:
-            progress(float(update["progress"]), str(update["message"]))
-
     if any(len(row) != width for row in grid):
         raise ValueError("Thermal erosion requires a rectangular heightfield")
     iterations = max(0, min(100, int(iterations)))
@@ -611,7 +593,8 @@ def apply_thermal_erosion(grid, iterations=8, talus=0.035, strength=0.18, progre
         (-1, 0, 1.0), (1, 0, 1.0),
         (-1, 1, math.sqrt(2.0)), (0, 1, 1.0), (1, 1, math.sqrt(2.0)),
     )
-    for _ in range(iterations):
+    batch_rows = max(1, int(batch_rows))
+    for iteration in range(iterations):
         delta = [[0.0] * width for _ in range(height)]
         for y in range(height):
             for x in range(width):
@@ -631,7 +614,7 @@ def apply_thermal_erosion(grid, iterations=8, talus=0.035, strength=0.18, progre
                     continue
                 lowest_neighbor = min(
                     float(grid[y + oy][x + ox])
-                    for ox, oy, _ in offsets
+                    for ox, oy, _distance in offsets
                     if 0 <= x + ox < width and 0 <= y + oy < height
                 )
                 available_height = max(0.0, source - lowest_neighbor)
@@ -641,7 +624,34 @@ def apply_thermal_erosion(grid, iterations=8, talus=0.035, strength=0.18, progre
                 delta[y][x] -= moved
                 for ny, nx, excess in lower:
                     delta[ny][nx] += moved * (excess / total_excess)
+            if (y + 1) % batch_rows == 0 or y == height - 1:
+                yield {
+                    "stage": "thermal",
+                    "progress": (iteration + 0.5 * (y + 1) / float(height)) / max(1, iterations),
+                    "message": "Thermal erosion pass %d/%d (%d/%d rows)" % (iteration + 1, iterations, y + 1, height),
+                }
+        # Apply a completed pass to the candidate field. Cancellation can leave
+        # only this temporary candidate partially updated; the live terrain is
+        # not modified until the generation transaction commits.
         for y in range(height):
             for x in range(width):
                 grid[y][x] = float(grid[y][x]) + delta[y][x]
+            if (y + 1) % batch_rows == 0 or y == height - 1:
+                yield {
+                    "stage": "thermal",
+                    "progress": (iteration + 0.5 + 0.5 * (y + 1) / float(height)) / max(1, iterations),
+                    "message": "Applying thermal pass %d/%d (%d/%d rows)" % (iteration + 1, iterations, y + 1, height),
+                }
     return grid
+
+
+def apply_thermal_erosion(grid, iterations=8, talus=0.035, strength=0.18, progress=None):
+    """Synchronous compatibility wrapper around the cancellable thermal iterator."""
+    steps = iter_thermal_erosion(grid, iterations, talus, strength)
+    while True:
+        try:
+            update = next(steps)
+        except StopIteration as completed:
+            return completed.value
+        if progress is not None:
+            progress(float(update["progress"]), str(update["message"]))
