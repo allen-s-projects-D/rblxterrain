@@ -193,7 +193,17 @@ def build_region_mask_grid(
             "Layer mask references missing World Designer region(s): %s"
             % ", ".join(sorted(missing))
         )
-    selected = [available[name] for name in sorted(names)]
+    if int(rows) < 2 or int(columns) < 2:
+        raise ValueError("Layer mask grids must be at least 2 x 2")
+    selected = [
+        (
+            available[name],
+            validate_polygon(available[name]["polygon"]),
+            max(0.0, _finite(available[name].get("transition_distance", 0.0), "Region transition distance")),
+        )
+        for name in sorted(names)
+    ]
+    rows, columns = int(rows), int(columns)
     width, depth = _finite(width, "World width"), _finite(depth, "World depth")
     origin_x = _finite(origin_x, "World origin X")
     origin_y = _finite(origin_y, "World origin Y")
@@ -202,8 +212,6 @@ def build_region_mask_grid(
 
     try:
         import numpy as np
-        if int(rows) < 2 or int(columns) < 2:
-            raise ValueError("Layer mask grids must be at least 2 x 2")
         x_values = origin_x - width * 0.5 + (
             np.arange(columns, dtype=np.float64) / float(columns - 1)
         ) * width
@@ -212,8 +220,7 @@ def build_region_mask_grid(
         ) * depth
         xx, yy = np.meshgrid(x_values, y_values)
         combined = np.zeros((rows, columns), dtype=np.float32)
-        for region in selected:
-            polygon = validate_polygon(region["polygon"])
+        for region, polygon, transition in selected:
             inside = np.zeros((rows, columns), dtype=bool)
             minimum_sq = np.full((rows, columns), np.inf, dtype=np.float64)
             for index, (x1, y1) in enumerate(polygon):
@@ -235,12 +242,6 @@ def build_region_mask_grid(
                     inside ^= crossing_rows & (xx < crossing_x)
             signed_distance = np.sqrt(minimum_sq)
             signed_distance = np.where(inside, signed_distance, -signed_distance)
-            transition = max(
-                0.0, _finite(
-                    region.get("transition_distance", 0.0),
-                    "Region transition distance",
-                )
-            )
             if transition <= 1.0e-9:
                 weights = (signed_distance >= 0.0).astype(np.float32)
             else:
@@ -260,8 +261,7 @@ def build_region_mask_grid(
             for x in range(columns):
                 world_x = origin_x - width * 0.5 + x * dx
                 amount = 0.0
-                for region in selected:
-                    polygon = validate_polygon(region["polygon"])
+                for region, polygon, transition in selected:
                     distance = signed_distance_to_polygon(
                         world_x, world_y, polygon
                     )
