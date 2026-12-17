@@ -48,45 +48,45 @@ def _priority_flood(grid):
 
 
 def _multiple_flow_accumulation(grid, filled, receiver):
-    """Distribute runoff over lower neighbors using a topological flow graph.
+    """Distribute runoff over lower neighbors using a memory-bounded DAG traversal.
 
-    Flat-filled depressions fall back to their Priority-Flood parent edge. A
-    Kahn traversal ensures each donor contributes before its downstream cells,
-    including when several filled elevations are exactly equal.
+    Lower-neighbor edges are calculated twice instead of materialized for every
+    cell, keeping the watershed solver usable on large heightfields. Flat-filled
+    depressions fall back to their Priority-Flood parent edge.
     """
     height = len(grid)
     width = len(grid[0]) if height else 0
     count = width * height
     accumulation = [1.0] * count
-    edges = [[] for _ in range(count)]
     indegree = [0] * count
-    for y in range(height):
-        for x in range(width):
-            index = y * width + x
-            current = filled[y][x]
-            lower = []
-            total_weight = 0.0
-            for ox, oy, distance in _NEIGHBORS:
-                nx, ny = x + ox, y + oy
-                if nx < 0 or nx >= width or ny < 0 or ny >= height:
-                    continue
-                difference = current - filled[ny][nx]
-                if difference <= 0.0:
-                    continue
-                weight = (difference / distance) ** 1.1
-                if weight > 0.0:
-                    lower.append((ny * width + nx, weight))
-                    total_weight += weight
-            if lower and total_weight > 0.0:
-                edges[index] = [
-                    (target, weight / total_weight) for target, weight in lower
-                ]
-            else:
-                parent = receiver[y][x]
-                if parent >= 0:
-                    edges[index] = [(int(parent), 1.0)]
-            for target, _weight in edges[index]:
-                indegree[target] += 1
+
+    def targets_for(index):
+        x, y = index % width, index // width
+        current = filled[y][x]
+        lower = []
+        total_weight = 0.0
+        for ox, oy, distance in _NEIGHBORS:
+            nx, ny = x + ox, y + oy
+            if nx < 0 or nx >= width or ny < 0 or ny >= height:
+                continue
+            difference = current - filled[ny][nx]
+            if difference <= 0.0:
+                continue
+            weight = (difference / distance) ** 1.1
+            if weight > 0.0:
+                lower.append((ny * width + nx, weight))
+                total_weight += weight
+        if lower and total_weight > 0.0:
+            return [
+                (target, weight / total_weight)
+                for target, weight in lower
+            ]
+        parent = receiver[y][x]
+        return [(int(parent), 1.0)] if parent >= 0 else ()
+
+    for index in range(count):
+        for target, _weight in targets_for(index):
+            indegree[target] += 1
 
     ready = [index for index, degree in enumerate(indegree) if degree == 0]
     heapq.heapify(ready)
@@ -95,7 +95,7 @@ def _multiple_flow_accumulation(grid, filled, receiver):
         index = heapq.heappop(ready)
         processed += 1
         amount = accumulation[index]
-        for target, weight in edges[index]:
+        for target, weight in targets_for(index):
             accumulation[target] += amount * weight
             indegree[target] -= 1
             if indegree[target] == 0:
