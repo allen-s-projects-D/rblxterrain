@@ -248,14 +248,15 @@ def _build_signed_field(top_grid, width, depth, origin, bottom_depth, voxel_size
                         direction = item.get("direction")
                         if not shelf_origin or not direction:
                             continue
-                        dx, dz = float(direction[0]), float(direction[1])
-                        magnitude = math.sqrt(dx * dx + dz * dz)
+                        direction_x = float(direction[0])
+                        direction_z = float(direction[1])
+                        magnitude = math.sqrt(direction_x * direction_x + direction_z * direction_z)
                         if magnitude <= 1e-8:
                             continue
-                        dx, dz = dx / magnitude, dz / magnitude
+                        direction_x, direction_z = direction_x / magnitude, direction_z / magnitude
                         rx, rz = x - float(shelf_origin[0]), z - float(shelf_origin[2])
-                        along = abs(rx * dx + rz * dz) - float(item.get("length", 0.0)) * 0.5
-                        across = abs(-rx * dz + rz * dx) - float(item.get("half_width", 0.0))
+                        along = abs(rx * direction_x + rz * direction_z) - float(item.get("length", 0.0)) * 0.5
+                        across = abs(-rx * direction_z + rz * direction_x) - float(item.get("half_width", 0.0))
                         vertical = abs(y - float(shelf_origin[1])) - float(item.get("thickness", 0.0)) * 0.5
                         outside = math.sqrt(max(along, 0.0) ** 2 + max(across, 0.0) ** 2 + max(vertical, 0.0) ** 2)
                         shelf_distance = outside + min(max(along, across, vertical), 0.0)
@@ -427,30 +428,36 @@ def _crop_volume_field(field, bounds):
 
 
 def _close_partition_boundary(field):
-    """Force a non-positive boundary so marching tetrahedra emits watertight caps."""
+    """Force a strictly negative boundary so marching tetrahedra emits closed caps.
+
+    Zero-valued boundary samples do not satisfy the extractor's strict
+    minimum<0 cell test. A tiny negative exterior value creates the required
+    sign crossing without materially moving the collision surface.
+    """
     ny, nz, nx = field.shape if hasattr(field, "shape") else (
         len(field), len(field[0]), len(field[0][0])
     )
+    epsilon = -1.0e-6
     if hasattr(field, "shape"):
         import numpy as np
-        field[0, :, :] = np.minimum(field[0, :, :], 0.0)
-        field[-1, :, :] = np.minimum(field[-1, :, :], 0.0)
-        field[:, 0, :] = np.minimum(field[:, 0, :], 0.0)
-        field[:, -1, :] = np.minimum(field[:, -1, :], 0.0)
-        field[:, :, 0] = np.minimum(field[:, :, 0], 0.0)
-        field[:, :, -1] = np.minimum(field[:, :, -1], 0.0)
+        field[0, :, :] = np.minimum(field[0, :, :], epsilon)
+        field[-1, :, :] = np.minimum(field[-1, :, :], epsilon)
+        field[:, 0, :] = np.minimum(field[:, 0, :], epsilon)
+        field[:, -1, :] = np.minimum(field[:, -1, :], epsilon)
+        field[:, :, 0] = np.minimum(field[:, :, 0], epsilon)
+        field[:, :, -1] = np.minimum(field[:, :, -1], epsilon)
         return field
     for iz in range(nz):
         for ix in range(nx):
-            field[0][iz][ix] = min(float(field[0][iz][ix]), 0.0)
-            field[ny - 1][iz][ix] = min(float(field[ny - 1][iz][ix]), 0.0)
+            field[0][iz][ix] = min(float(field[0][iz][ix]), epsilon)
+            field[ny - 1][iz][ix] = min(float(field[ny - 1][iz][ix]), epsilon)
     for iy in range(ny):
         for ix in range(nx):
-            field[iy][0][ix] = min(float(field[iy][0][ix]), 0.0)
-            field[iy][nz - 1][ix] = min(float(field[iy][nz - 1][ix]), 0.0)
+            field[iy][0][ix] = min(float(field[iy][0][ix]), epsilon)
+            field[iy][nz - 1][ix] = min(float(field[iy][nz - 1][ix]), epsilon)
         for iz in range(nz):
-            field[iy][iz][0] = min(float(field[iy][iz][0]), 0.0)
-            field[iy][iz][nx - 1] = min(float(field[iy][iz][nx - 1]), 0.0)
+            field[iy][iz][0] = min(float(field[iy][iz][0]), epsilon)
+            field[iy][iz][nx - 1] = min(float(field[iy][iz][nx - 1]), epsilon)
     return field
 
 

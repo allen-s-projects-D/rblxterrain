@@ -405,7 +405,15 @@ def apply_thermal_erosion(grid, iterations=8, talus=0.035, strength=0.18):
                         total_excess += excess
                 if total_excess <= 0.0:
                     continue
-                moved = min(total_excess * strength, total_excess * 0.5)
+                lowest_neighbor = min(
+                    float(grid[y + oy][x + ox])
+                    for ox, oy, _ in offsets
+                    if 0 <= x + ox < width and 0 <= y + oy < height
+                )
+                available_height = max(0.0, source - lowest_neighbor)
+                moved = min(total_excess * strength, total_excess * 0.5, available_height)
+                if moved <= 0.0:
+                    continue
                 delta[y][x] -= moved
                 for ny, nx, excess in lower:
                     delta[ny][nx] += moved * (excess / total_excess)

@@ -332,18 +332,28 @@ def _generate_seed_dispersal_candidates(
         root_z = float(parent.get("_root_seed_z", parent_z))
         cell_x, cell_z = parent["_cell_x"], parent["_cell_z"]
         local_nutrient = float(parent.get("_soil_nutrient", soil_fertility))
-        for attempt in range(2):
+        for attempt in range(8):
             salt = 1401 + generation_index * 1009 + attempt * 17
             if _random01(cell_x, cell_z, seed, salt) >= dispersal_probability:
                 continue
             angle = _random01(cell_x, cell_z, seed, salt + 1) * math.tau
-            distance = 8.0 + _random01(cell_x, cell_z, seed, salt + 2) * max(0.0, dispersal_distance - 8.0)
-            world_x = parent_x + math.cos(angle) * distance
-            world_z = parent_z + math.sin(angle) * distance
+            direction_x, direction_z = math.cos(angle), math.sin(angle)
+            root_offset_x, root_offset_z = parent_x - root_x, parent_z - root_z
+            root_distance_sq = root_offset_x * root_offset_x + root_offset_z * root_offset_z
+            remaining_sq = dispersal_distance * dispersal_distance - root_distance_sq
+            if remaining_sq <= 0.0:
+                continue
+            projection = root_offset_x * direction_x + root_offset_z * direction_z
+            maximum_hop = -projection + math.sqrt(max(0.0, projection * projection + remaining_sq))
+            maximum_hop = min(float(dispersal_distance), maximum_hop)
+            if maximum_hop < 8.0:
+                continue
+            distance = 8.0 + _random01(cell_x, cell_z, seed, salt + 2) * (maximum_hop - 8.0)
+            world_x = parent_x + direction_x * distance
+            world_z = parent_z + direction_z * distance
             if not (work_min_x <= world_x < work_max_x and work_min_z <= world_z < work_max_z):
                 continue
-            # Limit total lineage displacement, not each individual hop.
-            if math.hypot(world_x - root_x, world_z - root_z) > dispersal_distance:
+            if math.hypot(world_x - root_x, world_z - root_z) > dispersal_distance + 1.0e-6:
                 continue
             cell_key = (math.floor(world_x / 12.0), math.floor(world_z / 12.0))
             if cell_key in occupied:

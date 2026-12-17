@@ -17,7 +17,7 @@ def validate_palette(data):
             raise ValueError("Each material entry must be an object")
         name = str(item.get("name", "")).strip()
         rgb = item.get("rgb")
-        if not name or not isinstance(rgb, list) or len(rgb) != 3:
+        if not name or not isinstance(rgb, (list, tuple)) or len(rgb) != 3:
             raise ValueError("Each material needs a name and three RGB channels")
         if any(
             isinstance(channel, bool) or not isinstance(channel, (int, float)) or

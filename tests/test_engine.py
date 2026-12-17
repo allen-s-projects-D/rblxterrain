@@ -72,6 +72,7 @@ class TerrainEngineTests(unittest.TestCase):
         apply_thermal_erosion(grid, iterations=2, talus=0.01, strength=0.3)
         after = sum(sum(row) for row in grid)
         self.assertAlmostEqual(after, before, places=10)
+        self.assertGreaterEqual(grid[4][4], 0.0)
         self.assertLess(grid[4][4], 1.0)
         self.assertGreater(sum(sum(row) for row in grid), 0.0)
         self.assertTrue(all(math.isfinite(value) for row in grid for value in row))

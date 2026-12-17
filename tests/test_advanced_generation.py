@@ -46,7 +46,7 @@ class BiomeGenerationTests(unittest.TestCase):
     def test_world_coordinate_climate_is_seam_consistent(self):
         rows, cols = 9, 9
         left_h = [[0.3 + x * 0.01 for x in range(cols)] for _ in range(rows)]
-        right_h = [[0.3 + x * 0.01 for x in range(cols)] for _ in range(rows)]
+        right_h = [[0.3 + (x + cols - 1) * 0.01 for x in range(cols)] for _ in range(rows)]
         slopes = [[0.2 for _ in range(cols)] for _ in range(rows)]
         left = build_biome_fields(
             left_h, slopes, seed=17, world_span=256, origin_x=0, origin_z=0,

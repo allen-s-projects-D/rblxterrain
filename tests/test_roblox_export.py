@@ -71,7 +71,7 @@ class RobloxExportTests(unittest.TestCase):
             self.assertEqual(header[:4], (2, 2, 8, 2))
             self.assertEqual(pixels[0], 0)
             self.assertEqual(list(pixels[1:7]), list(palette["materials"][17]["rgb"] + palette["materials"][20]["rgb"]))
-            self.assertEqual(list(pixels[7:13]), list(palette["materials"][8]["rgb"] + palette["materials"][15]["rgb"]))
+            self.assertEqual(list(pixels[8:14]), list(palette["materials"][8]["rgb"] + palette["materials"][15]["rgb"]))
 
     def test_default_palette_has_unique_materials_and_rgb_keys(self):
         palette = load_palette()
@@ -417,7 +417,7 @@ class RobloxExportTests(unittest.TestCase):
         options = dict(
             tree_density=1.0, rock_density=0.55, vegetation_density=0.3,
             tree_spacing_studs=16.0, rock_spacing_studs=12.0,
-            vegetation_spacing_studs=8.0, environment_max_instances_per_tile=0,
+            vegetation_spacing_studs=8.0, environment_max_instances_per_tile=50000,
         )
         with tempfile.TemporaryDirectory() as directory:
             full_root = os.path.join(directory, "full")
