@@ -189,7 +189,8 @@ try:
     assert water_surface is not None and water_surface.type == "MESH"
     assert len(water_surface.data.polygons) >= 2
     assert abs(float(water_surface.data.vertices[0].co.z) - 20.0) < 1e-5
-    assert len(water_surface.data.vertices) == 2 * len(water_surface.data.polygons) - 4
+    assert len(water_surface.data.vertices) >= 8
+    assert len(water_surface.data.polygons) == 3 * (len(water_surface.data.vertices) // 2) - 4
     lake_islands = bpy.data.objects.get("RBLX_LakeIslands_" + lake_region.name)
     assert lake_islands is not None and len(lake_islands.data.polygons) > 0
     lake_edge_counts = {}
