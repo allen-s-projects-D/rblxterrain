@@ -85,14 +85,14 @@ class LayerBlendTests(unittest.TestCase):
         self.assertAlmostEqual(result[1][2], 0.2)
 
     def test_max_min_and_subtract_blends_are_directional(self):
-        base = [[0.5, 0.5, 0.5]]
-        candidate = [[0.8, 0.2, 0.1]]
+        base = [[0.5, 0.5, 0.5], [0.5, 0.5, 0.5]]
+        candidate = [[0.8, 0.2, 0.1], [0.8, 0.2, 0.1]]
         maximum = blend_heightfields(base, candidate, 1.0, "MAX")
         minimum = blend_heightfields(base, candidate, 1.0, "MIN")
         subtract = blend_heightfields(base, candidate, 1.0, "SUBTRACT")
-        self.assertEqual(maximum, [[0.8, 0.5, 0.5]])
-        self.assertEqual(minimum, [[0.5, 0.2, 0.1]])
-        self.assertEqual(subtract, [[0.2, 0.2, 0.1]])
+        self.assertEqual(maximum, [[0.8, 0.5, 0.5], [0.8, 0.5, 0.5]])
+        self.assertEqual(minimum, [[0.5, 0.2, 0.1], [0.5, 0.2, 0.1]])
+        self.assertEqual(subtract, [[0.2, 0.2, 0.1], [0.2, 0.2, 0.1]])
 
     def test_blending_rejects_dimension_mismatch_and_invalid_mask(self):
         with self.assertRaisesRegex(ValueError, "match"):
