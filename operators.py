@@ -1128,6 +1128,8 @@ class RBLX_OT_generate(bpy.types.Operator):
                 if chunk_collection:
                     delta_sum = [[0.0] * old_nx for _ in range(old_nz)]
                     delta_count = [[0] * old_nx for _ in range(old_nz)]
+                    chunks_to_read = []
+                    total_chunk_rows = 0
                     for chunk in chunk_collection.objects:
                         if chunk.type != "MESH":
                             continue
@@ -1141,19 +1143,29 @@ class RBLX_OT_generate(bpy.types.Operator):
                                 len(chunk.data.vertices) != chunk_nx * chunk_nz or
                                 len(base_attr.data) != len(chunk.data.vertices)):
                             continue
+                        chunks_to_read.append((chunk, base_attr, x_start, z_start, chunk_nx, chunk_nz))
+                        total_chunk_rows += chunk_nz
+                    processed_chunk_rows = 0
+                    for chunk, base_attr, x_start, z_start, chunk_nx, chunk_nz in chunks_to_read:
                         for local_z in range(chunk_nz):
                             global_z = z_start + local_z
-                            if global_z >= old_nz:
-                                continue
-                            for local_x in range(chunk_nx):
-                                global_x = x_start + local_x
-                                if global_x >= old_nx:
-                                    continue
-                                local_index = local_z * chunk_nx + local_x
-                                delta_sum[global_z][global_x] += (
-                                    chunk.data.vertices[local_index].co.z - base_attr.data[local_index].value
-                                )
-                                delta_count[global_z][global_x] += 1
+                            if global_z < old_nz:
+                                for local_x in range(chunk_nx):
+                                    global_x = x_start + local_x
+                                    if global_x >= old_nx:
+                                        continue
+                                    local_index = local_z * chunk_nx + local_x
+                                    delta_sum[global_z][global_x] += (
+                                        chunk.data.vertices[local_index].co.z - base_attr.data[local_index].value
+                                    )
+                                    delta_count[global_z][global_x] += 1
+                            processed_chunk_rows += 1
+                            if processed_chunk_rows % 16 == 0 or processed_chunk_rows == total_chunk_rows:
+                                yield {
+                                    "stage": "prepare",
+                                    "progress": 0.01 + 0.02 * processed_chunk_rows / float(max(1, total_chunk_rows)),
+                                    "message": "Preserving sculpt edits from chunks (%d/%d rows)" % (processed_chunk_rows, total_chunk_rows),
+                                }
                     if any(value for row in delta_count for value in row):
                         sculpt_delta = []
                         for z in range(old_nz):
@@ -1175,6 +1187,12 @@ class RBLX_OT_generate(bpy.types.Operator):
                                 index = z * old_nx + x
                                 row.append(existing.data.vertices[index].co.z - base_attr.data[index].value)
                             sculpt_delta.append(row)
+                            if (z + 1) % 16 == 0 or z == old_nz - 1:
+                                yield {
+                                    "stage": "prepare",
+                                    "progress": 0.01 + 0.02 * (z + 1) / float(old_nz),
+                                    "message": "Preserving sculpt edits (%d/%d rows)" % (z + 1, old_nz),
+                                }
 
         cfg = _config(s)
         ensure_default_layer_stack(s)
@@ -1419,7 +1437,6 @@ class RBLX_OT_generate(bpy.types.Operator):
             create_point_float_attribute(
                 mesh, attribute_name, _flat_numeric(restored_grid)
             )
-        stamp_region_bounds(context.scene)
         yield {"stage": "attributes", "progress": 0.94, "message": "Writing terrain attributes and edit-preservation data"}
         obj["rblxterrain_world_region_count"] = len(region_specs)
 
@@ -1441,6 +1458,7 @@ class RBLX_OT_generate(bpy.types.Operator):
             obj.name = s.output_name
             context.collection.objects.link(obj)
         obj.hide_set(False)
+        stamp_region_bounds(context.scene)
         self._pending_generation_object = None
         self._pending_generation_mesh = None
         bpy.ops.object.select_all(action="DESELECT")
