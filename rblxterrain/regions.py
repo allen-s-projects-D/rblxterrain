@@ -205,6 +205,7 @@ def _profile_noise_numpy(x_norm, y_norm, region, seed, np):
     ridge_x = (x_norm*cosine+y_norm*sine)*frequency*region["ridge_frequency"]
     ridge_y = (-x_norm*sine+y_norm*cosine)*frequency*region["ridge_frequency"]
     ridge = _np_ridged(ridge_x, ridge_y, region_seed+1511, np, 4)
+    ridge = np.power(np.maximum(ridge, 0.0), region["ridge_sharpness"])
     valley = np.abs(_np_fbm(
         ridge_x*0.32+7.3, ridge_y*0.32-4.1, region_seed+1709, np, 3
     ))
@@ -230,6 +231,7 @@ def _profile_noise_scalar(x_norm, y_norm, region, seed):
     ridge_x = (x_norm*cosine+y_norm*sine)*frequency*region["ridge_frequency"]
     ridge_y = (-x_norm*sine+y_norm*cosine)*frequency*region["ridge_frequency"]
     ridge = ridged(ridge_x, ridge_y, region_seed+1511, 4)
+    ridge = max(0.0, ridge) ** region["ridge_sharpness"]
     valley = abs(fbm(ridge_x*0.32+7.3, ridge_y*0.32-4.1, region_seed+1709, 3))
     ridge = (ridge-0.34)*1.55*max(0.0, min(1.0, 1.0-valley*region["valley_strength"]))
     macro_factor, hill_factor, mountain_factor = PROFILE_RELIEF[region["profile"]]
