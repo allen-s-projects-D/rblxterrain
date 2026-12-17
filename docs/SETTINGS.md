@@ -133,6 +133,7 @@ The **Advanced Landform Sculpting** sidebar section creates editable guide curve
 | Crater Radius | 0.24 | Volcano crater radius as a fraction of the guide footprint radius. |
 | Crater Depth | 42 studs | Volcano crater depression below the cone surface. |
 | Moraine Height | 18 studs | Height of the glacial moraine ridges. |
+| Ice-field Height | 72 studs | Raised accumulation-zone relief near the glacier guide head. |
 | Pass Spacing | 0 studs | Barrier gap interval; zero creates a continuous barrier. |
 | Pass Width | 24 studs | Width of generated barrier passes/gaps. |
 | Lava Channels | 5 | Number of deterministic radial volcano channels (0–16). |
