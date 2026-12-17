@@ -299,6 +299,83 @@ try:
     baseline_after_pad = source.data.attributes.get("RBLX_BaseElevation").data[16 * 33 + 32].value
     assert abs(baseline_before_multi_edit - baseline_after_pad) < 1e-5
 
+    # Large landforms remain editable and replace only their own stored
+    # contribution across selected adjacent terrain tiles.
+    source_probe = 16 * 33 + 32
+    east_probe = 16 * 33
+    source_before_landform = source.data.vertices[source_probe].co.z
+    east_before_landform = east.data.vertices[east_probe].co.z
+    assert ui_module._matches_query("mountain massif", "Mountain Massif")
+    result = bpy.ops.rblx_terrain.add_landform_guide(kind="RIDGE")
+    assert "FINISHED" in result, result
+    landform_guide = bpy.context.view_layer.objects.active
+    assert landform_guide.type == "CURVE"
+    assert landform_guide.get("rblxterrain_landform_guide") is True
+    landform_guide.rblx_landform.width_studs = 72.0
+    landform_guide.rblx_landform.height_studs = 24.0
+    landform_guide.rblx_landform.shoulder_studs = 24.0
+    landform_guide.rblx_landform.branch_spurs = 2
+    source.select_set(True)
+    east.select_set(True)
+    landform_guide.select_set(True)
+    bpy.context.view_layer.objects.active = landform_guide
+    result = bpy.ops.rblx_terrain.update_landform_from_guide()
+    assert "FINISHED" in result, result
+    landform_attribute = "RBLX_LF_" + landform_guide["rblxterrain_landform_guide_id"]
+    source_layer = source.data.attributes.get(landform_attribute)
+    east_layer = east.data.attributes.get(landform_attribute)
+    assert source_layer is not None and east_layer is not None
+    source_after_landform = source.data.vertices[source_probe].co.z
+    east_after_landform = east.data.vertices[east_probe].co.z
+    assert abs(source_after_landform - east_after_landform) < 1e-5
+    assert abs(source_after_landform - source_before_landform) > 0.5
+
+    # Guide-owned layers survive chunk creation and subsequent regeneration.
+    bpy.ops.object.select_all(action="DESELECT")
+    source.select_set(True)
+    bpy.context.view_layer.objects.active = source
+    result = bpy.ops.rblx_terrain.chunk_mesh()
+    assert "FINISHED" in result, result
+    chunk_collection = bpy.data.collections.get(source.name + "_RobloxChunks")
+    assert chunk_collection is not None and len(chunk_collection.objects) > 0
+    assert all(
+        chunk.data.attributes.get(landform_attribute) is not None
+        for chunk in chunk_collection.objects
+        if chunk.type == "MESH"
+    )
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    assert source.data.attributes.get(landform_attribute) is not None
+    assert abs(source.data.vertices[source_probe].co.z - source_after_landform) < 1e-5
+    source.select_set(True)
+    east.select_set(True)
+    landform_guide.select_set(True)
+    bpy.context.view_layer.objects.active = landform_guide
+    result = bpy.ops.rblx_terrain.update_landform_from_guide()
+    assert "FINISHED" in result, result
+    assert abs(source.data.vertices[source_probe].co.z - source_after_landform) < 1e-5
+    result = bpy.ops.rblx_terrain.update_landform_from_guide()
+    assert "FINISHED" in result, result
+    assert abs(source.data.vertices[source_probe].co.z - source_after_landform) < 1e-5
+    landform_guide.rblx_landform.height_studs += 12.0
+    result = bpy.ops.rblx_terrain.update_landform_from_guide()
+    assert "FINISHED" in result, result
+    source_updated_landform = source.data.vertices[source_probe].co.z
+    assert source_updated_landform > source_after_landform + 0.5
+    assert abs(source_updated_landform - east.data.vertices[east_probe].co.z) < 1e-5
+    landform_guide_name = landform_guide.name
+    result = bpy.ops.rblx_terrain.remove_landform_guide()
+    assert "FINISHED" in result, result
+    assert bpy.data.objects.get(landform_guide_name) is None
+    assert source.data.attributes.get(landform_attribute) is None
+    assert east.data.attributes.get(landform_attribute) is None
+    assert abs(source.data.vertices[source_probe].co.z - source_before_landform) < 1e-4
+    assert abs(east.data.vertices[east_probe].co.z - east_before_landform) < 1e-4
+    bpy.ops.object.select_all(action="DESELECT")
+    source.select_set(True)
+    east.select_set(True)
+    bpy.context.view_layer.objects.active = source
+
     # Apply an actual road and river channel from a shared world-space Poly path.
     cross_data = bpy.data.curves.new("RBLX_CrossTilePath_Curve", "CURVE")
     cross_data.dimensions = "3D"

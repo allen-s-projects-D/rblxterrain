@@ -24,7 +24,7 @@ Region mask/noise sampling is world-coordinate anchored. Keep the same seed and 
 
 Local region updates require an unchunked World Designer-enabled regular grid. They reuse the stored RBLX_WorldBaseElevation, update terrain vertices inside the changed region bounds plus transition feather, and preserve sculpt offsets. When region overlaps affect climate/biome assignment, regional masks are reevaluated in priority order to keep field attributes consistent.
 
-Lake water-surface objects are currently Blender authoring meshes and are not yet serialized into the Roblox terrain package or Studio companion manifest; export/place them separately. Lake basin elevation and biome fields do flow through the existing terrain exporter.
+Lake basin elevation and biome fields flow through the terrain exporter. Lake water surfaces, islands, rivers, waterfalls and runoff sheets are separate meshes exported with **Export Hydrology Water Package**; see [HYDROLOGY.md](HYDROLOGY.md).
 
 # Settings reference
 
@@ -112,6 +112,36 @@ For multi-tile edits, select every adjoining generated terrain mesh that the ope
 - The road profile is an authoring grade solution, not a stamped civil-engineering design. River flow is a 1D reach approximation, not a 2D fluid/particle simulation or visible water object. The curve remains editable and the terrain edit is stored separately from its procedural baseline.
 - Place the 3D cursor at the brush center, choose **Brush Mode**, set **Brush Radius**, **Brush Strength** and **Brush Falloff**, then choose **Apply Terrain Deformation Brush**. Modes are Raise, Lower, Smooth and Flatten. Flatten uses the elevation under the cursor; Smooth blends toward a local weighted average.
 - Set the hydraulic, Priority-Flood/MFD drainage and thermal controls in **Erosion**, select all adjoining tiles, and choose **Run Connected Erosion**. Each enabled pass runs over one assembled terrain mosaic, allowing drainage and material transfer to cross selected tile seams. Inertia, evaporation and minimum slope are shared with single-tile generation and export; all erosion controls are normalized to the generated elevation range.
+
+## Advanced landform guide settings
+
+The **Advanced Landform Sculpting** sidebar section creates editable guide curves. A guide stores its own settings and a separate terrain delta layer; update the guide after changing its path or dimensions.
+
+| Setting | Default | Meaning |
+|---|---:|---|
+| Landform Type | Ridge | Selects Ridge, Mountain Massif, Valley, Plateau, Cliff / Escarpment, Glacier, Volcano or Barrier / Wall. |
+| Feature Width | 320 studs | Primary ridge/channel width for line generators; influences massif peak scale. The closed guide footprint defines area-feature boundaries. |
+| Feature Height / Target Elevation | 96 studs | Elevation added by raised forms; for a plateau, the target is an absolute world-space elevation in studs. |
+| Cut / Depression Depth | 48 studs | Valley, cliff or glacial excavation depth; also controls volcano lava-channel relief. |
+| Valley Bank Lift | 12 studs | Direct vertical height of the raised shoulders flanking a generated valley. |
+| Shoulder Width | 96 studs | Width of surrounding mountain/valley shoulder transitions. |
+| Edge Transition | 48 studs | Feather distance around supported area-generator footprints. |
+| Peak Count | 5 | Number of seeded peak centers in a mountain massif (1–24). |
+| Branching Spurs | 4 | Number of generated ridge spurs (0–32). |
+| Spur Length | 120 studs | Length of generated ridge branches. |
+| Lower Side | Right | Selects which side of an open cliff guide receives the main drop. |
+| Cliff Face Width | 8 studs | Width of the noisy escarpment transition. |
+| Crater Radius | 0.24 | Volcano crater radius as a fraction of the guide footprint radius. |
+| Crater Depth | 42 studs | Volcano crater depression below the cone surface. |
+| Moraine Height | 18 studs | Height of the glacial moraine ridges. |
+| Ice-field Height | 72 studs | Raised accumulation-zone relief near the glacier guide head. |
+| Pass Spacing | 0 studs | Barrier gap interval; zero creates a continuous barrier. |
+| Pass Width | 24 studs | Width of generated barrier passes/gaps. |
+| Lava Channels | 5 | Number of deterministic radial volcanic flow lobes and adjacent channels (0–16). |
+| Lava Field Relief | 12 studs | Height of the lobed terrain flow fields flanking each volcanic channel. |
+| Seed Offset | 0 | Per-guide deterministic variation added to the terrain seed. |
+
+Open splines are used by ridge, valley, cliff, glacier and barrier generators. Massif, plateau and volcano use closed polygon curves. Guide control points are editable in Blender; for area generators, the closed curve defines the footprint. The guide's stored feature layer can be updated or removed independently of other landform guides and manual edits. Select all previously affected tiles when doing either operation.
 
 ## Advanced hydrology and water settings
 

@@ -48,6 +48,7 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - Building pads flatten a rectangular site around the 3D cursor with a configurable feathered cut/fill transition.
 - Styled Bézier and Poly curves can be applied as physical road corridors or carved river channels. Roads grade a corridor to the sampled centerline profile with adjustable shoulders and crown; rivers cut a bed with configurable depth and banks.
 - A cursor-centered deformation brush supports raise, lower, smooth and flatten modes with radius and falloff controls.
+- Eight large landform generators use editable guide curves for branching ridges, mountain massifs, valleys, plateaus, escarpments, glacial troughs/cirques/moraines, volcanoes and barriers. Guide updates replace their own stored elevation layer and can be reversed independently. See [docs/LANDFORMS.md](docs/LANDFORMS.md).
 - Automatic watershed analysis calculates Priority-Flood/MFD flow accumulation, D8 receiver routes, basin IDs, basin divides and Strahler stream order.
 - Automatic river networks extract headwaters, tributaries and major reaches; channel width, depth and valley scale grow with stream order.
 - Lake spillways can be routed automatically from the lowest viable shoreline point or from the sample nearest the 3D cursor, then connected into their downstream watershed network.
@@ -95,6 +96,10 @@ Generate the base terrain once, then use the **World Designer** sidebar section 
 Use **Roads, Rivers & Site Shaping** to analyze watersheds, inspect basin divides and flow accumulation, extract stream networks, and carve connected channels and valleys. Stream order controls tributary-to-main-river widths and valley scale. Lake regions support configurable shoreline inset, island meshes, lowest-point or cursor-positioned spillways, and downstream river generation. The 2D runoff solver can create an overland-water surface; steep river drops create waterfall volumes. Coastal shaping adds beaches, tidal flats, cliff lips and deterministic offshore islands.
 
 Use **Export Hydrology Water Package** to write a standard MeshPackage.json and bounded meshbin water/island chunks. The existing RBLX Terrain Studio importer places these as MeshParts and reads per-chunk material, transparency, collision and drainage metadata. See [docs/HYDROLOGY.md](docs/HYDROLOGY.md) for the complete workflow and limits.
+
+## Advanced Landform Sculpting
+
+Use **Advanced Landform Sculpting** to create editable Blender curve guides for large-scale terrain features. The eight generators build continuous branching ridges, connected mountain massifs, broad valleys, elevated plateaus, steep escarpments, glacial ice-field accumulation, troughs/cirques/moraines, volcanic cones/craters/lobed lava fields and channels, and barriers with optional passes. Edit the guide geometry or its per-guide dimensions, then run **Update Terrain from Guide**. Each guide stores its own elevation-delta layer, so repeated updates do not accumulate and **Remove Landform** reverses only that guide's contribution. See [docs/LANDFORMS.md](docs/LANDFORMS.md) for tile-selection requirements, generator controls and limitations.
 
 ## World setup
 
