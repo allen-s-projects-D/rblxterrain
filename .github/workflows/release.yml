@@ -14,6 +14,11 @@ on:
 permissions:
   contents: read
 
+# This repository uses GitHub's SHA-256 object format; checkout must initialize
+# its local repository with the same hash algorithm.
+env:
+  GIT_DEFAULT_HASH: sha256
+
 concurrency:
   group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
   cancel-in-progress: false
@@ -95,9 +100,18 @@ jobs:
             exit 1
           fi
           MANIFEST_VERSION="$(sed -nE 's/^version = "([^"]+)"/\1/p' blender_manifest.toml | head -n 1)"
+          ADDON_VERSION="$(sed -nE 's/.*"version": \(([0-9]+), ([0-9]+), ([0-9]+)\).*/\1.\2.\3/p' __init__.py | head -n 1)"
           TAG_VERSION="${RELEASE_TAG#v}"
           if [[ -z "$MANIFEST_VERSION" || "$TAG_VERSION" != "$MANIFEST_VERSION" ]]; then
             echo "Release tag $RELEASE_TAG does not match Blender extension version $MANIFEST_VERSION." >&2
+            exit 1
+          fi
+          if [[ "$ADDON_VERSION" != "$MANIFEST_VERSION" ]]; then
+            echo "bl_info version $ADDON_VERSION does not match Blender manifest version $MANIFEST_VERSION." >&2
+            exit 1
+          fi
+          if ! grep -Fq "dist/rblx_terrain_studio-${MANIFEST_VERSION}.zip" README.md; then
+            echo "README installation filename does not match extension version $MANIFEST_VERSION." >&2
             exit 1
           fi
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"

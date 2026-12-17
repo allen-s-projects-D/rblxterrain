@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# This repository uses GitHub's SHA-256 object format; checkout must initialize
+# its local repository with the same hash algorithm.
+env:
+  GIT_DEFAULT_HASH: sha256
+
 jobs:
   test:
     name: Blender ${{ matrix.version }}
