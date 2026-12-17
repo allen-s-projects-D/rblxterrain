@@ -1209,12 +1209,12 @@ class RBLX_OT_generate(bpy.types.Operator):
         mesh = bpy.data.meshes.new(s.output_name+"_Mesh")
         mesh.from_pydata(verts, [], faces)
         mesh.update()
-        yield {"stage": "attributes", "progress": 0.02, "message": "Created terrain mesh; calculating surface attributes"}
 
         # Keep the previous terrain and its chunk collection intact until the
         # generated mesh, fields and custom attributes have all been completed.
         obj = bpy.data.objects.new(s.output_name + "_GenerationPending", mesh)
         self._pending_generation_object = obj
+        yield {"stage": "attributes", "progress": 0.02, "message": "Created staged terrain mesh; calculating surface attributes"}
         obj.location = (s.origin_x, s.origin_y, 0.0)
         obj.rotation_mode = "XYZ"
         obj.rotation_euler = (0.0, 0.0, 0.0)
