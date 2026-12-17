@@ -9,7 +9,10 @@ from dataclasses import replace
 import bpy
 from bpy.props import IntProperty, FloatProperty, EnumProperty, StringProperty, BoolProperty, CollectionProperty
 from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion, apply_river_carving
-from .rblxterrain.engine import apply_continental_mountains, generate_heightfield_steps
+from .rblxterrain.engine import (
+    apply_continental_mountains, generate_heightfield_steps,
+    iter_hydraulic_erosion, iter_thermal_erosion,
+)
 from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
@@ -904,16 +907,19 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
         use_scene = bool(layer.get("use_scene_settings", True))
         iterations = settings.erosion_iterations if use_scene else int(layer.get("iterations", 2500))
         if iterations:
-            apply_hydraulic_erosion(
-                candidate, iterations,
-                settings.erosion_rain if use_scene else float(layer.get("rain", 0.035)),
-                settings.erosion_capacity if use_scene else float(layer.get("sediment_capacity", 3.0)),
-                settings.erosion_deposition if use_scene else float(layer.get("deposition", 0.3)),
-                settings.seed + (0 if use_scene else int(layer.get("seed_offset", 0))),
-                settings.erosion_inertia if use_scene else float(layer.get("inertia", 0.32)),
-                settings.erosion_evaporation if use_scene else float(layer.get("evaporation", 0.015)),
-                settings.erosion_min_slope if use_scene else float(layer.get("minimum_slope", 0.01)),
-            )
+            def erosion_steps():
+                yield from iter_hydraulic_erosion(
+                    candidate, iterations,
+                    settings.erosion_rain if use_scene else float(layer.get("rain", 0.035)),
+                    settings.erosion_capacity if use_scene else float(layer.get("sediment_capacity", 3.0)),
+                    settings.erosion_deposition if use_scene else float(layer.get("deposition", 0.3)),
+                    settings.seed + (0 if use_scene else int(layer.get("seed_offset", 0))),
+                    settings.erosion_inertia if use_scene else float(layer.get("inertia", 0.32)),
+                    settings.erosion_evaporation if use_scene else float(layer.get("evaporation", 0.015)),
+                    settings.erosion_min_slope if use_scene else float(layer.get("minimum_slope", 0.01)),
+                )
+                return candidate
+            return erosion_steps()
         return candidate
 
     def river_valleys(current, layer):
@@ -936,11 +942,14 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
         use_scene = bool(layer.get("use_scene_settings", True))
         iterations = settings.thermal_iterations if use_scene else int(layer.get("thermal_iterations", 2))
         if iterations:
-            apply_thermal_erosion(
-                candidate, iterations,
-                settings.thermal_talus if use_scene else float(layer.get("talus", 0.035)),
-                settings.thermal_strength if use_scene else float(layer.get("thermal_strength", 0.18)),
-            )
+            def thermal_steps():
+                yield from iter_thermal_erosion(
+                    candidate, iterations,
+                    settings.thermal_talus if use_scene else float(layer.get("talus", 0.035)),
+                    settings.thermal_strength if use_scene else float(layer.get("thermal_strength", 0.18)),
+                )
+                return candidate
+            return thermal_steps()
         return candidate
 
     def biome_distribution(current, _layer):
@@ -1024,7 +1033,7 @@ class RBLX_OT_generate(bpy.types.Operator):
             fraction = max(0.0, min(1.0, float(update.get("progress", 0.0))))
             if stage == "heightfield":
                 overall = 0.03 + 0.40 * fraction
-            elif stage == "layer":
+            elif stage in {"layer", "erosion", "thermal"}:
                 overall = 0.43 + 0.20 * fraction
             elif stage == "mesh":
                 overall = 0.63 + 0.13 * fraction
