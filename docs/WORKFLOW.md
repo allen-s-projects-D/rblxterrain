@@ -56,7 +56,7 @@ Use **Advanced Landform Sculpting** for geographical features too large or struc
 4. Make the guide the active object and select every affected terrain tile. Run **Update Terrain from Guide**.
 5. To modify a feature, edit the same guide or its properties and update it again. To remove only that feature's contribution, select the guide and every tile in its applied-tile record and run **Remove Landform**.
 
-Ridge, valley, cliff, glacier and barrier guides use open splines. Massif, plateau and volcano guides use closed polygon curves. Massifs generate seeded peaks and connecting shoulders; glaciers shape a trough, cirque and moraine ridges; volcanoes form a cratered cone and radial lava-channel grooves. Ridge spurs and barrier passes are generated from the guide settings.
+Ridge, valley, cliff, glacier and barrier guides use open splines. Massif, plateau and volcano guides use closed polygon curves. Massifs generate seeded peaks and connecting shoulders; glaciers shape an ice-field accumulation zone, trough, cirque and moraine ridges; volcanoes form a cratered cone and radial lava-channel grooves. Ridge spurs and barrier passes are generated from the guide settings.
 
 Each guide stores a separate elevation-delta point attribute on each participating tile. Repeated updates replace that guide's previous layer rather than stacking the same deformation. Deleting a guide subtracts only its stored contribution, preserving manual sculpting and other guide features. Select all previously affected tiles for updates and removal; select additional adjoining tiles when expanding a feature. The connected tile mosaic must still pass the existing sample-spacing, field-signature and sample-budget checks.
 
