@@ -99,7 +99,7 @@ Use **Export Hydrology Water Package** to write a standard MeshPackage.json and 
 
 ## Advanced Landform Sculpting
 
-Use **Advanced Landform Sculpting** to create editable Blender curve guides for large-scale terrain features. The eight generators build continuous branching ridges, connected mountain massifs, broad valleys, elevated plateaus, steep escarpments, glacial troughs/cirques/moraines, volcanic cones/craters/lava channels, and barriers with optional passes. Edit the guide geometry or its per-guide dimensions, then run **Update Terrain from Guide**. Each guide stores its own elevation-delta layer, so repeated updates do not accumulate and **Remove Landform** reverses only that guide's contribution. See [docs/LANDFORMS.md](docs/LANDFORMS.md) for tile-selection requirements, generator controls and limitations.
+Use **Advanced Landform Sculpting** to create editable Blender curve guides for large-scale terrain features. The eight generators build continuous branching ridges, connected mountain massifs, broad valleys, elevated plateaus, steep escarpments, glacial ice-field accumulation, troughs/cirques/moraines, volcanic cones/craters/lava channels, and barriers with optional passes. Edit the guide geometry or its per-guide dimensions, then run **Update Terrain from Guide**. Each guide stores its own elevation-delta layer, so repeated updates do not accumulate and **Remove Landform** reverses only that guide's contribution. See [docs/LANDFORMS.md](docs/LANDFORMS.md) for tile-selection requirements, generator controls and limitations.
 
 ## World setup
 
