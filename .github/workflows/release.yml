@@ -32,12 +32,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - version: "4.5.18"
-            archive: "blender-4.5.18-stable%2Bv45.4b433dc91dcc-linux.x86_64-release.tar.xz"
-          - version: "5.2.6"
-            archive: "blender-5.2.6-stable%2Bv52.7ff2de0bb2c1-linux.x86_64-release.tar.xz"
-          - version: "5.3.1"
-            archive: "blender-5.3.1-stable%2Bv53.6dba84d904e6-linux.x86_64-release.tar.xz"
+          - version: "4.5.17"
+            series: "Blender4.5"
+            archive: "blender-4.5.17-linux-x64.tar.xz"
+            checksum: "blender-4.5.17.sha256"
+          - version: "5.2.5"
+            series: "Blender5.2"
+            archive: "blender-5.2.5-linux-x64.tar.xz"
+            checksum: "blender-5.2.5.sha256"
+          - version: "5.3.0"
+            series: "Blender5.3"
+            archive: "blender-5.3.0-linux-x64.tar.xz"
+            checksum: "blender-5.3.0.sha256"
+
     steps:
       - name: Check out release ref
         uses: actions/checkout@v4
@@ -54,18 +61,19 @@ jobs:
 
       - name: Download and verify Blender ${{ matrix.version }}
         env:
+          BLENDER_SERIES: ${{ matrix.series }}
           ARCHIVE: ${{ matrix.archive }}
+          CHECKSUM_FILE: ${{ matrix.checksum }}
         run: |
           set -euo pipefail
-          URL="https://cdn.builder.blender.org/download/daily/${ARCHIVE}"
+          BASE_URL="https://download.blender.org/release/${BLENDER_SERIES}"
           mkdir -p "$RUNNER_TEMP/blender"
-          curl --fail --location --retry 3 "$URL" -o "$RUNNER_TEMP/blender.tar.xz"
-          curl --fail --location --retry 3 "$URL.sha256" -o "$RUNNER_TEMP/blender.sha256"
-          EXPECTED="$(awk '{print $1}' "$RUNNER_TEMP/blender.sha256")"
+          curl --fail --location --retry 3 "${BASE_URL}/${ARCHIVE}" -o "$RUNNER_TEMP/blender.tar.xz"
+          curl --fail --location --retry 3 "${BASE_URL}/${CHECKSUM_FILE}" -o "$RUNNER_TEMP/blender.sha256"
+          EXPECTED="$(awk -v filename="$ARCHIVE" '($2 == filename || $2 == "*" filename) {print $1; found=1; exit} END {if (!found) exit 1}' "$RUNNER_TEMP/blender.sha256")"
           echo "$EXPECTED  $RUNNER_TEMP/blender.tar.xz" | sha256sum --check -
           tar -xJf "$RUNNER_TEMP/blender.tar.xz" --strip-components=1 -C "$RUNNER_TEMP/blender"
           echo "$RUNNER_TEMP/blender" >> "$GITHUB_PATH"
-
       - name: Verify Blender version
         env:
           EXPECTED_VERSION: ${{ matrix.version }}

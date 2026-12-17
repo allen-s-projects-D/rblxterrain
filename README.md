@@ -136,7 +136,7 @@ Run Blender registration, mesh generation, sculpt preservation and paint preserv
 blender --background --factory-startup --python tests/blender_smoke.py
 ```
 
-A GitHub Actions matrix is configured for Blender 4.5 LTS, 5.2 LTS and 5.3.1. A previous runner startup failure prevented test steps from executing, so compatibility must be verified by a successful matrix run before treating it as certified. A successful Python-only suite does not replace the Blender runtime matrix or a manual Roblox Studio import. The `Roblox Studio companion` workflow separately compiles the Luau plugin and builds the `.rbxm` package. `docs/STUDIO_VALIDATION.md` records the real-Studio acceptance checks.
+A GitHub Actions matrix tests the current published stable patch releases for Blender 4.5 LTS, 5.2 LTS and 5.3 (currently 4.5.17, 5.2.5 and 5.3.0). The jobs download Blender archives and matching SHA-256 manifests from the official stable release host, verify the archive checksum, then run the Blender runtime smoke test. A successful Python-only suite does not replace the Blender runtime matrix or a manual Roblox Studio import. The `Roblox Studio companion` workflow separately compiles the Luau plugin and builds the `.rbxm` package. `docs/STUDIO_VALIDATION.md` records the real-Studio acceptance checks.
 
 ## Remaining constraints
 

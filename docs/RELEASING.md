@@ -16,7 +16,7 @@ The repository publishes GitHub Releases from semantic-version tags. A release t
    git push origin v0.13.2
    ```
 
-5. The **Automated release** workflow runs the Blender Python suite and Blender smoke test on Blender 4.5.18, 5.2.6 and 5.3.1. It also compiles the Luau companion and builds the Rojo plugin model.
+5. The **Automated release** workflow runs the Blender Python suite and Blender smoke test on the current published stable patch releases for Blender 4.5 LTS, 5.2 LTS and 5.3 (currently 4.5.17, 5.2.5 and 5.3.0). It downloads the archives and checksum manifests from the official stable release host. It also compiles the Luau companion and builds the Rojo plugin model.
 6. Once every build/test job succeeds, the workflow creates or updates the GitHub Release and attaches:
    - Blender Extension ZIP (`rblx_terrain_studio-X.Y.Z.zip`)
    - Legacy add-on ZIP (`rblx_terrain_studio_legacy-X.Y.Z.zip`)
