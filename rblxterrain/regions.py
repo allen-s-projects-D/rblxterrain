@@ -477,7 +477,8 @@ def combine_biome_overrides(region_fields, manual_ids=None, manual_strengths=Non
             if (not np.isfinite(weight).all() or np.any(weight < 0) or np.any(weight > 1)
                     or np.any(manual < 0) or np.any(manual > max(BIOME_IDS.values()))):
                 raise ValueError("Manual biome paint contains invalid values")
-            wins = (manual > 0) & (weight >= strengths)
+            # Explicit artist paint takes precedence over generated regional masks.
+            wins = (manual > 0) & (weight > 0.0)
             ids[wins], strengths[wins] = manual[wins], weight[wins]
         return ids, strengths
     except ImportError:
@@ -490,6 +491,6 @@ def combine_biome_overrides(region_fields, manual_ids=None, manual_strengths=Non
                     weight = 1.0 if manual_strengths is None else float(manual_strengths[y][x])
                     if identifier < 0 or identifier > max(BIOME_IDS.values()) or not 0 <= weight <= 1:
                         raise ValueError("Manual biome paint contains invalid values")
-                    if identifier > 0 and weight >= strengths[y][x]:
+                    if identifier > 0 and weight > 0.0:
                         ids[y][x], strengths[y][x] = identifier, weight
         return ids, strengths
