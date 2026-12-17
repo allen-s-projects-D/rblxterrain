@@ -411,6 +411,11 @@ _REGION_PROPERTY_ALIASES = {
     "region_profile": ("terrain profile", "landform profile", "mountains", "plains", "wetlands"),
     "climate_profile": ("region climate", "regional climate", "temperature moisture"),
     "biome": ("region biome", "biome type", "regional biome"),
+    "feature_type": ("regional feature", "mountain range", "lake", "swamp", "forest", "plateau", "coastline"),
+    "lake_level_offset_studs": ("lake level", "water level", "water surface height"),
+    "lake_depth_studs": ("lake depth", "basin depth"),
+    "feature_elevation_studs": ("plateau elevation", "plateau height", "plateau top"),
+    "flatten_strength": ("flatten strength", "basin flatness", "plateau flatness"),
     "priority": ("region priority", "overlap priority", "layer order"),
     "elevation_offset_studs": ("elevation offset", "region height", "raise region", "lower region"),
     "transition_distance_studs": ("transition distance", "blend distance", "feather", "edge blend"),
@@ -430,15 +435,20 @@ _REGION_PROPERTY_ALIASES = {
 def _matching_region_properties(region_settings, query):
     matches = []
     for identifier in (
-        "enabled", "region_profile", "climate_profile", "biome", "priority",
-        "elevation_offset_studs", "transition_distance_studs",
-        "noise_amplitude_studs", "noise_frequency", "macro_relief",
-        "hill_relief", "mountain_relief", "ridge_frequency", "range_direction",
-        "ridge_sharpness", "valley_strength", "seed_offset",
+        "enabled", "feature_type", "region_profile", "climate_profile", "biome",
+        "priority", "elevation_offset_studs", "transition_distance_studs",
+        "lake_level_offset_studs", "lake_depth_studs", "feature_elevation_studs",
+        "flatten_strength", "noise_amplitude_studs", "noise_frequency",
+        "macro_relief", "hill_relief", "mountain_relief", "ridge_frequency",
+        "range_direction", "ridge_sharpness", "valley_strength", "seed_offset",
     ):
         descriptor = region_settings.bl_rna.properties.get(identifier)
         label = descriptor.name if descriptor is not None else identifier
-        if _matches_query(query, identifier, label, *_REGION_PROPERTY_ALIASES.get(identifier, ())):
+        current_value = getattr(region_settings, identifier, "")
+        if _matches_query(
+            query, identifier, label, current_value,
+            *_REGION_PROPERTY_ALIASES.get(identifier, ())
+        ):
             matches.append(identifier)
     return matches
 
@@ -460,6 +470,29 @@ def _draw_world_designer(layout, context, query=None, actions=None):
         else:
             action_column.operator(operator_id, text=label, icon=icon)
 
+    region_objects = sorted(
+        (
+            obj for obj in context.scene.objects
+            if obj.type == "CURVE"
+            and getattr(obj, "rblx_world_region", None)
+            and obj.rblx_world_region.is_region
+            and (not query or _matches_query(query, obj.name, "world region", "boundary"))
+        ),
+        key=lambda obj: obj.name.casefold(),
+    )
+    if region_objects:
+        layout.separator(factor=0.6)
+        layout.label(text="Regions (%d)" % len(region_objects), icon="OUTLINER_OB_CURVE")
+        for region_object in region_objects:
+            row = layout.row(align=True)
+            select = row.operator(
+                "rblx_terrain.select_world_region",
+                text=region_object.name,
+                icon="RADIOBUT_ON" if region_object == context.view_layer.objects.active else "CURVE_DATA",
+                depress=region_object == context.view_layer.objects.active,
+            )
+            select.object_name = region_object.name
+            row.label(text=str(region_object.rblx_world_region.priority), icon="SORT_ASC")
     active = context.view_layer.objects.active
     region_settings = (
         active.rblx_world_region
@@ -478,11 +511,12 @@ def _draw_world_designer(layout, context, query=None, actions=None):
     layout.separator(factor=0.8)
     layout.label(text=active.name, icon="OUTLINER_OB_CURVE")
     properties = _matching_region_properties(region_settings, query) if query else [
-        "enabled", "region_profile", "climate_profile", "biome", "priority",
-        "elevation_offset_studs", "transition_distance_studs",
-        "noise_amplitude_studs", "noise_frequency", "macro_relief",
-        "hill_relief", "mountain_relief", "ridge_frequency", "range_direction",
-        "ridge_sharpness", "valley_strength", "seed_offset",
+        "enabled", "feature_type", "region_profile", "climate_profile", "biome",
+        "priority", "elevation_offset_studs", "transition_distance_studs",
+        "lake_level_offset_studs", "lake_depth_studs", "feature_elevation_studs",
+        "flatten_strength", "noise_amplitude_studs", "noise_frequency",
+        "macro_relief", "hill_relief", "mountain_relief", "ridge_frequency",
+        "range_direction", "ridge_sharpness", "valley_strength", "seed_offset",
     ]
     column = layout.column(align=True)
     column.use_property_split = True
