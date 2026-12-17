@@ -48,6 +48,30 @@ def _finite(value, label):
     return value
 
 
+def _segments_intersect(a, b, c, d, epsilon=1e-8):
+    def orient(p, q, r):
+        return (q[0]-p[0])*(r[1]-p[1]) - (q[1]-p[1])*(r[0]-p[0])
+
+    def on_segment(p, q, r):
+        return (
+            min(p[0], r[0])-epsilon <= q[0] <= max(p[0], r[0])+epsilon
+            and min(p[1], r[1])-epsilon <= q[1] <= max(p[1], r[1])+epsilon
+        )
+
+    o1, o2 = orient(a, b, c), orient(a, b, d)
+    o3, o4 = orient(c, d, a), orient(c, d, b)
+    if ((o1 > epsilon and o2 < -epsilon) or (o1 < -epsilon and o2 > epsilon)) and (
+        (o3 > epsilon and o4 < -epsilon) or (o3 < -epsilon and o4 > epsilon)
+    ):
+        return True
+    return (
+        (abs(o1) <= epsilon and on_segment(a, c, b))
+        or (abs(o2) <= epsilon and on_segment(a, d, b))
+        or (abs(o3) <= epsilon and on_segment(c, a, d))
+        or (abs(o4) <= epsilon and on_segment(c, b, d))
+    )
+
+
 def validate_polygon(polygon):
     """Return a normalized polygon with at least three distinct XY points."""
     if polygon is None:
@@ -73,6 +97,18 @@ def validate_polygon(polygon):
     )
     if abs(area) <= 1e-6:
         raise ValueError("A region boundary must enclose a non-zero area")
+    count = len(points)
+    for first in range(count):
+        first_next = (first + 1) % count
+        for second in range(first + 1, count):
+            second_next = (second + 1) % count
+            if first == second or first_next == second or second_next == first:
+                continue
+            if _segments_intersect(
+                points[first], points[first_next],
+                points[second], points[second_next],
+            ):
+                raise ValueError("Region boundary must not self-intersect")
     return points
 
 
