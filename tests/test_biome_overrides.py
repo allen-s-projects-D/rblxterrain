@@ -3,7 +3,7 @@ import builtins
 import unittest
 from unittest import mock
 
-from rblxterrain.biomes import BIOME_IDS, build_biome_fields
+from rblxterrain.biomes import BIOME_IDS, build_biome_fields, _np_fbm
 
 
 class BiomeOverrideTests(unittest.TestCase):
@@ -16,6 +16,17 @@ class BiomeOverrideTests(unittest.TestCase):
             biome_override_grid=overrides,
             biome_override_strength_grid=strengths,
         )
+
+    def test_numpy_fbm_broadcasts_row_and_column_coordinates(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("NumPy is not installed; the package will use the scalar path")
+        x = np.linspace(-1.0, 1.0, 7, dtype=np.float64)[None, :]
+        y = np.linspace(-0.5, 0.5, 5, dtype=np.float64)[:, None]
+        result = _np_fbm(x, y, seed=42, np=np, octaves=3)
+        self.assertEqual(result.shape, (5, 7))
+        self.assertTrue(np.isfinite(result).all())
 
     def test_full_strength_override_replaces_land_samples(self):
         overrides = [[BIOME_IDS["DESERT"] for _ in range(5)] for _ in range(5)]
