@@ -247,8 +247,14 @@ try:
     settings.resolution = 1025
     settings.resolution_mode = "MANUAL"
     settings.generation_memory_limit_mb = 256
-    result = bpy.ops.rblx_terrain.generate()
-    assert "CANCELLED" in result, result
+    try:
+        result = bpy.ops.rblx_terrain.generate()
+    except RuntimeError as exc:
+        # Blender raises RuntimeError for an operator that reports ERROR and
+        # returns CANCELLED in background mode.
+        assert "Estimated peak memory" in str(exc), str(exc)
+    else:
+        assert "CANCELLED" in result, result
     assert bpy.data.objects[settings.output_name].data is original_source_mesh
     settings.resolution = 33
     settings.generation_memory_limit_mb = 4096
