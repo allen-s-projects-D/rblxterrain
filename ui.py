@@ -642,6 +642,7 @@ def _draw_landform_section(layout, context, actions=None, show_notes=True):
         column.prop(props, "cliff_face_width_studs")
     elif props.kind == "GLACIER":
         column.prop(props, "moraine_height_studs")
+        column.prop(props, "ice_field_height_studs")
     elif props.kind == "VOLCANO":
         column.prop(props, "crater_radius")
         column.prop(props, "crater_depth_studs")
