@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Blender operators and scene settings."""
+import hashlib
+import json
 import math
 import os
 from dataclasses import replace
@@ -1090,7 +1092,20 @@ class RBLX_OT_generate(bpy.types.Operator):
                 poly.use_smooth = True
         obj["rblxterrain_version"] = "0.8.0"
         obj["rblxterrain_config_signature"] = _terrain_config_signature(cfg, s.sea_level_y)
-        obj["rblxterrain_field_signature"] = _terrain_field_signature(cfg, s.sea_level_y)
+        layer_stack_json = json.dumps(
+            serialize_layer_stack(s),
+            sort_keys=True, separators=(",", ":"), allow_nan=False,
+        )
+        layer_stack_sha256 = hashlib.sha256(
+            layer_stack_json.encode("utf-8")
+        ).hexdigest()
+        obj["rblxterrain_layer_stack_version"] = 1
+        obj["rblxterrain_layer_stack_json"] = layer_stack_json
+        obj["rblxterrain_layer_stack_sha256"] = layer_stack_sha256
+        base_field_signature = _terrain_field_signature(cfg, s.sea_level_y)
+        obj["rblxterrain_field_signature"] = hashlib.sha256(
+            (base_field_signature + ":" + layer_stack_sha256).encode("ascii")
+        ).hexdigest()
         obj["rblxterrain_seed"] = s.seed
         obj["rblxterrain_region_profile"] = s.region_profile
         obj["rblxterrain_climate_profile"] = s.biome
