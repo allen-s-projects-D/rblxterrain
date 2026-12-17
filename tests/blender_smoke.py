@@ -228,6 +228,28 @@ try:
     paint = obj.data.attributes.get("RBLX_MaterialPaint")
     assert paint is not None and paint.data_type == "FLOAT_COLOR"
 
+    # The RAM preflight and decimated preview are additive authoring tools.
+    result = bpy.ops.rblx_terrain.estimate_generation()
+    assert "FINISHED" in result, result
+    original_source_mesh = obj.data
+    result = bpy.ops.rblx_terrain.create_lightweight_preview()
+    assert "FINISHED" in result, result
+    preview = bpy.data.objects.get("RBLX_LargeWorldPreview")
+    assert preview is not None and preview.type == "MESH"
+    assert preview["source_object"] == settings.output_name
+    assert len(preview.data.vertices) <= len(original_source_mesh.vertices)
+    assert obj.data is original_source_mesh
+
+    # An over-budget preflight refuses generation without replacing the current mesh.
+    settings.resolution = 1025
+    settings.resolution_mode = "MANUAL"
+    settings.generation_memory_limit_mb = 256
+    result = bpy.ops.rblx_terrain.generate()
+    assert "CANCELLED" in result, result
+    assert bpy.data.objects[settings.output_name].data is original_source_mesh
+    settings.resolution = 33
+    settings.generation_memory_limit_mb = 4096
+
     # The procedural stack is real generation input and remains separate from
     # the manual sculpt-delta capture below.
     assert len(settings.layers) == 8
