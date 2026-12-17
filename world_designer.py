@@ -406,7 +406,20 @@ def sync_region_water_surfaces(scene):
         if region_object.type != "CURVE" or settings is None or not settings.is_region:
             continue
         water_name = "RBLX_WaterSurface_" + region_object.name
-        should_exist = settings.enabled and settings.feature_type == "LAKE"
+        terrain_settings = getattr(scene, "rblx_terrain", None)
+        layer_stack = getattr(terrain_settings, "layers", ()) if terrain_settings is not None else ()
+        lake_layer_enabled = (
+            not layer_stack
+            or any(
+                layer.kind == "LAKE_BASIN" and layer.enabled and layer.opacity > 0.0
+                for layer in layer_stack
+            )
+        )
+        should_exist = (
+            settings.enabled
+            and settings.feature_type == "LAKE"
+            and lake_layer_enabled
+        )
         if not should_exist:
             old = bpy.data.objects.get(water_name)
             if old is not None and old.get("rblx_world_designer_water", False):
