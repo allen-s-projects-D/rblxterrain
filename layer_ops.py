@@ -184,6 +184,7 @@ def save_layer_version(settings, scene, name):
         "schema_version": VERSION_SCHEMA,
         "name": str(name).strip(),
         "created_utc": datetime.now(timezone.utc).isoformat(),
+        "active_index": int(settings.layer_active_index),
         "layers": specifications,
         "scene_settings": {
             key: getattr(settings, key)
@@ -192,6 +193,7 @@ def save_layer_version(settings, scene, name):
         },
     }
     text_block = bpy.data.texts.new(text_name)
+    text_block.use_fake_user = True
     text_block.write(json.dumps(snapshot, sort_keys=True, indent=2, allow_nan=False))
     return text_name
 
@@ -216,6 +218,10 @@ def restore_layer_version(settings, name):
         if key in VERSIONED_SCENE_PROPERTIES and hasattr(settings, key):
             setattr(settings, key, value)
     replace_layer_stack(settings, layers)
+    settings.layer_active_index = min(
+        max(0, int(snapshot.get("active_index", 0))),
+        max(0, len(settings.layers) - 1),
+    )
     settings.layer_version_name = str(snapshot.get("name", name))
     return len(layers)
 
