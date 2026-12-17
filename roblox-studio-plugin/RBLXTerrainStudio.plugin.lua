@@ -2834,6 +2834,33 @@ local function placeMeshPackage(data)
             renderPart.CanTouch = false
             renderPart.CanQuery = not useCollision
             renderPart.CastShadow = manifest.render.cast_shadows
+            local water = chunk.water
+            if type(water) == "table" then
+                local isWater = water.is_water ~= false
+                local materialName = tostring(water.material or (isWater and "Glass" or "Grass"))
+                local material = Enum.Material[materialName]
+                if material then
+                    renderPart.Material = material
+                end
+                local transparency = tonumber(water.transparency)
+                local reflectance = tonumber(water.reflectance)
+                if meshIsFinite(transparency) then
+                    renderPart.Transparency = math.clamp(transparency, 0, 0.8)
+                end
+                if meshIsFinite(reflectance) then
+                    renderPart.Reflectance = math.clamp(reflectance, 0, 1)
+                end
+                renderPart.CanCollide = water.can_collide == true
+                renderPart.CanQuery = water.can_collide == true
+                renderPart.CastShadow = water.cast_shadows == true
+                renderPart:SetAttribute("RBLXTerrainWater", isWater)
+                renderPart:SetAttribute("RBLXTerrainWaterKind", tostring(water.kind or "WATER"))
+                renderPart:SetAttribute("RBLXTerrainWaterBasinId", tonumber(water.basin_id) or 0)
+                renderPart:SetAttribute("RBLXTerrainWaterStreamOrder", tonumber(water.stream_order) or 0)
+                renderPart:SetAttribute("RBLXTerrainWaterReachId", tostring(water.reach_id or ""))
+                renderPart:SetAttribute("RBLXTerrainWaterSourceLake", tostring(water.source_lake or ""))
+                renderPart:SetAttribute("RBLXTerrainWaterfallDropStuds", tonumber(water.drop_studs) or 0)
+            end
             renderPart.CFrame = meshPackageCFrame(chunk.origin)
             local texture = data.textures[chunk.id]
             if texture then
