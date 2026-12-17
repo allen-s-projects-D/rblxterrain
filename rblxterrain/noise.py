@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: MIT
 """Deterministic lattice noise primitives; no third-party dependencies."""
 import math
+from functools import lru_cache
 
+@lru_cache(maxsize=262144)
 def _hash(ix, iy, seed):
     n = (int(ix) * 374761393 + int(iy) * 668265263 + int(seed) * 1442695041) & 0xFFFFFFFF
     n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
@@ -51,3 +53,13 @@ def domain_warp(x, y, seed, strength, scale):
     wx = fbm(x * scale + 17.3, y * scale - 9.1, seed + 71, 3)
     wy = fbm(x * scale - 31.7, y * scale + 23.9, seed + 193, 3)
     return x + wx * strength, y + wy * strength
+
+
+def noise_cache_info():
+    """Return bounded lattice-hash cache statistics for profiling."""
+    return _hash.cache_info()
+
+
+def clear_noise_cache():
+    """Clear deterministic lattice-hash values when memory needs to be reclaimed."""
+    _hash.cache_clear()
