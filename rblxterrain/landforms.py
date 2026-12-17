@@ -30,6 +30,7 @@ DEFAULTS = {
     "crater_radius": 0.24,
     "crater_depth_studs": 42.0,
     "moraine_height_studs": 18.0,
+    "ice_field_height_studs": 72.0,
     "barrier_gap_spacing_studs": 0.0,
     "barrier_gap_width_studs": 24.0,
     "lava_channels": 5,
@@ -380,9 +381,16 @@ def build_landform_delta(
                 cirque = math.exp(-((station / max(half_width * 1.1, 1.0)) ** 2)) * math.exp(
                     -((distance / max(half_width * 1.15, 1.0)) ** 2)
                 )
+                ice_field = max(
+                    0.0, _finite(params["ice_field_height_studs"], "Ice-field height")
+                ) * math.exp(
+                    -((station / max(half_width * 2.0, 1.0)) ** 2)
+                    -((distance / max(half_width * 1.6, 1.0)) ** 2)
+                )
                 output_row[x] = (
                     -depth * max(trough, cirque)
                     + max(0.0, float(params["moraine_height_studs"])) * moraine
+                    + ice_field
                 )
             elif kind == "BARRIER":
                 gap_mask = 1.0
