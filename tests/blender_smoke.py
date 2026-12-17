@@ -338,9 +338,10 @@ try:
     source_updated_landform = source.data.vertices[source_probe].co.z
     assert source_updated_landform > source_after_landform + 0.5
     assert abs(source_updated_landform - east.data.vertices[east_probe].co.z) < 1e-5
+    landform_guide_name = landform_guide.name
     result = bpy.ops.rblx_terrain.remove_landform_guide()
     assert "FINISHED" in result, result
-    assert bpy.data.objects.get(landform_guide.name) is None
+    assert bpy.data.objects.get(landform_guide_name) is None
     assert source.data.attributes.get(landform_attribute) is None
     assert east.data.attributes.get(landform_attribute) is None
     assert abs(source.data.vertices[source_probe].co.z - source_before_landform) < 1e-4
