@@ -134,7 +134,7 @@ class RegionMaskTests(unittest.TestCase):
             5, 9, self.regions, width=8, depth=4,
             mask_mode="INCLUDE", mask_regions="West Region, East Region",
         )
-        self.assertEqual(mask[2][1], 1.0)
+        self.assertEqual(mask[2][3], 1.0)
         self.assertEqual(mask[2][7], 1.0)
         faded = build_region_mask_grid(
             5, 9, [
