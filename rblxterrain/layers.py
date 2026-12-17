@@ -329,3 +329,51 @@ def evaluate_layer_stack(layers, handlers, *, mask_builder=None):
     if current is None:
         raise ValueError("The procedural layer stack did not generate a terrain field")
     return current, tuple(applied)
+
+
+def evaluate_layer_stack_steps(layers, handlers, *, mask_builder=None):
+    """Evaluate layers cooperatively, yielding progress between bounded stages.
+
+    A handler may return a normal heightfield or a generator whose return value
+    is the heightfield. The latter allows the base terrain to yield row batches
+    to a Blender modal operator while retaining a pure-Python engine boundary.
+    """
+    validate_layer_stack(layers)
+    current = None
+    applied = []
+    active_layers = [
+        dict(source) for source in layers
+        if bool(source.get("enabled", True))
+        and float(source.get("opacity", 1.0)) > 0.0
+    ]
+    total = max(1, len(active_layers))
+    for index, layer in enumerate(active_layers):
+        kind = str(layer["kind"]).upper()
+        handler = handlers.get(kind)
+        if handler is None:
+            raise ValueError("No terrain evaluator is registered for layer type " + kind)
+        candidate = handler(current, layer)
+        if candidate is None:
+            raise ValueError("Terrain layer %s returned no elevation field" % layer.get("name", kind))
+        if hasattr(candidate, "__next__"):
+            candidate = yield from candidate
+        grid_shape(candidate)
+        if current is None:
+            current = candidate
+        else:
+            mask = mask_builder(layer) if mask_builder is not None else None
+            current = blend_heightfields(
+                current, candidate,
+                opacity=layer.get("opacity", 1.0),
+                blend_mode=layer.get("blend_mode", "MIX"),
+                mask_grid=mask,
+            )
+        applied.append(layer.get("layer_id", kind))
+        yield {
+            "stage": "layer",
+            "progress": (index + 1) / float(total),
+            "message": "Completed %s" % layer.get("name", kind.replace("_", " ").title()),
+        }
+    if current is None:
+        raise ValueError("The procedural layer stack did not generate a terrain field")
+    return current, tuple(applied)
