@@ -3,7 +3,7 @@
 import heapq
 import math
 
-from .cache import get_or_compute
+from .cache import get_or_compute, get_cached, store_cached
 
 
 _NEIGHBORS = (
@@ -120,13 +120,133 @@ def _cached_drainage_fields(grid):
     return get_or_compute("priority-flood-mfd-v1", grid, compute)
 
 
-def apply_river_carving(grid, strength=0.035, threshold_ratio=0.002, bank_width=1.6):
-    """Carve a deterministic drainage network using priority-flood MFD routing.
+def _priority_flood_steps(grid, batch_cells=4096):
+    """Incremental Priority-Flood for cooperative Blender generation."""
+    height = len(grid)
+    width = len(grid[0]) if height else 0
+    filled = [[float("inf")] * width for _ in range(height)]
+    receiver = [[-1] * width for _ in range(height)]
+    visited = [[False] * width for _ in range(height)]
+    queue = []
+    for y in range(height):
+        for x in (0, width - 1):
+            if not visited[y][x]:
+                visited[y][x] = True
+                filled[y][x] = float(grid[y][x])
+                heapq.heappush(queue, (filled[y][x], y, x))
+    for x in range(1, width - 1):
+        for y in (0, height - 1):
+            if not visited[y][x]:
+                visited[y][x] = True
+                filled[y][x] = float(grid[y][x])
+                heapq.heappush(queue, (filled[y][x], y, x))
+    epsilon = 1e-9
+    processed = 0
+    total = max(1, width * height)
+    while queue:
+        level, y, x = heapq.heappop(queue)
+        processed += 1
+        for ox, oy, _distance in _NEIGHBORS:
+            nx, ny = x + ox, y + oy
+            if nx < 0 or nx >= width or ny < 0 or ny >= height or visited[ny][nx]:
+                continue
+            visited[ny][nx] = True
+            source = float(grid[ny][nx])
+            next_level = max(source, level + epsilon)
+            filled[ny][nx] = next_level
+            receiver[ny][nx] = y * width + x
+            heapq.heappush(queue, (next_level, ny, nx))
+        if processed % max(1, int(batch_cells)) == 0 or processed == total:
+            yield {
+                "stage": "drainage", "progress": min(1.0, processed / float(total)),
+                "message": "Priority-Flood drainage (%d/%d cells)" % (processed, total),
+            }
+    return filled, receiver
 
-    Closed depressions are routed to the boundary for flow accumulation; the
-    original heightfield is never raised. Runoff is split among lower filled
-    neighbors, producing tributaries rather than a single brittle D8 tree.
-    """
+
+def _multiple_flow_accumulation_steps(grid, filled, receiver, batch_cells=4096):
+    """Incremental memory-bounded MFD DAG traversal."""
+    height = len(grid)
+    width = len(grid[0]) if height else 0
+    count = width * height
+    accumulation = [1.0] * count
+    indegree = [0] * count
+
+    def targets_for(index):
+        x, y = index % width, index // width
+        current = filled[y][x]
+        lower = []
+        total_weight = 0.0
+        for ox, oy, distance in _NEIGHBORS:
+            nx, ny = x + ox, y + oy
+            if nx < 0 or nx >= width or ny < 0 or ny >= height:
+                continue
+            difference = current - filled[ny][nx]
+            if difference <= 0.0:
+                continue
+            weight = (difference / distance) ** 1.1
+            if weight > 0.0:
+                lower.append((ny * width + nx, weight))
+                total_weight += weight
+        if lower and total_weight > 0.0:
+            return [(target, weight / total_weight) for target, weight in lower]
+        parent = receiver[y][x]
+        return [(int(parent), 1.0)] if parent >= 0 else ()
+
+    batch_cells = max(1, int(batch_cells))
+    for index in range(count):
+        for target, _weight in targets_for(index):
+            indegree[target] += 1
+        if (index + 1) % batch_cells == 0 or index == count - 1:
+            yield {
+                "stage": "drainage", "progress": 0.5 * (index + 1) / float(count),
+                "message": "Building MFD receiver graph (%d/%d cells)" % (index + 1, count),
+            }
+
+    ready = [index for index, degree in enumerate(indegree) if degree == 0]
+    heapq.heapify(ready)
+    processed = 0
+    while ready:
+        index = heapq.heappop(ready)
+        processed += 1
+        amount = accumulation[index]
+        for target, weight in targets_for(index):
+            accumulation[target] += amount * weight
+            indegree[target] -= 1
+            if indegree[target] == 0:
+                heapq.heappush(ready, target)
+        if processed % batch_cells == 0 or processed == count:
+            yield {
+                "stage": "drainage", "progress": 0.5 + 0.5 * processed / float(count),
+                "message": "Accumulating drainage (%d/%d cells)" % (processed, count),
+            }
+    if processed != count:
+        raise RuntimeError("MFD drainage graph contains a cycle")
+    return [
+        [accumulation[y * width + x] for x in range(width)]
+        for y in range(height)
+    ]
+
+
+def _iter_cached_drainage_fields(grid):
+    """Yield drainage progress and cache the full-precision result."""
+    namespace = "priority-flood-mfd-v1"
+    cached = get_cached(namespace, grid)
+    if cached is not None:
+        yield {
+            "stage": "drainage", "progress": 1.0,
+            "message": "Reused cached Priority-Flood and MFD fields",
+        }
+        return cached
+    filled, receiver = yield from _priority_flood_steps(grid)
+    accumulation = yield from _multiple_flow_accumulation_steps(grid, filled, receiver)
+    result = (filled, receiver, accumulation)
+    store_cached(namespace, grid, result)
+    return result
+
+
+def iter_river_carving(grid, strength=0.035, threshold_ratio=0.002, bank_width=1.6):
+    """Yield progress while calculating and applying a deterministic MFD river field."""
     height = len(grid)
     width = len(grid[0]) if height else 0
     if width < 3 or height < 3 or strength <= 0:
@@ -136,11 +256,12 @@ def apply_river_carving(grid, strength=0.035, threshold_ratio=0.002, bank_width=
     strength = max(0.0, min(0.2, float(strength)))
     threshold_ratio = max(0.0001, min(0.1, float(threshold_ratio)))
     bank_width = max(0.25, min(8.0, float(bank_width)))
-    filled, receiver, accumulation = _cached_drainage_fields(grid)
+    filled, receiver, accumulation = yield from _iter_cached_drainage_fields(grid)
     count = width * height
     threshold = max(4.0, count * threshold_ratio)
     log_scale = max(1.0, math.log1p(count / threshold))
     carve = [[0.0] * width for _ in range(height)]
+    batch_rows = max(1, min(32, 262144 // max(1, width)))
     for y in range(height):
         for x in range(width):
             flow = accumulation[y][x]
@@ -148,8 +269,11 @@ def apply_river_carving(grid, strength=0.035, threshold_ratio=0.002, bank_width=
                 continue
             strength_factor = min(1.0, math.log1p(flow / threshold) / log_scale)
             carve[y][x] = strength * strength_factor
-    # A small bank response broadens only high-accumulation channels. It is
-    # computed from the untouched carve field so row order cannot affect output.
+        if (y + 1) % batch_rows == 0 or y == height - 1:
+            yield {
+                "stage": "drainage", "progress": 0.70 + 0.10 * (y + 1) / float(height),
+                "message": "Building river channel field (%d/%d rows)" % (y + 1, height),
+            }
     original = [list(row) for row in carve]
     for y in range(height):
         for x in range(width):
@@ -167,10 +291,32 @@ def apply_river_carving(grid, strength=0.035, threshold_ratio=0.002, bank_width=
                     distance = math.sqrt(ox * ox + oy * oy)
                     weight = math.exp(-distance / bank_width)
                     carve[ny][nx] = max(carve[ny][nx], amount * weight * 0.28)
+        if (y + 1) % batch_rows == 0 or y == height - 1:
+            yield {
+                "stage": "drainage", "progress": 0.80 + 0.10 * (y + 1) / float(height),
+                "message": "Broadening river banks (%d/%d rows)" % (y + 1, height),
+            }
     for y in range(height):
         for x in range(width):
             grid[y][x] = max(0.0, float(grid[y][x]) - carve[y][x])
+        if (y + 1) % batch_rows == 0 or y == height - 1:
+            yield {
+                "stage": "drainage", "progress": 0.90 + 0.10 * (y + 1) / float(height),
+                "message": "Applying river valleys (%d/%d rows)" % (y + 1, height),
+            }
     return grid
+
+
+def apply_river_carving(grid, strength=0.035, threshold_ratio=0.002, bank_width=1.6, progress=None):
+    """Synchronous compatibility wrapper around the cancellable river iterator."""
+    steps = iter_river_carving(grid, strength, threshold_ratio, bank_width)
+    while True:
+        try:
+            update = next(steps)
+        except StopIteration as completed:
+            return completed.value
+        if progress is not None:
+            progress(float(update["progress"]), str(update["message"]))
 
 
 
