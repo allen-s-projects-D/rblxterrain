@@ -71,7 +71,7 @@ Guide-based large landforms, connected road/river shaping, building pads and the
 
 ## World Designer and lake interactions
 
-The Lake Basin layer controls whether lake-type World Designer regions contribute basin shaping and whether the corresponding generated Blender lake water and island objects exist. Regional Elevation Masks applies the non-lake World Designer region stack. The region names used in layer masks are the Blender curve object names, not their display labels.
+The Lake Basin layer controls whether lake-type World Designer regions contribute basin shaping and whether the corresponding generated Blender lake water and island objects exist. Its Include/Exclude region mask also gates those lake water and island previews, so a masked-out basin does not leave a visible water object behind. Regional Elevation Masks applies the non-lake World Designer region stack. The region names used in layer masks are the Blender curve object names, not their display labels.
 
 Changing a World Designer region while the procedural stack exists triggers ordered stack regeneration, ensuring that layers evaluated after regional shaping are also reapplied. The operation still preserves the separate manual sculpt offsets and paint data.
 
