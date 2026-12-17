@@ -784,7 +784,7 @@ def carve_river_network(
                     removal = (
                         reach_depth * channel_factor
                         + reach_valley_depth * valley_factor
-                    ) / vertical
+                    )
                     if removal > 0.0:
                         grid[y][x] = float(grid[y][x]) - removal
                         changed.add((x, y))
@@ -942,9 +942,14 @@ def apply_coastal_shaping(
                 world_cy = (lattice_y + 0.5 + jitter_y) * island_spacing
                 cx = int(round((world_cx - origin_x) / sx))
                 cy = int(round((world_cy - origin_y) / sy))
-                if not (0 <= cx < columns and 0 <= cy < rows):
+                if not (
+                    -rx <= cx <= columns - 1 + rx
+                    and -ry <= cy <= rows - 1 + ry
+                ):
                     continue
-                base = float(grid[cy][cx])
+                sample_x = max(0, min(columns - 1, cx))
+                sample_y = max(0, min(rows - 1, cy))
+                base = float(grid[sample_y][sample_x])
                 if not sea-island_peak*1.25 <= base <= sea-1.0:
                     continue
                 islands.append((cx, cy))
