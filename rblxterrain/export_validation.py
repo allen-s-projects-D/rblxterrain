@@ -276,8 +276,8 @@ def _safe_package_path(root, relative_path):
     value = str(relative_path or "")
     if not value:
         raise ValueError("Package manifest contains an empty file path")
-    candidate = os.path.abspath(os.path.join(root, value))
-    root_abs = os.path.abspath(root)
+    root_abs = os.path.realpath(root)
+    candidate = os.path.realpath(os.path.join(root_abs, value))
     if os.path.commonpath((root_abs, candidate)) != root_abs:
         raise ValueError("Package manifest path escapes the export directory: " + value)
     return candidate
@@ -356,6 +356,9 @@ def audit_mesh_chunk_package(package_directory):
                 raise ValueError("manifest vertex/triangle counts do not match binary header: " + str(relative))
             if size != expected_size:
                 raise ValueError("binary byte length does not match its header: " + str(relative))
+            from .mesh_export import decode_mesh_binary
+            with open(path, "rb") as stream:
+                decode_mesh_binary(stream.read())
             if vertices < 3 or vertices > 30000 or triangles < 1 or triangles > maximum_triangles:
                 raise ValueError("mesh payload exceeds Studio vertex/triangle limits: " + str(relative))
             if relative in seen_files:
@@ -378,8 +381,8 @@ def audit_mesh_chunk_package(package_directory):
                 raise ValueError("referenced texture is missing: " + str(relative))
             size = os.path.getsize(path)
             expected = int(width) * int(height) * 4
-            if int(width) < 1 or int(height) < 1 or size != expected:
-                raise ValueError("RGBA dimensions do not match texture byte length: " + str(relative))
+            if int(width) < 1 or int(height) < 1 or int(width) > 256 or int(height) > 256 or size != expected:
+                raise ValueError("RGBA dimensions do not match texture byte length or exceed the 256-pixel texture limit: " + str(relative))
             if declared_bytes is not None and int(declared_bytes) != size:
                 raise ValueError("texture byte count does not match manifest: " + str(relative))
             if relative in seen_files:
@@ -501,6 +504,12 @@ def audit_export_package(output_dir, manifest=None):
     unexpected_entries = sorted(set(exported_names) - set(expected_names)) if expected_names else []
     if unexpected_entries:
         errors.append("Unexpected tile entries: " + ", ".join(unexpected_entries))
+    duplicate_selected = sorted({name for name in selected_names if selected_names.count(name) > 1})
+    if duplicate_selected:
+        errors.append("Duplicate selected tile names: " + ", ".join(duplicate_selected))
+    unexpectedly_exported = sorted(set(exported_names) - set(selected_names)) if selected_names else []
+    if unexpectedly_exported:
+        errors.append("Tile(s) were exported despite not being selected: " + ", ".join(unexpectedly_exported))
     intentionally_unselected = sorted(set(expected_names) - set(selected_names)) if selected_names else []
     unexpected_missing = sorted(set(missing_entries) - set(intentionally_unselected))
     if unexpected_missing:
