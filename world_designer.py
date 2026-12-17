@@ -12,7 +12,7 @@ from bpy_extras import view3d_utils
 
 from .rblxterrain.regions import (
     BIOME_IDS, apply_region_layers, combine_biome_overrides, polygon_bounds,
-    validate_polygon,
+    signed_distance_to_polygon, validate_polygon,
 )
 from .rblxterrain.biomes import build_biome_fields, paint_colors_from_material_grid
 from .rblxterrain.materials import load_palette
