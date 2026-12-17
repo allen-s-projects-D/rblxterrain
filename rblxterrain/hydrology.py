@@ -770,7 +770,10 @@ def carve_river_network(
     }
 
 
-def _coastal_distance_field(grid, sea_level_studs, spacing_x_studs, spacing_y_studs):
+def _coastal_distance_field(
+    grid, sea_level_studs, spacing_x_studs, spacing_y_studs,
+    boundary_is_shore=False,
+):
     """Distance from land samples to the nearest shoreline, restricted to land."""
     import heapq
     rows, columns = len(grid), len(grid[0]) if grid else 0
@@ -782,7 +785,11 @@ def _coastal_distance_field(grid, sea_level_studs, spacing_x_studs, spacing_y_st
         for x in range(columns):
             if float(grid[y][x]) <= sea:
                 continue
-            if any(
+            touches_boundary = (
+                bool(boundary_is_shore)
+                and (x == 0 or x == columns - 1 or y == 0 or y == rows - 1)
+            )
+            if touches_boundary or any(
                 0 <= x+ox < columns and 0 <= y+oy < rows
                 and float(grid[y+oy][x+ox]) <= sea
                 for ox, oy, _ in neighbors
@@ -813,6 +820,7 @@ def apply_coastal_shaping(
     cliff_band_width_studs=24.0, cliff_lip_height_studs=18.0,
     island_spacing_studs=900.0, island_radius_studs=72.0,
     island_peak_height_studs=28.0, island_seed=42, generate_islands=True,
+    origin_x_studs=0.0, origin_y_studs=0.0, boundary_is_shore=False,
 ):
     """Shape beaches, shallow tidal shelves, cliff lips and seeded offshore islets."""
     rows, columns = len(grid), len(grid[0]) if grid else 0
@@ -835,7 +843,13 @@ def apply_coastal_shaping(
     if min(beach_height, tidal_depth, cliff_lip, island_peak) < 0:
         raise ValueError("Coastal elevation values cannot be negative")
 
-    distances = _coastal_distance_field(grid, sea, sx, sy)
+    origin_x = float(origin_x_studs)
+    origin_y = float(origin_y_studs)
+    if not math.isfinite(origin_x) or not math.isfinite(origin_y):
+        raise ValueError("Coastal world origin must be finite")
+    distances = _coastal_distance_field(
+        grid, sea, sx, sy, boundary_is_shore=bool(boundary_is_shore)
+    )
     changed = set()
     for y in range(rows):
         for x in range(columns):
@@ -882,12 +896,16 @@ def apply_coastal_shaping(
 
     islands = []
     if generate_islands and island_spacing > 0.0 and island_radius > 0.0 and island_peak > 0.0:
-        cells_x = max(1, int(round(island_spacing/sx)))
-        cells_y = max(1, int(round(island_spacing/sy)))
         rx = max(1, int(math.ceil(island_radius/sx)))
         ry = max(1, int(math.ceil(island_radius/sy)))
-        for lattice_y in range(-1, math.ceil(rows/cells_y)+1):
-            for lattice_x in range(-1, math.ceil(columns/cells_x)+1):
+        world_max_x = origin_x + (columns - 1) * sx
+        world_max_y = origin_y + (rows - 1) * sy
+        first_lattice_x = math.floor(origin_x / island_spacing) - 1
+        last_lattice_x = math.ceil(world_max_x / island_spacing) + 1
+        first_lattice_y = math.floor(origin_y / island_spacing) - 1
+        last_lattice_y = math.ceil(world_max_y / island_spacing) + 1
+        for lattice_y in range(first_lattice_y, last_lattice_y + 1):
+            for lattice_x in range(first_lattice_x, last_lattice_x + 1):
                 token = (
                     lattice_x*73856093 ^ lattice_y*19349663 ^ int(island_seed)*83492791
                 ) & 0xFFFFFFFF
@@ -895,8 +913,10 @@ def apply_coastal_shaping(
                 token = (token*1274126177) & 0xFFFFFFFF
                 jitter_x = ((token & 0xFFFF)/65535.0 - 0.5)*0.5
                 jitter_y = (((token >> 16) & 0xFFFF)/65535.0 - 0.5)*0.5
-                cx = int(round((lattice_x+0.5+jitter_x)*cells_x))
-                cy = int(round((lattice_y+0.5+jitter_y)*cells_y))
+                world_cx = (lattice_x + 0.5 + jitter_x) * island_spacing
+                world_cy = (lattice_y + 0.5 + jitter_y) * island_spacing
+                cx = int(round((world_cx - origin_x) / sx))
+                cy = int(round((world_cy - origin_y) / sy))
                 if not (0 <= cx < columns and 0 <= cy < rows):
                     continue
                 base = float(grid[cy][cx])
