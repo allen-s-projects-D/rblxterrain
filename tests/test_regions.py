@@ -6,6 +6,7 @@ import unittest
 from rblxterrain.regions import (
     BIOME_IDS,
     apply_region_layers,
+    combine_biome_overrides,
     polygon_bounds,
     region_weight,
     signed_distance_to_polygon,
@@ -120,6 +121,20 @@ class RegionFieldTests(unittest.TestCase):
         self.assertEqual(int(result["biome_ids"][4][4]), BIOME_IDS["ALPINE"])
         self.assertEqual(int(result["biome_ids"][0][0]), 0)
         self.assertGreater(float(result["biome_strengths"][4][4]), 0.99)
+
+    def test_manual_biome_paint_overrides_full_strength_region(self):
+        region_fields = self._apply(
+            flat_grid(), [make_region(biome="ALPINE")]
+        )
+        manual_ids = [[0 for _ in range(9)] for _ in range(9)]
+        manual_strengths = [[0.0 for _ in range(9)] for _ in range(9)]
+        manual_ids[4][4] = BIOME_IDS["GRASSLAND"]
+        manual_strengths[4][4] = 0.35
+        ids, strengths = combine_biome_overrides(
+            region_fields, manual_ids, manual_strengths
+        )
+        self.assertEqual(int(ids[4][4]), BIOME_IDS["GRASSLAND"])
+        self.assertAlmostEqual(float(strengths[4][4]), 0.35)
 
     def test_region_climate_bias_is_returned(self):
         result = self._apply(
