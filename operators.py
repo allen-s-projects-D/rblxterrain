@@ -126,7 +126,8 @@ def _update_export_preview_tile(self, context):
         return
     obj = bpy.data.objects.get("RBLX_ExportPreview_" + str(self.tile_name))
     if obj is not None:
-        obj.hide_set(not bool(self.include))
+        obj.hide_set(False)
+        obj.color = (0.15, 0.65, 0.95, 1.0) if self.include else (0.32, 0.32, 0.32, 1.0)
 
 
 class RBLX_PG_ExportTile(bpy.types.PropertyGroup):
@@ -1779,7 +1780,7 @@ class RBLX_OT_preview_roblox_export(bpy.types.Operator):
                 obj.hide_render = True
                 obj["rblxterrain_export_preview_tile"] = tile["name"]
                 obj.color = (0.15, 0.65, 0.95, 1.0) if item.include else (0.32, 0.32, 0.32, 1.0)
-                obj.hide_set(not item.include)
+                obj.hide_set(False)
 
             settings.export_preview_ready = True
             settings.export_preview_signature = _roblox_export_preview_signature(settings)
