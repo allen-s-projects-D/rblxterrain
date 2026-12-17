@@ -48,6 +48,7 @@ class RBLX_PG_LandformGuide(bpy.types.PropertyGroup):
     crater_radius: FloatProperty(name="Crater Radius (ratio)", default=0.24, min=0.05, max=0.65)
     crater_depth_studs: FloatProperty(name="Crater Depth", default=42.0, min=0.0, max=1024.0)
     moraine_height_studs: FloatProperty(name="Moraine Height", default=18.0, min=0.0, max=512.0)
+    ice_field_height_studs: FloatProperty(name="Ice-field Height", default=72.0, min=0.0, max=1024.0)
     barrier_gap_spacing_studs: FloatProperty(name="Pass Spacing (0 = continuous)", default=0.0, min=0.0, max=8192.0)
     barrier_gap_width_studs: FloatProperty(name="Pass Width", default=24.0, min=0.0, max=1024.0)
     lava_channels: IntProperty(name="Lava Channels", default=5, min=0, max=16)
@@ -162,6 +163,7 @@ def _guide_parameters(props):
         "crater_radius": props.crater_radius,
         "crater_depth_studs": props.crater_depth_studs,
         "moraine_height_studs": props.moraine_height_studs,
+        "ice_field_height_studs": props.ice_field_height_studs,
         "barrier_gap_spacing_studs": props.barrier_gap_spacing_studs,
         "barrier_gap_width_studs": props.barrier_gap_width_studs,
         "lava_channels": props.lava_channels,
