@@ -360,7 +360,10 @@ def _lake_island_geometry(region_object, polygon, surface_z):
                 ))
         outer_start = base + 1 + (len(ring_scales) - 1) * segments
         bottom_center = len(vertices)
-        vertices.append((center_x, center_y, surface_z - 4.0))
+        vertices.append((
+            center_x, center_y,
+            surface_z - max(4.0, height * 0.45),
+        ))
         for segment in range(segments):
             next_segment = (segment + 1) % segments
             faces.append((bottom_center, outer_start + next_segment, outer_start + segment))
