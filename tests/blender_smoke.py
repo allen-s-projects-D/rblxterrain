@@ -329,6 +329,31 @@ try:
     east_after_landform = east.data.vertices[east_probe].co.z
     assert abs(source_after_landform - east_after_landform) < 1e-5
     assert abs(source_after_landform - source_before_landform) > 0.5
+
+    # Guide-owned layers survive chunk creation and subsequent regeneration.
+    bpy.ops.object.select_all(action="DESELECT")
+    source.select_set(True)
+    bpy.context.view_layer.objects.active = source
+    result = bpy.ops.rblx_terrain.chunk_mesh()
+    assert "FINISHED" in result, result
+    chunk_collection = bpy.data.collections.get(source.name + "_RobloxChunks")
+    assert chunk_collection is not None and len(chunk_collection.objects) > 0
+    assert all(
+        chunk.data.attributes.get(landform_attribute) is not None
+        for chunk in chunk_collection.objects
+        if chunk.type == "MESH"
+    )
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    assert source.data.attributes.get(landform_attribute) is not None
+    assert abs(source.data.vertices[source_probe].co.z - source_after_landform) < 1e-5
+    source.select_set(True)
+    east.select_set(True)
+    landform_guide.select_set(True)
+    bpy.context.view_layer.objects.active = landform_guide
+    result = bpy.ops.rblx_terrain.update_landform_from_guide()
+    assert "FINISHED" in result, result
+    assert abs(source.data.vertices[source_probe].co.z - source_after_landform) < 1e-5
     result = bpy.ops.rblx_terrain.update_landform_from_guide()
     assert "FINISHED" in result, result
     assert abs(source.data.vertices[source_probe].co.z - source_after_landform) < 1e-5
