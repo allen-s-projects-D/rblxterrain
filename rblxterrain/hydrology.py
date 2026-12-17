@@ -531,7 +531,7 @@ def analyze_watersheds(grid):
             indegree[target] += 1
     ready = [index for index, degree in enumerate(indegree) if degree == 0]
     heapq.heapify(ready)
-    order = []
+    processed = 0
     accumulation = [1.0] * count
     mfd_accumulation = _multiple_flow_accumulation(elevations, filled, flood_receiver)
     stream_order = [1] * count
@@ -539,7 +539,7 @@ def analyze_watersheds(grid):
     maximum_upstream_count = [0] * count
     while ready:
         index = heapq.heappop(ready)
-        order.append(index)
+        processed += 1
         if maximum_upstream_order[index] > 0:
             stream_order[index] = maximum_upstream_order[index] + (
                 1 if maximum_upstream_count[index] >= 2 else 0
@@ -602,7 +602,7 @@ def analyze_watersheds(grid):
         "receivers": receivers, "flow_directions": directions,
         "accumulation": accumulation_grid, "mfd_accumulation": mfd_grid,
         "stream_order": stream_order_grid, "basin_ids": basin_ids,
-        "outlets": outlets, "basin_count": len(outlets), "order": order,
+        "outlets": outlets, "basin_count": len(outlets),
     }
 
 
