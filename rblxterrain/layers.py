@@ -19,7 +19,7 @@ LAYER_TYPES = {
     "BIOME_DISTRIBUTION": {"label": "Biome Distribution", "category": "BIOME"},
 }
 
-BLEND_MODES = {"ADD", "MIX", "MAX", "MIN", "SUBTRACT"}
+BLEND_MODES = {"MIX", "MAX", "MIN", "SUBTRACT"}
 MASK_MODES = {"NONE", "INCLUDE", "EXCLUDE"}
 
 DEFAULT_LAYER_STACK = (
@@ -127,7 +127,7 @@ def blend_heightfields(base_grid, candidate_grid, opacity=1.0, blend_mode="MIX",
                 raise ValueError("Layer mask values must be finite and between zero and one")
             weight *= mask
         delta = candidate - base
-        if mode in ("ADD", "MIX"):
+        if mode == "MIX":
             output = base + delta * weight
         elif mode == "MAX":
             output = base + np.maximum(delta, 0.0) * weight
