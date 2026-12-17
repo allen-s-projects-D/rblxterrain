@@ -445,6 +445,11 @@ _REGION_PROPERTY_ALIASES = {
     "feature_type": ("regional feature", "mountain range", "lake", "swamp", "forest", "plateau", "coastline"),
     "lake_level_offset_studs": ("lake level", "water level", "water surface height"),
     "lake_depth_studs": ("lake depth", "basin depth"),
+    "lake_outlet_enabled": ("lake outlet", "generate outlet", "spillway", "downstream connection"),
+    "lake_shoreline_inset_studs": ("shoreline inset", "shoreline", "shore", "lake edge"),
+    "lake_island_count": ("lake islands", "number of islands", "island count"),
+    "lake_island_radius_studs": ("lake island radius", "island size", "island width"),
+    "lake_island_height_studs": ("lake island height", "island elevation", "island relief"),
     "feature_elevation_studs": ("plateau elevation", "plateau height", "plateau top"),
     "flatten_strength": ("flatten strength", "basin flatness", "plateau flatness"),
     "priority": ("region priority", "overlap priority", "layer order"),
@@ -468,8 +473,11 @@ def _matching_region_properties(region_settings, query):
     for identifier in (
         "enabled", "feature_type", "region_profile", "climate_profile", "biome",
         "priority", "elevation_offset_studs", "transition_distance_studs",
-        "lake_level_offset_studs", "lake_depth_studs", "feature_elevation_studs",
-        "flatten_strength", "noise_amplitude_studs", "noise_frequency",
+        "lake_level_offset_studs", "lake_depth_studs", "lake_outlet_enabled",
+        "lake_shoreline_inset_studs", "lake_island_count",
+        "lake_island_radius_studs", "lake_island_height_studs",
+        "feature_elevation_studs", "flatten_strength",
+        "noise_amplitude_studs", "noise_frequency",
         "macro_relief", "hill_relief", "mountain_relief", "ridge_frequency",
         "range_direction", "ridge_sharpness", "valley_strength", "seed_offset",
     ):
@@ -551,7 +559,10 @@ def _draw_world_designer(layout, context, query=None, actions=None):
         ]
         if region_settings.feature_type == "LAKE":
             properties.extend((
-                "lake_level_offset_studs", "lake_depth_studs", "flatten_strength",
+                "lake_level_offset_studs", "lake_depth_studs",
+                "lake_outlet_enabled", "lake_shoreline_inset_studs",
+                "lake_island_count", "lake_island_radius_studs",
+                "lake_island_height_studs", "flatten_strength",
             ))
         elif region_settings.feature_type == "PLATEAU":
             properties.extend(("feature_elevation_studs", "flatten_strength"))
