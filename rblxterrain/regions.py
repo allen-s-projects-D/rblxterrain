@@ -323,7 +323,8 @@ def apply_region_layers(
                 noise = _profile_noise_numpy(
                     x_norm, np.full(len(xs), y_norm, dtype=np.float64), region, seed, np
                 )
-                result[row, x0:x1] += mask*(
+                base_values = source[row, x0:x1]
+                target_values = base_values + (
                     region["elevation_offset"]+noise*region["noise_amplitude"]
                 )/vertical_range
                 if region["feature_type"] in ("LAKE", "PLATEAU"):
@@ -331,12 +332,16 @@ def apply_region_layers(
                         target_elevation = region["lake_level_offset"] - region["lake_depth"]
                     else:
                         target_elevation = region["feature_elevation"]
-                    flatten = mask * region["flatten_strength"]
+                    flatten = region["flatten_strength"]
                     target_normalized = target_elevation / vertical_range
-                    result[row, x0:x1] = (
-                        result[row, x0:x1] * (1.0-flatten)
+                    target_values = (
+                        target_values * (1.0-flatten)
                         + target_normalized * flatten
                     )
+                result[row, x0:x1] = (
+                    result[row, x0:x1] * (1.0-mask)
+                    + target_values * mask
+                )
                 temperature_bias[row, x0:x1] = (
                     temperature_bias[row, x0:x1]*(1.0-mask)+temperature_delta*mask
                 )
@@ -345,7 +350,9 @@ def apply_region_layers(
                 )
                 if region["biome"] != "AUTO":
                     strength = biome_strengths[row, x0:x1]
-                    wins = mask >= strength
+                    # Regions are applied in ascending priority order;
+                    # the later/higher-priority region owns its active core.
+                    wins = mask >= 0.5
                     biome_ids[row, x0:x1] = np.where(
                         wins, BIOME_IDS[region["biome"]], biome_ids[row, x0:x1]
                     )
@@ -383,7 +390,7 @@ def apply_region_layers(
                     if mask <= 0:
                         continue
                     noise = _profile_noise_scalar(world_x/(world_span*0.5), y_norm, region, seed)
-                    result[row][column] += mask*(
+                    target_value = float(height_grid[row][column]) + (
                         region["elevation_offset"]+noise*region["noise_amplitude"]
                     )/vertical_range
                     if region["feature_type"] in ("LAKE", "PLATEAU"):
@@ -392,18 +399,22 @@ def apply_region_layers(
                             if region["feature_type"] == "LAKE"
                             else region["feature_elevation"]
                         )
-                        flatten = mask * region["flatten_strength"]
-                        result[row][column] = (
-                            result[row][column] * (1.0-flatten)
+                        flatten = region["flatten_strength"]
+                        target_value = (
+                            target_value * (1.0-flatten)
                             + (target_elevation/vertical_range) * flatten
                         )
+                    result[row][column] = (
+                        result[row][column] * (1.0-mask)
+                        + target_value * mask
+                    )
                     temperature_bias[row][column] = (
                         temperature_bias[row][column]*(1.0-mask)+temperature_delta*mask
                     )
                     moisture_bias[row][column] = (
                         moisture_bias[row][column]*(1.0-mask)+moisture_delta*mask
                     )
-                    if region["biome"] != "AUTO" and mask >= biome_strengths[row][column]:
+                    if region["biome"] != "AUTO" and mask >= 0.5:
                         biome_ids[row][column] = BIOME_IDS[region["biome"]]
                         biome_strengths[row][column] = mask
         return {
