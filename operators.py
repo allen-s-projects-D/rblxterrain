@@ -1415,6 +1415,34 @@ class RBLX_OT_generate(bpy.types.Operator):
             self.report({"INFO"}, "Generated %s x %s terrain grid" % (n,n))
         return {"FINISHED"}
 
+class RBLX_OT_estimate_generation(bpy.types.Operator):
+    bl_idname = "rblx_terrain.estimate_generation"
+    bl_label = "Estimate Generation Memory"
+    bl_description = "Estimate peak RAM and effective terrain resolution before generation"
+
+    def execute(self, context):
+        settings = context.scene.rblx_terrain
+        resolution = _resolved_generation_resolution(settings)
+        try:
+            import numpy  # noqa: F401
+            numpy_available = True
+        except ImportError:
+            numpy_available = False
+        estimate = estimate_generation_memory(
+            resolution, resolution, numpy_available=numpy_available
+        )
+        self.report(
+            {"INFO"},
+            "%d × %d (%s) | estimated peak %.0f MiB | limit %d MiB"
+            % (
+                resolution, resolution, settings.resolution_mode,
+                estimate["estimated_peak_mb"], settings.generation_memory_limit_mb,
+            ),
+        )
+        print("RBLX Terrain generation memory estimate:", estimate)
+        return {"FINISHED"}
+
+
 class RBLX_OT_export_heightmap(bpy.types.Operator):
     bl_idname = "rblx_terrain.export_heightmap"
     bl_label = "Export 16-bit Heightmap"
@@ -2406,4 +2434,4 @@ class RBLX_OT_preflight(bpy.types.Operator):
 from .preview_ops import CLASSES as PREVIEW_CLASSES
 from .shaping_ops import CLASSES as SHAPING_CLASSES
 
-CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight, RBLX_OT_add_manual_cave_graph, RBLX_OT_add_manual_cave_chamber, RBLX_OT_paint_biome_transition) + PREVIEW_CLASSES + SHAPING_CLASSES
+CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_estimate_generation, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight, RBLX_OT_add_manual_cave_graph, RBLX_OT_add_manual_cave_chamber, RBLX_OT_paint_biome_transition) + PREVIEW_CLASSES + SHAPING_CLASSES
