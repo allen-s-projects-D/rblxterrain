@@ -458,6 +458,7 @@ try:
     )
     assert "FINISHED" in result, result
     lake_region = bpy.context.view_layer.objects.active
+    lake_region_name = lake_region_name
     lake_region.rblx_world_region.feature_type = "LAKE"
     lake_region.rblx_world_region.lake_level_offset_studs = 20.0
     lake_region.rblx_world_region.lake_depth_studs = 30.0
@@ -471,13 +472,13 @@ try:
     lake_region.rblx_world_region.transition_distance_studs = 8.0
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
-    water_surface = bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name)
+    water_surface = bpy.data.objects.get("RBLX_WaterSurface_" + lake_region_name)
     assert water_surface is not None and water_surface.type == "MESH"
     assert len(water_surface.data.polygons) >= 2
     assert abs(float(water_surface.data.vertices[0].co.z) - 20.0) < 1e-5
     assert len(water_surface.data.vertices) >= 8
     assert len(water_surface.data.polygons) == 3 * (len(water_surface.data.vertices) // 2) - 4
-    lake_islands = bpy.data.objects.get("RBLX_LakeIslands_" + lake_region.name)
+    lake_islands = bpy.data.objects.get("RBLX_LakeIslands_" + lake_region_name)
     assert lake_islands is not None and len(lake_islands.data.polygons) > 0
     lake_edge_counts = {}
     for polygon_face in water_surface.data.polygons:
@@ -493,25 +494,25 @@ try:
         layer for layer in settings.layers if layer.kind == "LAKE_BASIN"
     )
     lake_layer.mask_mode = "EXCLUDE"
-    lake_layer.mask_regions = lake_region.name
+    lake_layer.mask_regions = lake_region_name
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
-    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name) is None
-    assert bpy.data.objects.get("RBLX_LakeIslands_" + lake_region.name) is None
+    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region_name) is None
+    assert bpy.data.objects.get("RBLX_LakeIslands_" + lake_region_name) is None
     lake_layer.mask_mode = "NONE"
     lake_layer.mask_regions = ""
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
-    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name) is not None
+    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region_name) is not None
     lake_layer.enabled = False
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
-    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name) is None
-    assert bpy.data.objects.get("RBLX_LakeIslands_" + lake_region.name) is None
+    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region_name) is None
+    assert bpy.data.objects.get("RBLX_LakeIslands_" + lake_region_name) is None
     lake_layer.enabled = True
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
-    water_surface = bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name)
+    water_surface = bpy.data.objects.get("RBLX_WaterSurface_" + lake_region_name)
     assert water_surface is not None
 
     obj = bpy.data.objects.get("RBLX_Terrain")
@@ -523,8 +524,8 @@ try:
     bpy.context.view_layer.objects.active = lake_region
     result = bpy.ops.rblx_terrain.delete_world_region()
     assert "FINISHED" in result, result
-    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name) is None
-    assert bpy.data.objects.get("RBLX_LakeIslands_" + lake_region.name) is None
+    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region_name) is None
+    assert bpy.data.objects.get("RBLX_LakeIslands_" + lake_region_name) is None
 
     # Export capture must read the same edit field used by regeneration.
     operator_module = importlib.import_module("rblx_terrain_studio.operators")
