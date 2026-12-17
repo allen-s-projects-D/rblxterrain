@@ -56,8 +56,7 @@ class RobloxExportTests(unittest.TestCase):
         grid = np.asarray([[0.0, 0.5], [0.75, 1.0]], dtype=np.float64)
         with tempfile.TemporaryDirectory() as directory:
             raw_path = os.path.join(directory, "Height.raw16")
-            with open(raw_path, "wb") as stream:
-                write_heightmap_raw16(stream.name, grid, minimum=0.0, maximum=1.0)
+            write_heightmap_raw16(raw_path, grid, minimum=0.0, maximum=1.0)
             with open(raw_path, "rb") as stream:
                 raw = stream.read()
             self.assertEqual(len(raw), 8)
