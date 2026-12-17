@@ -446,7 +446,9 @@ def _close_partition_boundary(field):
         field[:, -1, :] = np.minimum(field[:, -1, :], epsilon)
         field[:, :, 0] = np.minimum(field[:, :, 0], epsilon)
         field[:, :, -1] = np.minimum(field[:, :, -1], epsilon)
-        field[field == 0.0] = epsilon
+        # Internal zero samples lie on the solid surface and are treated
+        # as inside. Only the outermost crop faces are outside/capped above.
+        field[field == 0.0] = -epsilon
         return field
     for iz in range(nz):
         for ix in range(nx):
@@ -463,7 +465,7 @@ def _close_partition_boundary(field):
         for iz in range(nz):
             for ix in range(nx):
                 if float(field[iy][iz][ix]) == 0.0:
-                    field[iy][iz][ix] = epsilon
+                    field[iy][iz][ix] = -epsilon
     return field
 
 

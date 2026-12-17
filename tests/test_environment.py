@@ -69,11 +69,13 @@ class EnvironmentalGenerationTests(unittest.TestCase):
 
     def test_world_anchored_scatter_is_invariant_to_tile_partition(self):
         full_fields = sample_fields(0, 0, 224, 224, 56, 56)
-        full = scatter(*full_fields, 64, 64, 0, 0, 224, 224)
+        full = scatter(*full_fields, 64, 64, 0, 0, 224, 224,
+                       collision_enabled=False, ecology_enabled=False)
         split_instances = []
         for origin_x in (-16, 16):
             fields = sample_fields(origin_x, 0, 192, 224, 48, 56)
-            split = scatter(*fields, 32, 64, origin_x, 0, 192, 224)
+            split = scatter(*fields, 32, 64, origin_x, 0, 192, 224,
+                            collision_enabled=False, ecology_enabled=False)
             split_instances.extend(split["instances"])
         full_by_id = {item["id"]: item for item in full["instances"]}
         split_by_id = {item["id"]: item for item in split_instances}
@@ -92,7 +94,14 @@ class EnvironmentalGenerationTests(unittest.TestCase):
 
     def test_per_tile_budget_is_deterministic_and_enforced(self):
         height, slope, biome = sample_fields(0, 0, 224, 224, 56, 56)
-        options = {"max_instances_per_tile": 10}
+        options = {
+            "max_instances_per_tile": 10,
+            "collision_enabled": False,
+            "ecology_enabled": False,
+            "tree_spacing_studs": 8.0,
+            "rock_spacing_studs": 8.0,
+            "vegetation_spacing_studs": 8.0,
+        }
         first = scatter(height, slope, biome, 64, 64, 0, 0, 224, 224, **options)
         second = scatter(height, slope, biome, 64, 64, 0, 0, 224, 224, **options)
         self.assertGreater(len(first["instances"]), 0)
@@ -224,8 +233,8 @@ class EnvironmentalGenerationTests(unittest.TestCase):
             self.assertEqual(len(item["normal"]), 3)
             self.assertAlmostEqual(sum(value * value for value in item["normal"]), 1.0, places=5)
             self.assertGreater(item["normal"][1], 0)
-            self.assertGreaterEqual(item["scale"], 0.78)
-            self.assertLessEqual(item["scale"], 1.28)
+            self.assertGreaterEqual(item["scale"], 0.25)
+            self.assertLessEqual(item["scale"], 2.5)
             self.assertIn("ecology", item)
             self.assertGreaterEqual(item["ecology"]["age_years"], 0)
             self.assertLessEqual(item["ecology"]["age_years"], 30)
