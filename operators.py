@@ -1099,37 +1099,68 @@ class RBLX_OT_generate(bpy.types.Operator):
         if manual_ids is None:
             manual_ids = [[0 for _ in range(n)] for _ in range(n)]
             manual_strengths = [[0.0 for _ in range(n)] for _ in range(n)]
-        biome_enabled = any(
-            layer.enabled and layer.kind == "BIOME_DISTRIBUTION"
-            and layer.layer_id in applied_layer_ids
-            for layer in s.layers
+        layer_specs = serialize_layer_stack(s)
+        biome_layer = next(
+            (item for item in layer_specs if item["kind"] == "BIOME_DISTRIBUTION"),
+            None,
         )
-        biome_region_fields = region_fields
-        if not biome_enabled:
-            # Without the Biome Distribution layer, retain a neutral grassland
-            # baseline while keeping explicit regional and artist-painted IDs.
-            biome_region_fields = {
-                "biome_ids": [[BIOME_IDS["GRASSLAND"] for _ in range(n)] for _ in range(n)],
-                "biome_strengths": [[1.0 for _ in range(n)] for _ in range(n)],
-                "temperature_bias": [[0.0 for _ in range(n)] for _ in range(n)],
-                "moisture_bias": [[0.0 for _ in range(n)] for _ in range(n)],
-            }
-            # Region layer assignments still apply over the neutral baseline.
+        biome_enabled = bool(
+            biome_layer and biome_layer["enabled"]
+            and biome_layer["layer_id"] in applied_layer_ids
+        )
+        biome_opacity = float(biome_layer["opacity"]) if biome_enabled else 0.0
+        biome_mask = None
+        if biome_layer is not None and biome_layer["mask_mode"] != "NONE":
+            biome_mask = build_region_mask_grid(
+                n, n, region_specs,
+                width=s.width, depth=s.depth,
+                origin_x=s.origin_x, origin_y=s.origin_y,
+                mask_mode=biome_layer["mask_mode"],
+                mask_regions=biome_layer["mask_regions"],
+            )
+        # Opacity blends automatic biome classification against a grassland
+        # baseline. Region-authored biome assignments and manual paint remain
+        # explicit overlays and are applied after this baseline.
+        biome_region_fields = {
+            "biome_ids": [[BIOME_IDS["GRASSLAND"] for _ in range(n)] for _ in range(n)],
+            "biome_strengths": [[1.0 - biome_opacity for _ in range(n)] for _ in range(n)],
+            "temperature_bias": [
+                [float(region_fields["temperature_bias"][z][x]) * biome_opacity for x in range(n)]
+                for z in range(n)
+            ],
+            "moisture_bias": [
+                [float(region_fields["moisture_bias"][z][x]) * biome_opacity for x in range(n)]
+                for z in range(n)
+            ],
+        }
+        if biome_mask is not None:
             for z in range(n):
                 for x in range(n):
-                    if region_fields["biome_strengths"][z][x] > 0.0:
-                        biome_region_fields["biome_ids"][z][x] = region_fields["biome_ids"][z][x]
-                        biome_region_fields["biome_strengths"][z][x] = region_fields["biome_strengths"][z][x]
+                    if biome_mask[z][x] < 0.5:
+                        biome_region_fields["biome_strengths"][z][x] = 1.0
+        for z in range(n):
+            for x in range(n):
+                if region_fields["biome_strengths"][z][x] > 0.0:
+                    biome_region_fields["biome_ids"][z][x] = region_fields["biome_ids"][z][x]
+                    biome_region_fields["biome_strengths"][z][x] = region_fields["biome_strengths"][z][x]
         combined_ids, combined_strengths = combine_biome_overrides(
             biome_region_fields, manual_ids, manual_strengths
         )
+        biome_temperature_offset = (
+            s.biome_temperature_offset if biome_layer is None or biome_layer["use_scene_settings"]
+            else float(biome_layer["temperature_offset"])
+        ) * biome_opacity
+        biome_moisture_offset = (
+            s.biome_moisture_offset if biome_layer is None or biome_layer["use_scene_settings"]
+            else float(biome_layer["moisture_offset"])
+        ) * biome_opacity
         biome_fields = build_biome_fields(
             grid, slope_grid, seed=s.seed, world_span=s.world_span,
             origin_x=s.origin_x, origin_z=s.origin_y,
             width_studs=s.width, depth_studs=s.depth,
             climate_profile=s.biome,
-            temperature_offset=s.biome_temperature_offset,
-            moisture_offset=s.biome_moisture_offset,
+            temperature_offset=biome_temperature_offset,
+            moisture_offset=biome_moisture_offset,
             palette=palette,
             biome_override_grid=combined_ids,
             biome_override_strength_grid=combined_strengths,
