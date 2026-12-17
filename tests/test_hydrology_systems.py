@@ -4,11 +4,18 @@
 import unittest
 
 from rblxterrain.hydrology import (
+    STUDS_TO_METERS,
     analyze_watersheds,
     apply_coastal_shaping,
     carve_river_network,
     extract_river_network,
+    simulate_2d_surface_hydrology,
     trace_downstream,
+)
+from rblxterrain.water_geometry import (
+    build_river_water_volume,
+    build_surface_water_mesh,
+    build_waterfall_volume,
 )
 
 
@@ -107,6 +114,74 @@ class RiverValleyTests(unittest.TestCase):
         self.assertLess(grid[12][12], 100.0)
         self.assertLess(grid[10][12], 100.0)
         self.assertEqual(grid[0][0], 100.0)
+
+
+class WaterSurfaceTests(unittest.TestCase):
+    def test_runoff_solver_can_return_water_depth_and_surface_fields(self):
+        grid = [[20.0 for _ in range(5)] for _ in range(5)]
+        stats = simulate_2d_surface_hydrology(
+            grid, 4.0, 4.0, rainfall_mm_per_hour=25.0,
+            infiltration_mm_per_hour=0.0, duration_seconds=3600.0,
+            time_step_seconds=60.0, open_boundary=False,
+            erosion_rate_mm_per_hour=0.0, deposition_rate_mm_per_hour=0.0,
+            return_water_grid=True,
+        )
+        depths = stats["water_depth_grid_m"]
+        surfaces = stats["water_surface_grid_studs"]
+        self.assertEqual(len(depths), 5)
+        self.assertEqual(len(depths[0]), 5)
+        self.assertAlmostEqual(depths[2][2], 0.025, places=6)
+        self.assertAlmostEqual(
+            surfaces[2][2] - grid[2][2],
+            depths[2][2] / STUDS_TO_METERS,
+            places=6,
+        )
+
+    def test_surface_water_mesh_joins_only_contiguous_wet_samples(self):
+        surfaces = [
+            [2.0, 2.0, 2.0],
+            [2.0, 2.0, 2.0],
+            [2.0, 2.0, 2.0],
+        ]
+        depths = [
+            [0.01, 0.01, 0.01],
+            [0.01, 0.0, 0.01],
+            [0.01, 0.01, 0.01],
+        ]
+        mesh = build_surface_water_mesh(
+            surfaces, depths, 0.0, 0.0, 4.0, 4.0,
+        )
+        self.assertEqual(mesh["wet_sample_count"], 8)
+        self.assertEqual(mesh["wet_cell_count"], 0)
+        self.assertEqual(mesh["triangles"], [])
+
+    def test_river_water_volume_is_closed_and_tracks_varying_depth(self):
+        mesh = build_river_water_volume(
+            [(0, 0, 4, 2.0), (4, 0, 3, 2.5), (8, 2, 1, 3.0)],
+            2.0,
+        )
+        edge_counts = {}
+        for triangle in mesh["triangles"]:
+            for a, b in zip(triangle, triangle[1:] + triangle[:1]):
+                edge = tuple(sorted((a, b)))
+                edge_counts[edge] = edge_counts.get(edge, 0) + 1
+        self.assertTrue(edge_counts)
+        self.assertTrue(all(count == 2 for count in edge_counts.values()))
+        self.assertGreater(max(v[2] for v in mesh["vertices"]), 4.0)
+
+    def test_waterfall_volume_is_closed_and_requires_minimum_drop(self):
+        mesh = build_waterfall_volume(
+            (0, 0, 20), (4, 0, 5), 3.0,
+            minimum_drop_studs=8.0,
+        )
+        edge_counts = {}
+        for triangle in mesh["triangles"]:
+            for a, b in zip(triangle, triangle[1:] + triangle[:1]):
+                edge = tuple(sorted((a, b)))
+                edge_counts[edge] = edge_counts.get(edge, 0) + 1
+        self.assertTrue(all(count == 2 for count in edge_counts.values()))
+        with self.assertRaises(ValueError):
+            build_waterfall_volume((0, 0, 5), (4, 0, 4), 3.0, minimum_drop_studs=2.0)
 
 
 class CoastalShapingTests(unittest.TestCase):
