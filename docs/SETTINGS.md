@@ -136,7 +136,8 @@ The **Advanced Landform Sculpting** sidebar section creates editable guide curve
 | Ice-field Height | 72 studs | Raised accumulation-zone relief near the glacier guide head. |
 | Pass Spacing | 0 studs | Barrier gap interval; zero creates a continuous barrier. |
 | Pass Width | 24 studs | Width of generated barrier passes/gaps. |
-| Lava Channels | 5 | Number of deterministic radial volcano channels (0–16). |
+| Lava Channels | 5 | Number of deterministic radial volcanic flow lobes and adjacent channels (0–16). |
+| Lava Field Relief | 12 studs | Height of the lobed terrain flow fields flanking each volcanic channel. |
 | Seed Offset | 0 | Per-guide deterministic variation added to the terrain seed. |
 
 Open splines are used by ridge, valley, cliff, glacier and barrier generators. Massif, plateau and volcano use closed polygon curves. Guide control points are editable in Blender; for area generators, the closed curve defines the footprint. The guide's stored feature layer can be updated or removed independently of other landform guides and manual edits. Select all previously affected tiles when doing either operation.
