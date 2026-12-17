@@ -95,7 +95,7 @@ def validate_layer_stack(layers):
 def blend_heightfields(base_grid, candidate_grid, opacity=1.0, blend_mode="MIX", mask_grid=None):
     """Blend a candidate procedural result into the accumulated elevation field.
 
-    MIX/ADD apply the candidate layer's signed elevation delta. MAX and MIN only
+    MIX interpolates the candidate layer's signed elevation delta. MAX and MIN only
     move toward the candidate where it raises or lowers the accumulated field.
     SUBTRACT removes the absolute candidate delta. A spatial mask multiplies
     layer opacity sample-by-sample.
@@ -151,7 +151,7 @@ def blend_heightfields(base_grid, candidate_grid, opacity=1.0, blend_mode="MIX",
                     raise ValueError("Layer mask values must be between zero and one")
                 weight = opacity * mask
                 delta = candidate - base
-                if mode in ("ADD", "MIX"):
+                if mode == "MIX":
                     value = base + delta * weight
                 elif mode == "MAX":
                     value = base + max(0.0, delta) * weight
