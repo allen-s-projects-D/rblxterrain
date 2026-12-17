@@ -90,7 +90,7 @@ After installation, open the 3D Viewport, press **N**, and select **RBLX Terrain
 
 ## World Designer
 
-Generate the base terrain once, then use the **World Designer** sidebar section to add editable Poly, Bezier or freehand region boundaries. Regions can define mountain ranges, lakes, swamps, forests, plateaus and coastlines, each with its own relief, climate, biome, priority, elevation offset, blend distance and noise settings. Update or remove a selected region without rerunning the base terrain noise or erosion simulation. See [docs/WORLD_DESIGNER.md](docs/WORLD_DESIGNER.md) for the complete workflow and current export limitations.
+Generate the base terrain once, then use the **World Designer** sidebar section to add editable Poly, Bezier or freehand region boundaries. Regions can define mountain ranges, lakes, swamps, forests, plateaus and coastlines, each with its own relief, climate, biome, priority, elevation offset, blend distance and noise settings. Update or remove a selected region; the ordered layer stack is reevaluated and the separate sculpt and paint edits are preserved. See [docs/WORLD_DESIGNER.md](docs/WORLD_DESIGNER.md) for the complete workflow and current export limitations.
 
 ## Non-destructive Terrain Layer System
 
