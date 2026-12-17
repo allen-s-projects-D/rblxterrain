@@ -355,6 +355,14 @@ def stamp_region_bounds(scene):
     sync_region_water_surfaces(scene)
 
 
+def _world_regions_collection(scene):
+    collection = bpy.data.collections.get("RBLX World Regions")
+    if collection is None:
+        collection = bpy.data.collections.new("RBLX World Regions")
+        scene.collection.children.link(collection)
+    return collection
+
+
 def _make_region_curve(context, points, shape, name):
     curve = bpy.data.curves.new(name + "_Boundary", type="CURVE")
     curve.dimensions = "3D"
@@ -374,7 +382,7 @@ def _make_region_curve(context, points, shape, name):
             point.co = (coordinate[0], coordinate[1], coordinate[2], 1.0)
         spline.use_cyclic_u = True
     obj = bpy.data.objects.new(name, curve)
-    context.collection.objects.link(obj)
+    _world_regions_collection(context.scene).objects.link(obj)
     obj.location = (0.0, 0.0, 0.0)
     obj.display_type = "WIRE"
     obj.show_in_front = True
@@ -386,6 +394,28 @@ def _make_region_curve(context, points, shape, name):
     context.view_layer.objects.active = obj
     obj["rblx_world_region"] = True
     return obj
+
+
+class RBLX_OT_select_world_region(bpy.types.Operator):
+    """Select a region boundary from the World Designer region list."""
+
+    bl_idname = "rblx_terrain.select_world_region"
+    bl_label = "Select World Region"
+    bl_options = {"INTERNAL", "UNDO"}
+
+    object_name: bpy.props.StringProperty()
+
+    def execute(self, context):
+        obj = bpy.data.objects.get(self.object_name)
+        if (obj is None or obj.type != "CURVE"
+                or not getattr(obj, "rblx_world_region", None)
+                or not obj.rblx_world_region.is_region):
+            self.report({"ERROR"}, "The requested World Designer region no longer exists")
+            return {"CANCELLED"}
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
+        return {"FINISHED"}
 
 
 class RBLX_OT_add_world_region(bpy.types.Operator):
@@ -446,6 +476,7 @@ class RBLX_OT_draw_freehand_world_region(bpy.types.Operator):
         self._region_3d = context.space_data.region_3d
         self._plane_z = float(context.scene.cursor.location.z)
         self._points = []
+        self._last_screen = None
         self._drawing = False
         context.window_manager.modal_handler_add(self)
         context.workspace.status_text_set("Left-drag to draw a closed region boundary; release to finish; Esc to cancel")
@@ -469,11 +500,14 @@ class RBLX_OT_draw_freehand_world_region(bpy.types.Operator):
         )
         if intersection is None:
             return
+        screen = (float(coord[0]), float(coord[1]))
         point = (float(intersection.x), float(intersection.y), self._plane_z)
-        if not self._points or math.hypot(
-            point[0] - self._points[-1][0], point[1] - self._points[-1][1]
-        ) >= self.minimum_spacing_pixels * 2.0:
+        if self._last_screen is None or math.hypot(
+            screen[0] - self._last_screen[0],
+            screen[1] - self._last_screen[1],
+        ) >= self.minimum_spacing_pixels:
             self._points.append(point)
+            self._last_screen = screen
 
     def modal(self, context, event):
         if event.type == "ESC":
@@ -621,6 +655,7 @@ def _rebuild_region_area(context, source, region_object=None, bounds_override=No
         origin_x=origin_x, origin_y=origin_y, world_span=float(source.get("rblxterrain_world_span_studs", settings.world_span)),
         vertical_range=height, seed=int(source.get("rblxterrain_seed", settings.seed)),
         global_climate=str(source.get("rblxterrain_climate_profile", settings.biome)),
+        window=index_window,
     )
     revised_grid = region_fields["height_grid"]
     x0, x1, y0, y1 = index_window
@@ -774,6 +809,7 @@ class RBLX_OT_delete_world_region(bpy.types.Operator):
 
 CLASSES = (
     RBLX_PG_WorldRegion,
+    RBLX_OT_select_world_region,
     RBLX_OT_add_world_region,
     RBLX_OT_draw_freehand_world_region,
     RBLX_OT_update_world_region,
