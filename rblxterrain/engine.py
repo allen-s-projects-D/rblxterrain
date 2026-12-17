@@ -146,7 +146,7 @@ def _iter_generate_heightfield_numpy(cfg, nx, ny, batch_rows=None):
         if cfg.terrace_steps > 1:
             h = np.round(h*cfg.terrace_steps)/float(cfg.terrace_steps)
         result[row_start:row_end,:] = h
-        yield {"progress": row_end/float(ny), "message": "Building landforms (%d/%d rows)" % (row_end, ny)}
+        yield {"stage": "heightfield", "progress": row_end/float(ny), "message": "Building landforms (%d/%d rows)" % (row_end, ny)}
     return result
 
 def _iter_generate_heightfield_python(cfg, nx, ny, batch_rows=8):
@@ -190,7 +190,7 @@ def _iter_generate_heightfield_python(cfg, nx, ny, batch_rows=8):
                 h=round(h*cfg.terrace_steps)/float(cfg.terrace_steps)
             grid[j][i]=h
         if (j + 1) % max(1, int(batch_rows)) == 0 or j == ny - 1:
-            yield {"progress": (j + 1)/float(ny), "message": "Building landforms (%d/%d rows)" % (j + 1, ny)}
+            yield {"stage": "heightfield", "progress": (j + 1)/float(ny), "message": "Building landforms (%d/%d rows)" % (j + 1, ny)}
     return grid
 
 def generate_heightfield_steps(cfg, batch_rows=None):
