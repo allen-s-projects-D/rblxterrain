@@ -101,7 +101,7 @@ def _np_ridged(x, y, seed, np, octaves=6, lacunarity=2.05, persistence=0.52):
         freq *= lacunarity
     return total / max(norm, 1e-12)
 
-def _generate_heightfield_numpy(cfg, nx, ny, progress=None):
+def _iter_generate_heightfield_numpy(cfg, nx, ny, batch_rows=None):
     """Generate in row slabs to cap peak working memory on large heightmaps."""
     import numpy as np
     if cfg.sample_spacing > 0:
@@ -114,7 +114,7 @@ def _generate_heightfield_numpy(cfg, nx, ny, progress=None):
     angle = math.radians(cfg.range_angle)
     ca, sa = math.cos(angle), math.sin(angle)
     result = np.empty((ny,nx),dtype=np.float32)
-    batch_rows = max(8,min(64,262144//max(1,nx)))
+    batch_rows = int(batch_rows or max(8,min(64,262144//max(1,nx)))
     for row_start in range(0,ny,batch_rows):
         row_end = min(ny,row_start+batch_rows)
         yrow = yv[row_start:row_end]/max(1.0,cfg.world_span*0.5)
@@ -146,11 +146,10 @@ def _generate_heightfield_numpy(cfg, nx, ny, progress=None):
         if cfg.terrace_steps > 1:
             h = np.round(h*cfg.terrace_steps)/float(cfg.terrace_steps)
         result[row_start:row_end,:] = h
-        if progress:
-            progress(row_end/float(ny),"Building landforms (%d/%d rows)" % (row_end,ny))
+        yield {"progress": row_end/float(ny), "message": "Building landforms (%d/%d rows)" % (row_end, ny)}
     return result
 
-def _generate_heightfield_python(cfg, nx, ny, progress=None):
+def _iter_generate_heightfield_python(cfg, nx, ny, batch_rows=8):
     grid = [[0.0]*nx for _ in range(ny)]
     angle = math.radians(cfg.range_angle)
     ca, sa = math.cos(angle), math.sin(angle)
@@ -190,23 +189,48 @@ def _generate_heightfield_python(cfg, nx, ny, progress=None):
             if cfg.terrace_steps > 1:
                 h=round(h*cfg.terrace_steps)/float(cfg.terrace_steps)
             grid[j][i]=h
-        if progress and j%max(1,ny//20)==0:
-            progress(j/float(ny),"Building landforms")
+        if (j + 1) % max(1, int(batch_rows)) == 0 or j == ny - 1:
+            yield {"progress": (j + 1)/float(ny), "message": "Building landforms (%d/%d rows)" % (j + 1, ny)}
     return grid
 
-def generate_heightfield(cfg, progress=None):
-    """Generate a deterministic float grid; NumPy is used when available."""
+def generate_heightfield_steps(cfg, batch_rows=None):
+    """Yield bounded progress events and return a completed deterministic grid.
+
+    The generator has no Blender dependency. A Blender modal operator can
+    advance it a few times per timer event and process cancellation between
+    row batches without touching Blender data from another thread.
+    """
     resolution = cfg.resolution
-    if isinstance(resolution,(tuple,list)):
+    if isinstance(resolution, (tuple, list)):
         nx, ny = int(resolution[0]), int(resolution[1])
     else:
         nx = ny = int(resolution)
-    nx, ny = max(2,min(4096,nx)), max(2,min(4096,ny))
+    nx, ny = max(2, min(4096, nx)), max(2, min(4096, ny))
     try:
         import numpy  # noqa: F401
-        return _generate_heightfield_numpy(cfg,nx,ny,progress)
+        return (yield from _iter_generate_heightfield_numpy(
+            cfg, nx, ny, batch_rows=batch_rows
+        ))
     except ImportError:
-        return _generate_heightfield_python(cfg,nx,ny,progress)
+        return (yield from _iter_generate_heightfield_python(
+            cfg, nx, ny, batch_rows=batch_rows or 8
+        ))
+
+
+def generate_heightfield(cfg, progress=None):
+    """Generate a deterministic float grid; NumPy is used when available.
+
+    The synchronous API remains compatible with scripts and unit tests. UI
+    operators should use generate_heightfield_steps() for cancellable work.
+    """
+    steps = generate_heightfield_steps(cfg)
+    while True:
+        try:
+            update = next(steps)
+        except StopIteration as completed:
+            return completed.value
+        if progress is not None:
+            progress(float(update["progress"]), str(update["message"]))
 
 def apply_continental_mountains(
     grid, cfg, strength=1.0, frequency=1.0, seed_offset=0,
