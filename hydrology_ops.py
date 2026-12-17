@@ -22,7 +22,10 @@ from .rblxterrain.water_geometry import (
     build_waterfall_volume,
 )
 from .rblxterrain.mesh_export import write_mesh_binary
-from .world_designer import _curve_world_polygon, _water_material, sync_region_water_surfaces
+from .world_designer import (
+    _curve_world_polygon, _inset_water_polygon, _water_material,
+    sync_region_water_surfaces,
+)
 
 
 def _collection(scene, name):
@@ -266,44 +269,70 @@ def _closest_polygon_point(x, y, polygon):
 def _find_lake_spill(scene, mosaic, analysis, lake_object):
     settings = lake_object.rblx_world_region
     if settings.feature_type != "LAKE" or not settings.lake_outlet_enabled:
-        raise ValueError("Select a Lake region with automatic outlet generation enabled")
+        raise ValueError("Enable downstream outlet generation on the selected Lake region")
     polygon = _curve_world_polygon(lake_object)
+    try:
+        water_polygon = _inset_water_polygon(
+            polygon, settings.lake_shoreline_inset_studs
+        )
+    except ValueError:
+        water_polygon = polygon
     spacing = max(float(mosaic["spacing_x"]), float(mosaic["spacing_y"]))
     margin = spacing * 2.5
     candidates = []
-    fallback = None
     min_x, min_y = float(mosaic["min_x"]), float(mosaic["min_y"])
     rows, columns = len(mosaic["grid"]), len(mosaic["grid"][0])
+    lake_level = (
+        float(scene.rblx_terrain.sea_level_y)
+        + float(settings.lake_level_offset_studs)
+    )
     for y in range(rows):
-        wy = min_y + y * float(mosaic["spacing_y"])
+        world_y = min_y + y * float(mosaic["spacing_y"])
         for x in range(columns):
-            wx = min_x + x * float(mosaic["spacing_x"])
-            distance = _fast_signed_distance(wx, wy, polygon)
-            index = y * columns + x
-            item = (float(mosaic["grid"][y][x]), abs(distance), x, y, wx, wy, distance)
-            if fallback is None or (item[1], item[0]) < (fallback[1], fallback[0]):
-                fallback = item
-            if -margin <= distance <= 0.0:
-                candidates.append(item)
-    spill = min(candidates, key=lambda item: (item[0], item[1], item[3], item[2])) if candidates else fallback
-    if spill is None:
-        raise ValueError("The selected terrain does not intersect the lake boundary")
-    _bed, _distance, x, y, wx, wy, signed = spill
-    lake_level = float(scene.rblx_terrain.sea_level_y) + float(settings.lake_level_offset_studs)
-    if float(mosaic["grid"][y][x]) >= lake_level:
+            world_x = min_x + x * float(mosaic["spacing_x"])
+            signed = _fast_signed_distance(world_x, world_y, polygon)
+            if signed > 0.0 or signed < -margin:
+                continue
+            bed = float(mosaic["grid"][y][x])
+            if bed >= lake_level:
+                continue
+            candidates.append((
+                bed, abs(signed), x, y, world_x, world_y, signed
+            ))
+    if not candidates:
         raise ValueError(
-            "The lake has no downhill spill point at its configured water level. Lower the outlet terrain or raise the lake water level."
+            "No below-water terrain sample touches the lake shoreline. "
+            "Lower the lake outlet terrain, increase its water level, or enlarge the selected tile mosaic."
         )
+    if settings.lake_outlet_mode == "CURSOR":
+        cursor = scene.cursor.location
+        spill = min(
+            candidates,
+            key=lambda item: (
+                (item[4] - float(cursor.x)) ** 2
+                + (item[5] - float(cursor.y)) ** 2,
+                item[0], item[1], item[3], item[2],
+            ),
+        )
+    else:
+        spill = min(
+            candidates,
+            key=lambda item: (item[0], item[1], item[3], item[2]),
+        )
+    _bed, _distance, x, y, world_x, world_y, signed = spill
     path = trace_downstream(analysis, x, y)
     basin_id = int(analysis["basin_ids"][y][x])
-    boundary_point = _closest_polygon_point(wx, wy, polygon)
+    boundary_point = _closest_polygon_point(world_x, world_y, water_polygon)
     return {
-        "cell": (x, y), "path": path, "basin_id": basin_id,
+        "cell": (x, y),
+        "path": path,
+        "basin_id": basin_id,
         "water_level": lake_level,
         "edge_position": boundary_point,
         "lake_bed": lake_level - float(settings.lake_depth_studs),
         "signed_distance": float(signed),
         "water_depth": float(settings.lake_depth_studs),
+        "outlet_mode": str(settings.lake_outlet_mode),
     }
 
 
