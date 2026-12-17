@@ -11,7 +11,7 @@ from bpy.props import (
     IntProperty,
 )
 
-from .rblxterrain.landforms import AREA_KINDS, DEFAULTS, LANDform_KINDS, build_landform_delta
+from .rblxterrain.landforms import AREA_KINDS, DEFAULTS, LANDFORM_KINDS, build_landform_delta
 
 
 _KIND_ITEMS = (
@@ -259,8 +259,16 @@ def _apply_guide(context, guide, remove=False):
     new_delta = [[0.0] * mosaic["samples_x"] for _ in range(mosaic["samples_z"])]
     if not remove:
         points = _curve_polyline_world(guide)
+        # Plateau targets are absolute elevations. Evaluate them against the
+        # terrain with this guide's previous contribution removed so updates
+        # do not progressively flatten the surrounding transition.
+        feature_base = [
+            [mosaic["grid"][z][x] - old_delta[z][x]
+             for x in range(mosaic["samples_x"])]
+            for z in range(mosaic["samples_z"])
+        ]
         new_delta = build_landform_delta(
-            mosaic["grid"], mosaic["min_x"], mosaic["min_y"],
+            feature_base, mosaic["min_x"], mosaic["min_y"],
             mosaic["spacing_x"], mosaic["spacing_y"],
             points, props.kind, _guide_parameters(props),
             seed=int(mosaic["seed"]),
