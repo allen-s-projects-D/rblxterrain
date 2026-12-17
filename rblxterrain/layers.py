@@ -229,11 +229,10 @@ def build_region_mask_grid(
                     nearest_y = y1 + amount * dy
                     distance_sq = (xx - nearest_x) ** 2 + (yy - nearest_y) ** 2
                     np.minimum(minimum_sq, distance_sq, out=minimum_sq)
-                if (y1 > y_values[:, None]) .any() or (y2 > y_values[:, None]).any():
-                    crossing_rows = (y1 > yy) != (y2 > yy)
-                    if abs(dy) > 1.0e-12:
-                        crossing_x = x1 + (yy - y1) * dx / dy
-                        inside ^= crossing_rows & (xx < crossing_x)
+                crossing_rows = (y1 > yy) != (y2 > yy)
+                if abs(dy) > 1.0e-12:
+                    crossing_x = x1 + (yy - y1) * dx / dy
+                    inside ^= crossing_rows & (xx < crossing_x)
             signed_distance = np.sqrt(minimum_sq)
             signed_distance = np.where(inside, signed_distance, -signed_distance)
             transition = max(
