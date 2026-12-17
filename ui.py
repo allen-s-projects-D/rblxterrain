@@ -1,8 +1,428 @@
 # SPDX-License-Identifier: MIT
-"""Sidebar interface for RBLX Terrain Studio."""
+"""Searchable, collapsible sidebar interface for RBLX Terrain Studio."""
+
 import bpy
+
 from .operators import CLASSES
 from .blender_compat import register_classes, unregister_classes
+
+
+# Each feature group is a native Blender layout panel. Keeping the descriptions
+# and aliases alongside the controls makes the search index easy to maintain.
+_SECTIONS = (
+    {
+        "id": "world_dimensions",
+        "title": "World Dimensions",
+        "icon": "WORLD",
+        "keywords": ("world", "size", "scale", "coordinates", "tile", "origin"),
+        "properties": (
+            "width", "depth", "world_span", "origin_x", "origin_y",
+            "height", "sea_level_y", "ocean_depth", "resolution", "seed",
+        ),
+    },
+    {
+        "id": "landmass_climate",
+        "title": "Landmass & Climate",
+        "icon": "IMAGE_DATA",
+        "keywords": ("land", "continent", "coast", "climate", "biome", "temperature", "moisture"),
+        "properties": (
+            "region_profile", "biome", "landmass", "continent_scale",
+            "continent_power", "coastal_shelf", "edge_falloff",
+            "biome_temperature_offset", "biome_moisture_offset",
+            "paint_biome", "biome_paint_radius_studs", "biome_paint_strength",
+        ),
+        "actions": (
+            ("rblx_terrain.paint_biome_transition", "Paint Biome Transition", "BRUSH_DATA",
+             ("biome", "paint", "transition")),
+        ),
+    },
+    {
+        "id": "terrain_structure",
+        "title": "Terrain Structure",
+        "icon": "MESH_DATA",
+        "keywords": ("terrain", "noise", "surface", "relief", "hills", "detail", "plateau"),
+        "properties": (
+            "macro_amplitude", "hills_amplitude", "detail_amplitude",
+            "warp_strength", "plateau_strength", "terrace_steps",
+        ),
+    },
+    {
+        "id": "mountain_systems",
+        "title": "Mountain Systems",
+        "icon": "MOD_DISPLACE",
+        "keywords": ("mountain", "ridge", "range", "peak", "summit", "valley", "alpine"),
+        "properties": (
+            "mountain_amplitude", "mountain_scale", "mountain_ridge_width",
+            "range_angle", "range_frequency", "valley_strength",
+        ),
+    },
+    {
+        "id": "erosion_drainage",
+        "title": "Erosion & Drainage",
+        "icon": "MOD_FLUID",
+        "keywords": ("erosion", "water", "river", "drainage", "hydraulic", "thermal", "sediment", "runoff"),
+        "properties": (
+            "erosion_iterations", "erosion_rain", "erosion_capacity",
+            "erosion_deposition", "erosion_inertia", "erosion_evaporation",
+            "erosion_min_slope", "river_strength", "river_threshold",
+            "thermal_iterations", "thermal_talus", "thermal_strength",
+        ),
+        "actions": (
+            ("rblx_terrain.connected_erosion", "Run Connected Erosion", "MOD_FLUID",
+             ("erosion", "drainage", "hydraulic", "thermal", "river")),
+        ),
+        "notes": (
+            "Connected erosion edits selected adjoining, unchunked terrain tiles as one field.",
+        ),
+    },
+    {
+        "id": "materials_biomes_strata",
+        "title": "Materials, Biomes & Strata",
+        "icon": "BRUSH_DATA",
+        "keywords": ("material", "paint", "palette", "surface", "strata", "soil", "rock"),
+        "properties": ("topsoil_depth_studs", "subsoil_depth_studs", "paint_material"),
+        "actions": (
+            ("rblx_terrain.set_paint_brush", "Set Material Paint Brush", "BRUSH_DATA",
+             ("material", "paint", "vertex color", "palette")),
+        ),
+        "notes": (
+            "Paint in Vertex Paint Mode. Export maps paint to the selected Roblox palette.",
+        ),
+    },
+    {
+        "id": "caves_overhangs",
+        "title": "Caves & Overhangs",
+        "icon": "MESH_CUBE",
+        "keywords": ("cave", "cavern", "tunnel", "chamber", "overhang", "cliff", "ledge", "underground"),
+        "properties": (
+            "cave_count", "cave_radius_studs", "overhang_density",
+            "overhang_length_studs", "manual_cave_radius_studs",
+            "manual_cave_length_studs",
+        ),
+        "actions": (
+            ("rblx_terrain.add_manual_cave_graph", "Add Editable Cave Graph", "CURVE_DATA",
+             ("cave", "tunnel", "manual", "curve")),
+            ("rblx_terrain.add_manual_cave_chamber", "Add Cave Chamber", "MESH_UVSPHERE",
+             ("cave", "chamber", "manual", "underground")),
+        ),
+        "notes": (
+            "Place the 3D cursor underground before adding a cave graph or chamber.",
+        ),
+    },
+    {
+        "id": "environment",
+        "title": "Environmental Generation",
+        "icon": "OUTLINER_OB_GROUP_INSTANCE",
+        "keywords": ("environment", "vegetation", "tree", "forest", "rock", "grass", "scatter", "ecology", "lod"),
+        "properties": (
+            "environment_enabled", "tree_density", "tree_spacing_studs",
+            "rock_density", "rock_spacing_studs", "vegetation_density",
+            "vegetation_spacing_studs", "environment_min_scale",
+            "environment_max_scale", "environment_max_instances_per_tile",
+            "environment_collision_enabled", "environment_collision_margin_studs",
+            "environment_ecology_enabled", "environment_ecology_years",
+            "environment_soil_fertility", "environment_seasonal_variability",
+            "environment_fire_return_interval", "environment_seed_dispersal_enabled",
+            "environment_seed_dispersal_probability",
+            "environment_seed_dispersal_distance",
+            "environment_seed_dispersal_generations", "environment_max_seedlings",
+            "environment_lod_enabled", "environment_lod_medium_distance",
+            "environment_lod_low_distance", "environment_lod_hysteresis",
+        ),
+        "notes": (
+            "Custom templates are resolved from the asset keys in the exported environment manifest.",
+        ),
+    },
+    {
+        "id": "site_shaping",
+        "title": "Roads, Rivers & Site Shaping",
+        "icon": "CURVE_BEZCURVE",
+        "keywords": ("site", "shaping", "road", "river", "channel", "path", "building", "pad", "brush", "sculpt", "hydrology", "rainfall", "runoff", "flow"),
+        "properties": (
+            "pad_width_studs", "pad_depth_studs", "pad_falloff_studs",
+            "curve_kind", "curve_width_studs", "curve_surface_offset_studs",
+            "river_depth_studs", "road_shoulder_studs", "road_crown_studs",
+            "road_max_grade_percent", "road_vertical_curve_length_studs",
+            "river_bank_studs", "river_discharge_m3_s", "river_manning_roughness",
+            "river_time_step_seconds", "river_simulation_steps",
+            "river_sediment_capacity", "river_erosion_rate_m_per_hour",
+            "river_deposition_rate_m_per_hour", "surface_rainfall_mm_per_hour",
+            "surface_infiltration_mm_per_hour", "surface_hydrology_duration_seconds",
+            "surface_hydrology_time_step_seconds", "surface_hydrology_roughness",
+            "surface_hydrology_sediment_capacity",
+            "surface_hydrology_erosion_mm_per_hour",
+            "surface_hydrology_deposition_mm_per_hour",
+            "surface_hydrology_open_boundary", "deform_mode",
+            "deform_radius_studs", "deform_strength_studs", "deform_falloff",
+            "deform_smooth_factor",
+        ),
+        "actions": (
+            ("rblx_terrain.flatten_building_pad", "Flatten Building Pad", "MESH_CUBE",
+             ("building", "pad", "flatten", "site")),
+            ("rblx_terrain.style_curve", "Style Road / River Curve", "CURVE_DATA",
+             ("road", "river", "curve", "style")),
+            ("rblx_terrain.conform_curve", "Conform Curve to Terrain", "CURVE_DATA",
+             ("road", "river", "curve", "conform")),
+            ("rblx_terrain.simulate_2d_surface_hydrology", "Run 2D Surface Hydrology", "MOD_FLUID",
+             ("water", "rainfall", "runoff", "flow", "sediment", "river")),
+            ("rblx_terrain.apply_path_shaping", "Apply Road / River to Terrain", "MOD_BUILD",
+             ("road", "river", "channel", "carve", "path")),
+            ("rblx_terrain.deform_terrain_brush", "Apply Terrain Deformation Brush", "SCULPTMODE_HLT",
+             ("sculpt", "brush", "raise", "lower", "smooth", "flatten")),
+        ),
+        "notes": (
+            "For connected edits, select all adjoining unchunked terrain tiles before applying.",
+        ),
+    },
+    {
+        "id": "preview_analysis",
+        "title": "Preview & Analysis",
+        "icon": "VIEW_CAMERA",
+        "keywords": ("preview", "analysis", "voxel", "slope", "steep", "scale", "character"),
+        "actions": (
+            ("rblx_terrain.create_voxel_preview", "Create 4-Stud Terrain Preview", "MESH_CUBE",
+             ("preview", "voxel", "surface")),
+            ("rblx_terrain.toggle_slope_overlay", "Toggle Steep-Slope Overlay", "MOD_SMOOTH",
+             ("slope", "steep", "analysis", "overlay")),
+            ("rblx_terrain.create_scale_dummy", "Create Character Scale Dummy", "ARMATURE_DATA",
+             ("scale", "character", "humanoid", "dummy")),
+        ),
+    },
+    {
+        "id": "output_export",
+        "title": "Output & Roblox Export",
+        "icon": "EXPORT",
+        "keywords": ("output", "export", "roblox", "package", "mesh", "chunks", "lod", "collision", "heightmap"),
+        "properties": (
+            "output_name", "smooth_shading", "tile_size_studs",
+            "palette_file", "package_directory", "mesh_lod_enabled",
+            "mesh_lod_medium_distance", "mesh_lod_low_distance",
+            "mesh_lod_hysteresis", "mesh_collision_enabled",
+            "mesh_collision_voxel_size", "mesh_collision_bottom_depth",
+            "mesh_collision_fidelity", "mesh_render_fidelity", "mesh_cast_shadows",
+        ),
+        "actions": (
+            ("rblx_terrain.generate", "Generate Terrain", "MESH_GRID",
+             ("generate", "create", "build", "terrain")),
+            ("rblx_terrain.export_roblox_package", "Export Roblox Terrain Package", "EXPORT",
+             ("export", "roblox", "terrain", "heightmap", "colormap", "voxel")),
+            ("rblx_terrain.preflight", "Validate Roblox Export", "CHECKMARK",
+             ("validate", "preflight", "roblox", "mesh", "export")),
+            ("rblx_terrain.chunk_mesh", "Create Roblox Mesh Chunks", "MOD_DECIM",
+             ("mesh", "chunk", "split", "lod")),
+            ("rblx_terrain.export_mesh_package", "Export Roblox Mesh Package", "EXPORT",
+             ("mesh", "export", "collision", "lod")),
+            ("rblx_terrain.export_heightmap", "Export Preview Heightmap", "IMAGE",
+             ("heightmap", "png", "preview", "export")),
+        ),
+        "notes": (
+            "Terrain heightmaps use 4 studs per pixel and are split into Roblox-safe tiles.",
+        ),
+    },
+)
+
+
+# Friendly synonyms improve search without adding duplicate controls.
+_PROPERTY_ALIASES = {
+    "width": ("world width", "world size", "horizontal size", "x size"),
+    "depth": ("world depth", "world size", "horizontal size", "z size"),
+    "world_span": ("world envelope", "noise scale", "shared world scale"),
+    "origin_x": ("tile origin x", "world position x", "center x"),
+    "origin_y": ("tile origin y", "world position y", "center z", "north south"),
+    "height": ("vertical range", "elevation range", "altitude"),
+    "sea_level_y": ("sea level", "water level", "ocean height"),
+    "ocean_depth": ("ocean depth", "bathymetry"),
+    "resolution": ("grid resolution", "mesh density", "sample count", "vertices"),
+    "seed": ("random seed", "variation", "deterministic"),
+    "landmass": ("land coverage", "continent coverage"),
+    "continent_scale": ("continent size", "landform scale"),
+    "continent_power": ("continent shape", "landmass shape"),
+    "coastal_shelf": ("coast", "beach", "shoreline"),
+    "edge_falloff": ("world edge", "boundary fade"),
+    "biome": ("climate profile", "climate"),
+    "paint_biome": ("biome paint", "biome selection"),
+    "macro_amplitude": ("macro relief", "large landforms"),
+    "hills_amplitude": ("hill relief", "rolling hills"),
+    "detail_amplitude": ("surface detail", "small detail"),
+    "warp_strength": ("domain warp", "noise distortion"),
+    "mountain_amplitude": ("mountain height", "ridge height"),
+    "mountain_scale": ("ridge scale", "mountain size"),
+    "mountain_ridge_width": ("ridge sharpness", "crest width"),
+    "range_angle": ("range direction", "mountain direction", "ridge direction"),
+    "range_frequency": ("range spacing", "ridge frequency"),
+    "valley_strength": ("valley definition", "valley separation"),
+    "erosion_iterations": ("hydraulic droplets", "hydraulic erosion"),
+    "erosion_rain": ("erosion rain", "droplet rain"),
+    "erosion_capacity": ("sediment capacity",),
+    "erosion_deposition": ("sediment deposition",),
+    "river_strength": ("river carving", "drainage carving"),
+    "river_threshold": ("drainage accumulation threshold",),
+    "thermal_iterations": ("thermal passes", "talus"),
+    "topsoil_depth_studs": ("topsoil", "soil depth"),
+    "subsoil_depth_studs": ("subsoil", "soil depth"),
+    "paint_material": ("material paint", "vertex paint", "palette"),
+    "cave_count": ("cave networks", "tunnels"),
+    "cave_radius_studs": ("cave radius", "tunnel width"),
+    "overhang_density": ("cliff shelves", "ledge density"),
+    "overhang_length_studs": ("overhang length", "ledge projection"),
+    "tree_density": ("trees", "forest density"),
+    "rock_density": ("rocks", "boulders"),
+    "vegetation_density": ("grass", "shrubs", "ground cover"),
+    "environment_ecology_enabled": ("ecological growth", "succession"),
+    "environment_seed_dispersal_enabled": ("seed dispersal", "reproduction"),
+    "environment_lod_enabled": ("environment lod", "vegetation lod"),
+    "river_depth_studs": ("river channel depth", "watercourse depth"),
+    "river_discharge_m3_s": ("river discharge", "flow rate"),
+    "surface_rainfall_mm_per_hour": ("rainfall", "runoff"),
+    "surface_infiltration_mm_per_hour": ("infiltration",),
+    "deform_mode": ("deformation brush", "sculpt mode"),
+    "deform_radius_studs": ("brush radius", "sculpt radius"),
+    "deform_strength_studs": ("brush strength", "sculpt strength"),
+    "mesh_lod_enabled": ("mesh lod", "level of detail"),
+    "mesh_collision_enabled": ("mesh collision", "collision volume"),
+    "mesh_collision_voxel_size": ("collision resolution",),
+    "mesh_collision_fidelity": ("collision fidelity",),
+    "mesh_render_fidelity": ("render fidelity",),
+    "mesh_cast_shadows": ("mesh shadows",),
+}
+
+
+# These controls remain visible while inactive, but are dimmed until their
+# parent feature is enabled. This makes dependencies discoverable in search.
+_PROPERTY_ENABLE_RULES = {
+    "tree_density": ("environment_enabled",),
+    "tree_spacing_studs": ("environment_enabled",),
+    "rock_density": ("environment_enabled",),
+    "rock_spacing_studs": ("environment_enabled",),
+    "vegetation_density": ("environment_enabled",),
+    "vegetation_spacing_studs": ("environment_enabled",),
+    "environment_min_scale": ("environment_enabled",),
+    "environment_max_scale": ("environment_enabled",),
+    "environment_max_instances_per_tile": ("environment_enabled",),
+    "environment_collision_enabled": ("environment_enabled",),
+    "environment_collision_margin_studs": ("environment_enabled", "environment_collision_enabled"),
+    "environment_ecology_enabled": ("environment_enabled",),
+    "environment_ecology_years": ("environment_enabled", "environment_ecology_enabled"),
+    "environment_soil_fertility": ("environment_enabled", "environment_ecology_enabled"),
+    "environment_seasonal_variability": ("environment_enabled", "environment_ecology_enabled"),
+    "environment_fire_return_interval": ("environment_enabled", "environment_ecology_enabled"),
+    "environment_seed_dispersal_enabled": ("environment_enabled", "environment_ecology_enabled"),
+    "environment_seed_dispersal_probability": ("environment_enabled", "environment_ecology_enabled", "environment_seed_dispersal_enabled"),
+    "environment_seed_dispersal_distance": ("environment_enabled", "environment_ecology_enabled", "environment_seed_dispersal_enabled"),
+    "environment_seed_dispersal_generations": ("environment_enabled", "environment_ecology_enabled", "environment_seed_dispersal_enabled"),
+    "environment_max_seedlings": ("environment_enabled", "environment_ecology_enabled", "environment_seed_dispersal_enabled"),
+    "environment_lod_enabled": ("environment_enabled",),
+    "environment_lod_medium_distance": ("environment_enabled", "environment_lod_enabled"),
+    "environment_lod_low_distance": ("environment_enabled", "environment_lod_enabled"),
+    "environment_lod_hysteresis": ("environment_enabled", "environment_lod_enabled"),
+    "mesh_lod_medium_distance": ("mesh_lod_enabled",),
+    "mesh_lod_low_distance": ("mesh_lod_enabled",),
+    "mesh_lod_hysteresis": ("mesh_lod_enabled",),
+    "mesh_collision_voxel_size": ("mesh_collision_enabled",),
+    "mesh_collision_bottom_depth": ("mesh_collision_enabled",),
+    "mesh_collision_fidelity": ("mesh_collision_enabled",),
+    "deform_smooth_factor": ("deform_mode", "SMOOTH"),
+}
+
+
+def _normalize_search_text(value):
+    return str(value or "").replace("_", " ").replace("-", " ").casefold()
+
+
+def _matches_query(query, *values):
+    """Match every query word against the combined searchable labels."""
+    terms = [_normalize_search_text(word) for word in str(query or "").split() if word]
+    if not terms:
+        return True
+    haystack = " ".join(_normalize_search_text(value) for value in values if value)
+    return all(term in haystack for term in terms)
+
+
+def _property_label(settings, identifier):
+    try:
+        descriptor = settings.bl_rna.properties.get(identifier)
+        return descriptor.name if descriptor is not None else identifier
+    except (AttributeError, TypeError):
+        return identifier
+
+
+def _property_matches(settings, identifier, query):
+    return _matches_query(
+        query,
+        identifier,
+        _property_label(settings, identifier),
+        *_PROPERTY_ALIASES.get(identifier, ()),
+    )
+
+
+def _action_matches(action, query):
+    operator_id, label, _icon, keywords = action
+    return _matches_query(query, operator_id, label, *keywords)
+
+
+def _conditions_met(settings, identifier):
+    for controller, expected in _PROPERTY_ENABLE_RULES.get(identifier, ()):
+        if getattr(settings, controller, None) != expected:
+            return False
+    return True
+
+
+def _draw_property(layout, settings, identifier):
+    row = layout.row(align=True)
+    row.enabled = _conditions_met(settings, identifier)
+    row.prop(settings, identifier)
+
+
+def _draw_action(layout, action):
+    operator_id, label, icon, _keywords = action
+    layout.operator(operator_id, text=label, icon=icon)
+
+
+def _matching_section_entries(settings, section, query):
+    section_match = _matches_query(query, section["title"], *section.get("keywords", ()))
+    properties = [
+        identifier for identifier in section.get("properties", ())
+        if section_match or _property_matches(settings, identifier, query)
+    ]
+    actions = [
+        action for action in section.get("actions", ())
+        if section_match or _action_matches(action, query)
+    ]
+    return properties, actions, section_match
+
+
+def _draw_section_contents(layout, settings, section, properties=None, actions=None, show_notes=True):
+    properties = list(section.get("properties", ())) if properties is None else properties
+    actions = list(section.get("actions", ())) if actions is None else actions
+
+    column = layout.column(align=True)
+    column.use_property_split = True
+    column.use_property_decorate = False
+    for identifier in properties:
+        _draw_property(column, settings, identifier)
+
+    if properties and actions:
+        column.separator(factor=0.6)
+    for action in actions:
+        _draw_action(column, action)
+
+    if show_notes:
+        for note in section.get("notes", ()):
+            column.separator(factor=0.5)
+            column.label(text=note, icon="INFO")
+
+
+class RBLX_OT_clear_ui_search(bpy.types.Operator):
+    """Clear the RBLX Terrain Studio settings search."""
+
+    bl_idname = "rblx_terrain.clear_ui_search"
+    bl_label = "Clear Search"
+    bl_options = {"INTERNAL"}
+
+    def execute(self, context):
+        context.scene.rblx_terrain_search = ""
+        return {"FINISHED"}
+
 
 class RBLX_PT_terrain(bpy.types.Panel):
     bl_label = "RBLX Terrain Studio"
@@ -10,153 +430,93 @@ class RBLX_PT_terrain(bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "RBLX Terrain"
+
     def draw(self, context):
-        s = context.scene.rblx_terrain
+        settings = context.scene.rblx_terrain
+        query = context.scene.rblx_terrain_search.strip()
         layout = self.layout
-        box=layout.box(); box.label(text="World Dimensions",icon="WORLD")
-        row=box.row(align=True); row.prop(s,"width"); row.prop(s,"depth")
-        box.prop(s,"world_span"); row=box.row(align=True); row.prop(s,"origin_x"); row.prop(s,"origin_y")
-        box.prop(s,"height"); box.prop(s,"sea_level_y"); box.prop(s,"ocean_depth"); box.prop(s,"resolution"); box.prop(s,"seed")
-        box=layout.box(); box.label(text="Landmass & Climate",icon="IMAGE_DATA")
-        box.prop(s,"region_profile"); box.prop(s,"biome"); box.prop(s,"landmass"); box.prop(s,"continent_scale")
-        box.prop(s,"continent_power"); box.prop(s,"coastal_shelf"); box.prop(s,"edge_falloff")
-        row=box.row(align=True); row.prop(s,"biome_temperature_offset"); row.prop(s,"biome_moisture_offset")
-        box.prop(s,"paint_biome"); box.prop(s,"biome_paint_radius_studs"); box.prop(s,"biome_paint_strength")
-        box.operator("rblx_terrain.paint_biome_transition",icon="BRUSH_DATA")
-        box.label(text="Place the 3D cursor over terrain and paint a soft deterministic biome transition. Overrides survive regeneration and chunking.",icon="INFO")
-        box.label(text="Biome climate fields use world-coordinate temperature, moisture, elevation and slope.",icon="INFO")
-        box=layout.box(); box.label(text="Terrain Structure",icon="MESH_DATA")
-        box.prop(s,"macro_amplitude"); box.prop(s,"hills_amplitude"); box.prop(s,"detail_amplitude")
-        box.prop(s,"warp_strength"); box.prop(s,"plateau_strength"); box.prop(s,"terrace_steps")
-        box=layout.box(); box.label(text="Mountain Systems",icon="MOD_DISPLACE")
-        box.prop(s,"mountain_amplitude"); box.prop(s,"mountain_scale")
-        box.prop(s,"mountain_ridge_width"); box.prop(s,"range_angle")
-        box.prop(s,"range_frequency"); box.prop(s,"valley_strength")
-        box=layout.box(); box.label(text="Erosion",icon="MOD_FLUID")
-        col=box.column(align=True); col.prop(s,"erosion_iterations"); col.prop(s,"erosion_rain")
-        col.prop(s,"erosion_capacity"); col.prop(s,"erosion_deposition")
-        col.prop(s,"erosion_inertia"); col.prop(s,"erosion_evaporation"); col.prop(s,"erosion_min_slope")
-        col.separator(); col.prop(s,"river_strength"); col.prop(s,"river_threshold")
-        col.separator(); col.prop(s,"thermal_iterations"); col.prop(s,"thermal_talus"); col.prop(s,"thermal_strength")
-        box.operator("rblx_terrain.connected_erosion",icon="MOD_FLUID")
-        box.label(text="Hydraulic droplets, Priority-Flood/MFD drainage and conservative thermal erosion run across selected tile boundaries.",icon="INFO")
-        box=layout.box(); box.label(text="Materials, Biomes & Strata",icon="BRUSH_DATA")
-        box.prop(s,"topsoil_depth_studs"); box.prop(s,"subsoil_depth_studs")
-        box.label(text="Per-biome topsoil, subsoil, fractured rock and bedrock are written by the Studio voxel importer.")
-        box.prop(s,"paint_material")
-        box.operator("rblx_terrain.set_paint_brush",icon="BRUSH_DATA")
-        box.label(text="Paint in Vertex Paint Mode; export quantizes to exact palette RGB.",icon="INFO")
-        box=layout.box(); box.label(text="Caves & Overhangs",icon="MESH_CUBE")
-        box.prop(s,"cave_count"); box.prop(s,"cave_radius_studs")
-        box.prop(s,"overhang_density"); box.prop(s,"overhang_length_studs")
-        box.separator()
-        box.prop(s,"manual_cave_radius_studs"); box.prop(s,"manual_cave_length_studs")
-        row=box.row(align=True)
-        row.operator("rblx_terrain.add_manual_cave_graph",icon="CURVE_DATA")
-        row.operator("rblx_terrain.add_manual_cave_chamber",icon="MESH_UVSPHERE")
-        box.label(text="Place the 3D cursor underground, add an editable Poly cave graph or chamber, then edit control points. Both native voxel and mesh-volume exports include authored features.",icon="INFO")
-        box=layout.box(); box.label(text="Environmental Generation",icon="OUTLINER_OB_GROUP_INSTANCE")
-        box.prop(s,"environment_enabled")
-        col=box.column(align=True)
-        col.enabled=s.environment_enabled
-        col.prop(s,"tree_density"); col.prop(s,"tree_spacing_studs")
-        col.separator(); col.prop(s,"rock_density"); col.prop(s,"rock_spacing_studs")
-        col.separator(); col.prop(s,"vegetation_density"); col.prop(s,"vegetation_spacing_studs")
-        row=col.row(align=True); row.prop(s,"environment_min_scale"); row.prop(s,"environment_max_scale")
-        col.prop(s,"environment_max_instances_per_tile")
-        col.separator(); col.prop(s,"environment_collision_enabled")
-        col.prop(s,"environment_collision_margin_studs")
-        col.separator(); col.prop(s,"environment_ecology_enabled")
-        col.prop(s,"environment_ecology_years")
-        ecology=col.column(align=True); ecology.enabled=s.environment_ecology_enabled
-        ecology.prop(s,"environment_soil_fertility")
-        ecology.prop(s,"environment_seasonal_variability")
-        ecology.prop(s,"environment_fire_return_interval")
-        ecology.prop(s,"environment_seed_dispersal_enabled")
-        dispersal=ecology.column(align=True); dispersal.enabled=s.environment_seed_dispersal_enabled
-        dispersal.prop(s,"environment_seed_dispersal_probability")
-        dispersal.prop(s,"environment_seed_dispersal_distance")
-        dispersal.prop(s,"environment_seed_dispersal_generations")
-        dispersal.prop(s,"environment_max_seedlings")
-        col.separator(); col.prop(s,"environment_lod_enabled")
-        lod=col.column(align=True); lod.enabled=s.environment_lod_enabled
-        lod.prop(s,"environment_lod_medium_distance")
-        lod.prop(s,"environment_lod_low_distance")
-        lod.prop(s,"environment_lod_hysteresis")
-        box.label(text="Templates can provide three child Models named RBLXTerrainLOD0/1/2 for custom client-side distance LOD. Templates without all three use Roblox SLIM/Automatic fidelity.",icon="INFO")
-        box.label(text="Export resolves yaw-aware ground footprints, climate stress, bounded fire spread and multi-generation seed dispersal in a shared world halo.",icon="INFO")
-        box=layout.box(); box.label(text="Site Shaping & Curves",icon="CURVE_BEZCURVE")
-        box.label(text="Select all adjoining unchunked terrain tiles; place the cursor at the pad center.")
-        row=box.row(align=True); row.prop(s,"pad_width_studs"); row.prop(s,"pad_depth_studs")
-        box.prop(s,"pad_falloff_studs")
-        box.operator("rblx_terrain.flatten_building_pad",icon="MESH_CUBE")
-        box.separator()
-        box.prop(s,"curve_kind"); box.prop(s,"curve_width_studs")
-        box.prop(s,"curve_surface_offset_studs"); box.prop(s,"river_depth_studs")
-        box.operator("rblx_terrain.style_curve",icon="CURVE_DATA")
-        box.operator("rblx_terrain.conform_curve",icon="CURVE_DATA")
-        box.prop(s,"road_shoulder_studs"); box.prop(s,"road_crown_studs")
-        box.prop(s,"road_max_grade_percent"); box.prop(s,"road_vertical_curve_length_studs")
-        box.prop(s,"river_bank_studs")
-        box.label(text="River flow and sediment transport", icon="MOD_FLUID")
-        box.prop(s,"river_discharge_m3_s"); box.prop(s,"river_manning_roughness")
-        box.prop(s,"river_time_step_seconds"); box.prop(s,"river_simulation_steps")
-        box.prop(s,"river_sediment_capacity")
-        box.prop(s,"river_erosion_rate_m_per_hour"); box.prop(s,"river_deposition_rate_m_per_hour")
-        box.separator()
-        box.label(text="2D rainfall-runoff and sediment simulation", icon="MOD_FLUID")
-        box.prop(s,"surface_rainfall_mm_per_hour"); box.prop(s,"surface_infiltration_mm_per_hour")
-        box.prop(s,"surface_hydrology_duration_seconds"); box.prop(s,"surface_hydrology_time_step_seconds")
-        box.prop(s,"surface_hydrology_roughness"); box.prop(s,"surface_hydrology_sediment_capacity")
-        box.prop(s,"surface_hydrology_erosion_mm_per_hour"); box.prop(s,"surface_hydrology_deposition_mm_per_hour")
-        box.prop(s,"surface_hydrology_open_boundary")
-        box.operator("rblx_terrain.simulate_2d_surface_hydrology",icon="MOD_FLUID")
-        box.operator("rblx_terrain.apply_path_shaping",icon="MOD_BUILD")
-        box.separator()
-        box.label(text="3D cursor is the deformation-brush center.")
-        box.prop(s,"deform_mode"); box.prop(s,"deform_radius_studs")
-        box.prop(s,"deform_strength_studs"); box.prop(s,"deform_falloff")
-        if s.deform_mode == "SMOOTH":
-            box.prop(s,"deform_smooth_factor")
-        box.operator("rblx_terrain.deform_terrain_brush",icon="SCULPTMODE_HLT")
-        box.label(text="Edits are kept as offsets from the procedural base.",icon="INFO")
-        box=layout.box(); box.label(text="Preview & Analysis",icon="VIEW_CAMERA")
-        box.operator("rblx_terrain.create_voxel_preview",icon="MESH_CUBE")
-        box.operator("rblx_terrain.toggle_slope_overlay",icon="MOD_SMOOTH")
-        box.operator("rblx_terrain.create_scale_dummy",icon="ARMATURE_DATA")
-        box=layout.box(); box.label(text="Output & Roblox Export",icon="EXPORT")
-        box.prop(s,"output_name"); box.prop(s,"smooth_shading")
-        box.prop(s,"tile_size_studs"); box.prop(s,"palette_file")
-        box.prop(s,"package_directory")
-        box.operator("rblx_terrain.generate",icon="MESH_GRID")
-        box.operator("rblx_terrain.export_roblox_package",icon="EXPORT")
-        box.separator()
-        box.label(text="Mesh chunk optimization", icon="MESH_DATA")
-        box.prop(s,"mesh_lod_enabled")
-        if s.mesh_lod_enabled:
-            box.prop(s,"mesh_lod_medium_distance")
-            box.prop(s,"mesh_lod_low_distance")
-            box.prop(s,"mesh_lod_hysteresis")
-            box.label(text="Each chunk switches High / Medium / Low locally by camera distance.",icon="INFO")
-        box.separator()
-        box.prop(s,"mesh_collision_enabled")
-        if s.mesh_collision_enabled:
-            row=box.row(align=True); row.prop(s,"mesh_collision_voxel_size"); row.prop(s,"mesh_collision_bottom_depth")
-            box.prop(s,"mesh_collision_fidelity")
-            box.label(text="Exports individually closed collision pieces with generated or authored caves/chambers. Horizontal sculpting is rasterized when single-valued; folds and holes are rejected.",icon="INFO")
-        box.prop(s,"mesh_render_fidelity"); box.prop(s,"mesh_cast_shadows")
-        box.operator("rblx_terrain.preflight",icon="CHECKMARK")
-        box.operator("rblx_terrain.chunk_mesh",icon="MOD_DECIM")
-        box.operator("rblx_terrain.export_mesh_package",icon="EXPORT")
-        box.label(text="Create chunks, export MeshPackage.json and .meshbin files, then load them in the Studio companion.",icon="INFO")
-        box.operator("rblx_terrain.export_heightmap",text="Export Preview Heightmap",icon="IMAGE")
-        layout.label(text="Production export: 4 studs/pixel, 4096px max per tile.",icon="INFO")
+
+        search_row = layout.row(align=True)
+        search_row.prop(
+            context.scene,
+            "rblx_terrain_search",
+            text="",
+            icon="VIEWZOOM",
+        )
+        if query:
+            search_row.operator(
+                "rblx_terrain.clear_ui_search",
+                text="",
+                icon="X",
+            )
+
+        if query:
+            matches = []
+            result_count = 0
+            for section in _SECTIONS:
+                properties, actions, section_match = _matching_section_entries(
+                    settings, section, query
+                )
+                if properties or actions:
+                    matches.append((section, properties, actions))
+                    result_count += len(properties) + len(actions)
+
+            header, body = layout.panel(
+                "rblx_terrain_search_results",
+                default_closed=False,
+            )
+            header.label(
+                text="Search Results (%d)" % result_count,
+                icon="VIEWZOOM",
+            )
+            if body is not None:
+                if not matches:
+                    body.label(text="No matching settings or tools.", icon="INFO")
+                else:
+                    for section, properties, actions in matches:
+                        body.label(text=section["title"], icon=section["icon"])
+                        _draw_section_contents(
+                            body,
+                            settings,
+                            section,
+                            properties=properties,
+                            actions=actions,
+                            show_notes=False,
+                        )
+                        body.separator(factor=0.7)
+            return
+
+        # Keep the initial sidebar compact. Each group remembers its own
+        # expanded/collapsed state in Blender's UI region.
+        for section in _SECTIONS:
+            header, body = layout.panel(
+                "rblx_terrain_%s" % section["id"],
+                default_closed=True,
+            )
+            header.label(text=section["title"], icon=section["icon"])
+            if body is not None:
+                _draw_section_contents(body, settings, section)
+
 
 def register():
-    register_classes(CLASSES + (RBLX_PT_terrain,))
-    bpy.types.Scene.rblx_terrain = bpy.props.PointerProperty(type=__import__(__package__ + ".operators",fromlist=["RBLXTerrainSettings"]).RBLXTerrainSettings)
+    register_classes(CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))
+    bpy.types.Scene.rblx_terrain_search = bpy.props.StringProperty(
+        name="Search RBLX Terrain",
+        description="Filter terrain settings and tools by name or keyword",
+        default="",
+        options={"TEXTEDIT_UPDATE"},
+    )
+    bpy.types.Scene.rblx_terrain = bpy.props.PointerProperty(
+        type=__import__(
+            __package__ + ".operators",
+            fromlist=["RBLXTerrainSettings"],
+        ).RBLXTerrainSettings
+    )
+
 
 def unregister():
-    if hasattr(bpy.types.Scene,"rblx_terrain"):
+    if hasattr(bpy.types.Scene, "rblx_terrain"):
         del bpy.types.Scene.rblx_terrain
-    unregister_classes(CLASSES + (RBLX_PT_terrain,))
+    if hasattr(bpy.types.Scene, "rblx_terrain_search"):
+        del bpy.types.Scene.rblx_terrain_search
+    unregister_classes(CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))
