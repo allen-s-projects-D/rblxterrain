@@ -627,7 +627,7 @@ def _draw_landform_section(layout, context, actions=None, show_notes=True):
     column.use_property_split = True
     column.use_property_decorate = False
     column.prop(props, "kind")
-    if props.kind not in {"CLIFF", "GLACIER"}:
+    if props.kind not in {"CLIFF", "GLACIER", "VALLEY"}:
         height_label = (
             "Target Elevation" if props.kind == "PLATEAU"
             else "Bank Lift" if props.kind == "VALLEY"
@@ -640,8 +640,9 @@ def _draw_landform_section(layout, context, actions=None, show_notes=True):
     elif props.kind == "MASSIF":
         column.prop(props, "width_studs", text="Peak Width Scale")
     if props.kind in {"VALLEY", "CLIFF", "GLACIER"}:
-        depth_label = "Lava Channel Depth" if props.kind == "VOLCANO" else "Cut / Depression Depth"
-        column.prop(props, "depth_studs", text=depth_label)
+        column.prop(props, "depth_studs", text="Cut / Depression Depth")
+        if props.kind == "VALLEY":
+            column.prop(props, "valley_bank_lift_studs")
     elif props.kind == "VOLCANO":
         column.prop(props, "depth_studs", text="Lava Channel Depth")
     if props.kind in {"RIDGE", "VALLEY", "CLIFF", "GLACIER", "BARRIER"}:
