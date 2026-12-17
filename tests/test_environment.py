@@ -475,6 +475,23 @@ class EnvironmentalGenerationTests(unittest.TestCase):
                         allowed_asset_keys=keys,
                     )
 
+    def test_environment_manifest_accepts_numpy_height_slope_and_biome_grids(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("NumPy is not installed; the package will use the scalar path")
+        height = np.full((53, 53), 0.5, dtype=np.float64)
+        slope = np.zeros((53, 53), dtype=np.float64)
+        biome = np.full((53, 53), 2, dtype=np.int32)
+        manifest = scatter(
+            height, slope, biome, 64.0, 64.0, 0.0, 0.0,
+            208.0, 208.0,
+            tree_density=0.0, rock_density=0.0, vegetation_density=0.0,
+            ecology_enabled=False,
+        )
+        self.assertEqual(manifest["format_version"], 2)
+        self.assertEqual(manifest["instances"], [])
+
     def test_invalid_environment_grids_and_scatter_controls_are_rejected(self):
         height = [[0.5, 0.5], [0.5, 0.5]]
         slope = [[0.0, 0.0], [0.0, 0.0]]
