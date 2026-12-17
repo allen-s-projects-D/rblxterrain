@@ -3,6 +3,8 @@
 import heapq
 import math
 
+from .cache import get_or_compute
+
 
 _NEIGHBORS = (
     (-1, -1, math.sqrt(2.0)), (0, -1, 1.0), (1, -1, math.sqrt(2.0)),
@@ -124,8 +126,7 @@ def apply_river_carving(grid, strength=0.035, threshold_ratio=0.002, bank_width=
     strength = max(0.0, min(0.2, float(strength)))
     threshold_ratio = max(0.0001, min(0.1, float(threshold_ratio)))
     bank_width = max(0.25, min(8.0, float(bank_width)))
-    filled, receiver = _priority_flood(grid)
-    accumulation = _multiple_flow_accumulation(grid, filled, receiver)
+    filled, receiver, accumulation = _cached_drainage_fields(grid)
     count = width * height
     threshold = max(4.0, count * threshold_ratio)
     log_scale = max(1.0, math.log1p(count / threshold))
@@ -489,7 +490,7 @@ def analyze_watersheds(grid):
     if not all(math.isfinite(value) for row in elevations for value in row):
         raise ValueError("Watershed analysis requires finite elevations")
 
-    filled, flood_receiver = _priority_flood(elevations)
+    filled, flood_receiver, mfd_accumulation = _cached_drainage_fields(elevations)
     count = rows * columns
     receivers = [-1] * count
     directions = [[-1] * columns for _ in range(rows)]
@@ -533,7 +534,6 @@ def analyze_watersheds(grid):
     heapq.heapify(ready)
     processed = 0
     accumulation = [1.0] * count
-    mfd_accumulation = _multiple_flow_accumulation(elevations, filled, flood_receiver)
     stream_order = [1] * count
     maximum_upstream_order = [0] * count
     maximum_upstream_count = [0] * count
