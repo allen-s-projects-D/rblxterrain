@@ -13,6 +13,7 @@ from .rblxterrain.engine import (
     apply_continental_mountains, generate_heightfield_steps,
     iter_hydraulic_erosion, iter_thermal_erosion,
 )
+from .rblxterrain.hydrology import iter_river_carving
 from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
@@ -928,7 +929,10 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
         strength = cfg.river_strength if use_scene else float(layer.get("river_strength", 0.025))
         threshold = settings.river_threshold if use_scene else float(layer.get("threshold", 0.002))
         if strength:
-            apply_river_carving(candidate, strength, threshold)
+            def river_steps():
+                yield from iter_river_carving(candidate, strength, threshold)
+                return candidate
+            return river_steps()
         return candidate
 
     def lake_basin(current, layer):
