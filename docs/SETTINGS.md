@@ -239,3 +239,21 @@ Generated meshes carry `RBLX_Elevation`, `RBLX_BaseElevation`, `RBLX_Slope`, `RB
 Create chunks before exporting. Three-tier render LOD is opt-in. When enabled, registered persistent assets allow the generated LocalScript to load one active tier per chunk; without those assets, the compatibility path retains all three tiers and switches visibility. Imported chunk Models use atomic instance streaming so render geometry and collision proxies stream together when Workspace.StreamingEnabled is enabled. Single-tier packages use Roblox's native SLIM distant representation when supported. Version 1 packages remain importable with the legacy package-wide tier selector; newer packages use camera-distance transitions and multi-piece collision volumes.
 
 The Studio companion can explicitly publish every LOD and collision payload as Roblox Mesh assets. It stores the resulting asset IDs under ReplicatedStorage/RBLXTerrainMeshAssets; save the place to retain that registry. Asset publishing is a separate action from placement and requires Studio asset-publishing API availability and permissions. See docs/MESH_EXPORT.md.
+
+
+## Performance and adaptive generation
+
+| Setting | Meaning |
+|---|---|
+| Resolution Strategy | Manual, Large World Preview (~256 studs), World Authoring (~64 studs), or High Detail (~16 studs). Adaptive modes calculate an odd square sample count from the larger world dimension and respect the 1.1-million-vertex safety cap. |
+| Grid Resolution | Explicit sample count used only when Resolution Strategy is Manual. Even values are rounded up to the next odd value. |
+| Generation RAM Limit (MiB) | Refuses generation when the conservative peak-memory estimate exceeds the configured budget. Default 4,096 MiB. |
+| Estimate Generation Memory | Reports the effective sample count, selected strategy and estimated peak RAM before generation. |
+
+The estimate is a planning bound, not an exact reading of Blender's allocator or GPU memory. It includes heightfield/scratch arrays, mesh data, attributes and temporary construction buffers. NumPy and pure-Python fallback paths use different conservative assumptions.
+
+The interactive Generate Terrain operator reports progress and handles Esc between row, erosion and mesh batches. The previously generated terrain remains in place until the staged replacement is complete. The synchronous engine functions remain usable from scripts and tests.
+
+**Create Adaptive World Preview** samples the existing source mesh to at most 256 vertices per axis. It is a separate inspection proxy; it does not change the source. The existing 4-stud voxel preview retains its small-region sample budget.
+
+Noise lattice hashes and drainage analysis fields use bounded process-local caches. Connected multi-tile mosaic assembly reports mismatched shared-edge elevations before connected edits are written back. See [PERFORMANCE.md](PERFORMANCE.md) for cache limits, the tile boundary report and implementation details.
