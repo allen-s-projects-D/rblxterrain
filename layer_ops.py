@@ -112,7 +112,10 @@ class RBLX_UL_TerrainLayers(bpy.types.UIList):
     def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index=0, flt_flag=0):
         if self.layout_type in {"DEFAULT", "COMPACT"}:
             row = layout.row(align=True)
-            row.prop(item, "enabled", text="")
+            if item.kind == "BASE_LANDMASS":
+                row.label(text="", icon="CHECKBOX_HLT")
+            else:
+                row.prop(item, "enabled", text="")
             row.prop(item, "name", text="", emboss=False, icon="NODETREE")
             row.label(text=LAYER_TYPES[item.kind]["category"].title())
         elif self.layout_type == "GRID":
