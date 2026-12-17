@@ -39,7 +39,8 @@ LAYER_FIELDS = (
     "name", "kind", "enabled", "opacity", "blend_mode", "mask_mode",
     "mask_regions", "use_scene_settings", "strength", "frequency",
     "iterations", "rain", "sediment_capacity", "deposition", "inertia",
-    "evaporation", "minimum_slope", "threshold", "talus",
+    "evaporation", "minimum_slope", "threshold", "river_strength",
+    "talus", "thermal_iterations",
     "thermal_strength", "seed_offset", "landmass", "continent_scale",
     "continent_power", "macro_amplitude", "hills_amplitude",
     "detail_amplitude", "temperature_offset", "moisture_offset",
@@ -92,7 +93,9 @@ class RBLX_PG_TerrainLayer(bpy.types.PropertyGroup):
     evaporation: FloatProperty(name="Water Evaporation", default=0.015, min=0.0, max=0.95)
     minimum_slope: FloatProperty(name="Minimum Slope", default=0.01, min=0.0001, max=0.25)
     threshold: FloatProperty(name="Drainage Threshold", default=0.002, min=0.0001, max=0.1)
+    river_strength: FloatProperty(name="River Carving Strength", default=0.025, min=0.0, max=0.2)
     talus: FloatProperty(name="Talus Threshold", default=0.035, min=0.0, max=0.5)
+    thermal_iterations: IntProperty(name="Thermal Passes", default=2, min=0, max=100)
     thermal_strength: FloatProperty(name="Thermal Strength", default=0.18, min=0.0, max=1.0)
     seed_offset: IntProperty(name="Seed Offset", default=0, min=-2147483647, max=2147483647)
 
