@@ -90,6 +90,40 @@ class WatershedAnalysisTests(unittest.TestCase):
         for reach in network["reaches"]:
             self.assertEqual(reach["basin_id"], target)
 
+    def test_flat_filled_depressions_keep_a_terminating_d8_graph(self):
+        flat = [[12.0 for _ in range(13)] for _ in range(13)]
+        result = analyze_watersheds(flat)
+        self.assertAlmostEqual(
+            sum(item["area_cells"] for item in result["outlets"]),
+            13 * 13,
+            places=6,
+        )
+        for y in range(1, 12):
+            for x in range(1, 12):
+                path = trace_downstream(result, x, y)
+                self.assertGreaterEqual(len(path), 2)
+                self.assertEqual(len(path), len(set(path)))
+
+    def test_lake_spill_path_forces_a_downstream_river_reach(self):
+        result = analyze_watersheds(sloped_terrain(25, 25))
+        path = trace_downstream(result, 12, 12)
+        basin_id = result["basin_ids"][12][12]
+        network = extract_river_network(
+            result,
+            minimum_accumulation_cells=100000.0,
+            minimum_order=1,
+            basin_id=basin_id,
+            mandatory_paths=[path],
+        )
+        self.assertGreaterEqual(network["channel_cell_count"], len(path))
+        self.assertGreaterEqual(len(network["reaches"]), 1)
+        cells = {
+            (x, y)
+            for reach in network["reaches"]
+            for x, y in reach["cells"]
+        }
+        self.assertTrue(set(path).issubset(cells))
+
     def test_invalid_grids_and_thresholds_are_rejected(self):
         with self.assertRaises(ValueError):
             analyze_watersheds([[1.0, 2.0], [3.0, 4.0]])
@@ -200,6 +234,26 @@ class CoastalShapingTests(unittest.TestCase):
         self.assertGreater(stats["changed_cells"], 0)
         self.assertLess(grid[10][10], 20.0)
         self.assertGreater(grid[10][11], grid[10][10])
+
+    def test_optional_world_edge_can_be_treated_as_a_coast(self):
+        land = [[10.0 for _ in range(9)] for _ in range(9)]
+        no_shore = [row[:] for row in land]
+        shore = [row[:] for row in land]
+        stats_without = apply_coastal_shaping(
+            no_shore, 4.0, 4.0, 0.0,
+            beach_width_studs=8.0, beach_height_studs=1.0,
+            tidal_flat_width_studs=0.0, cliff_band_width_studs=0.0,
+            generate_islands=False, boundary_is_shore=False,
+        )
+        stats_with = apply_coastal_shaping(
+            shore, 4.0, 4.0, 0.0,
+            beach_width_studs=8.0, beach_height_studs=1.0,
+            tidal_flat_width_studs=0.0, cliff_band_width_studs=0.0,
+            generate_islands=False, boundary_is_shore=True,
+        )
+        self.assertEqual(stats_without["changed_cells"], 0)
+        self.assertGreater(stats_with["changed_cells"], 0)
+        self.assertLess(shore[4][0], no_shore[4][0])
 
     def test_offshore_islets_are_seeded_and_deterministic(self):
         source = [[-4.0 for _ in range(25)] for _ in range(25)]
