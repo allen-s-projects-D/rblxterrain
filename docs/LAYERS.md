@@ -29,7 +29,7 @@ Open **N → RBLX Terrain → Procedural Layer Stack**.
 - **Remove:** Delete a selected non-base layer from the stack.
 - **Parameters:** Select **Use Global Settings** to use the existing terrain settings for that layer. Turn it off to reveal that layer's supported custom controls.
 - **Opacity:** Blend the layer contribution from 0 to 1. A zero-opacity layer is skipped.
-- **Blend Mode:** Choose Mix, Add, Maximum, Minimum or Subtract. These operate on the signed elevation change between the accumulated surface and the candidate layer result.
+- **Blend Mode:** Choose Mix, Maximum, Minimum or Subtract. Mix interpolates the candidate signed elevation change; Maximum applies only positive changes, Minimum applies only negative changes, and Subtract removes the magnitude of the change.
 - **Region Mask:** Choose No Mask, Include Regions or Exclude Regions. Enter one or more exact World Designer curve object names, separated by commas. The selected polygon boundaries are rasterized into a smooth world-space mask using each region's transition distance.
 
 The Base Landmass is a required starting field. It cannot be duplicated, deleted, disabled, masked or moved below another layer. All other layers can be enabled, duplicated, reordered and removed.
