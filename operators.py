@@ -717,23 +717,51 @@ def _merge_layer_region_fields(target, source, layer, mask):
     opacity = float(layer.get("opacity", 1.0))
     rows = len(target["biome_ids"])
     columns = len(target["biome_ids"][0]) if rows else 0
-    for z in range(rows):
-        for x in range(columns):
-            weight = opacity * (1.0 if mask is None else float(mask[z][x]))
-            if weight <= 0.0:
-                continue
-            target["temperature_bias"][z][x] = (
-                target["temperature_bias"][z][x] * (1.0 - weight)
-                + float(source["temperature_bias"][z][x]) * weight
-            )
-            target["moisture_bias"][z][x] = (
-                target["moisture_bias"][z][x] * (1.0 - weight)
-                + float(source["moisture_bias"][z][x]) * weight
-            )
-            source_strength = float(source["biome_strengths"][z][x]) * weight
-            if source_strength > float(target["biome_strengths"][z][x]):
-                target["biome_ids"][z][x] = int(source["biome_ids"][z][x])
-                target["biome_strengths"][z][x] = source_strength
+    try:
+        import numpy as np
+        weight = np.full((rows, columns), opacity, dtype=np.float32)
+        if mask is not None:
+            mask_values = np.asarray(mask, dtype=np.float32)
+            if mask_values.shape != (rows, columns) or not np.isfinite(mask_values).all():
+                raise ValueError("Region layer mask must be finite and match the terrain grid")
+            weight *= mask_values
+        old_temperature = np.asarray(target["temperature_bias"], dtype=np.float32)
+        old_moisture = np.asarray(target["moisture_bias"], dtype=np.float32)
+        source_temperature = np.asarray(source["temperature_bias"], dtype=np.float32)
+        source_moisture = np.asarray(source["moisture_bias"], dtype=np.float32)
+        target["temperature_bias"] = (
+            old_temperature * (1.0 - weight) + source_temperature * weight
+        )
+        target["moisture_bias"] = (
+            old_moisture * (1.0 - weight) + source_moisture * weight
+        )
+        old_ids = np.asarray(target["biome_ids"], dtype=np.uint8)
+        old_strengths = np.asarray(target["biome_strengths"], dtype=np.float32)
+        source_ids = np.asarray(source["biome_ids"], dtype=np.uint8)
+        source_strengths = np.asarray(source["biome_strengths"], dtype=np.float32) * weight
+        wins = source_strengths > old_strengths
+        target["biome_ids"] = np.where(wins, source_ids, old_ids).astype(np.uint8, copy=False)
+        target["biome_strengths"] = np.where(
+            wins, source_strengths, old_strengths
+        ).astype(np.float32, copy=False)
+    except ImportError:
+        for z in range(rows):
+            for x in range(columns):
+                weight = opacity * (1.0 if mask is None else float(mask[z][x]))
+                if weight <= 0.0:
+                    continue
+                target["temperature_bias"][z][x] = (
+                    target["temperature_bias"][z][x] * (1.0 - weight)
+                    + float(source["temperature_bias"][z][x]) * weight
+                )
+                target["moisture_bias"][z][x] = (
+                    target["moisture_bias"][z][x] * (1.0 - weight)
+                    + float(source["moisture_bias"][z][x]) * weight
+                )
+                source_strength = float(source["biome_strengths"][z][x]) * weight
+                if source_strength > float(target["biome_strengths"][z][x]):
+                    target["biome_ids"][z][x] = int(source["biome_ids"][z][x])
+                    target["biome_strengths"][z][x] = source_strength
 
 
 def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
