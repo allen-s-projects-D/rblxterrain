@@ -80,9 +80,6 @@ def _presets_for_ui():
     ))
 
 
-def _preset_category_items(_self, _context):
-    return list(CATEGORY_ITEMS)
-
 
 def _update_preset_category(settings, context):
     items = _preset_enum_items(settings, context)
@@ -502,7 +499,7 @@ def rebuild_asset_browser_library(context, presets=None):
 
 class RBLX_PG_TerrainPresetSettings(bpy.types.PropertyGroup):
     category: EnumProperty(
-        name="Preset Category", items=_preset_category_items,
+        name="Preset Category", items=CATEGORY_ITEMS,
         default="MOUNTAIN_FORMATION", update=_update_preset_category,
     )
     selected_preset: EnumProperty(name="Preset", items=_preset_enum_items)

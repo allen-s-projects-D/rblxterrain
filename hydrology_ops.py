@@ -8,7 +8,9 @@ import os
 import bpy
 from bpy.props import StringProperty
 
-from .advanced_shaping_ops import _collect_selected_tiles, _write_mosaic
+from .advanced_shaping_ops import (
+    _collect_selected_tiles, _report_tile_boundary_validation, _write_mosaic,
+)
 from .rblxterrain.hydrology import (
     analyze_watersheds,
     apply_coastal_shaping,
@@ -494,6 +496,7 @@ class RBLX_OT_analyze_watersheds(bpy.types.Operator):
     def execute(self, context):
         try:
             _, mosaic = _collect_selected_tiles(context)
+            _report_tile_boundary_validation(self, mosaic)
             analysis = analyze_watersheds(mosaic["grid"])
             _write_watershed_attributes(mosaic, analysis)
             divide = _create_watershed_divides(context.scene, mosaic, analysis)
@@ -521,6 +524,7 @@ class RBLX_OT_generate_river_network(bpy.types.Operator):
         lake_object = None
         try:
             _, mosaic = _collect_selected_tiles(context)
+            _report_tile_boundary_validation(self, mosaic)
             analysis = analyze_watersheds(mosaic["grid"])
             network = extract_river_network(
                 analysis,
@@ -584,6 +588,7 @@ class RBLX_OT_generate_lake_river_network(bpy.types.Operator):
         settings = context.scene.rblx_terrain
         try:
             _, mosaic = _collect_selected_tiles(context)
+            _report_tile_boundary_validation(self, mosaic)
             analysis = analyze_watersheds(mosaic["grid"])
             spill = _find_lake_spill(context.scene, mosaic, analysis, lake_object)
             network = extract_river_network(
@@ -640,6 +645,7 @@ class RBLX_OT_shape_coastal_systems(bpy.types.Operator):
         settings = context.scene.rblx_terrain
         try:
             _, mosaic = _collect_selected_tiles(context)
+            _report_tile_boundary_validation(self, mosaic)
             stats = apply_coastal_shaping(
                 mosaic["grid"], mosaic["spacing_x"], mosaic["spacing_y"],
                 mosaic["sea_level"],

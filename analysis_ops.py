@@ -558,7 +558,8 @@ class RBLX_OT_create_terrain_cross_section(bpy.types.Operator):
             profile = []
             cumulative = 0.0
             previous = None
-            for world_point in samples:
+            for sample_point in samples:
+                world_point = Vector(sample_point)
                 local = local_matrix @ world_point
                 gx = (local.x - x_min) / max(1e-12, x_max - x_min) * (nx - 1)
                 gy = (local.y - y_min) / max(1e-12, y_max - y_min) * (nz - 1)

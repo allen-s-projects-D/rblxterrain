@@ -80,10 +80,10 @@ jobs:
           EXPECTED_VERSION: ${{ matrix.version }}
         run: |
           blender --version
-          blender --background --python-expr "import bpy, os; expected=os.environ['EXPECTED_VERSION']; actual='.'.join(map(str,bpy.app.version[:3])); assert actual == expected, (actual, expected)"
+          blender --background --python-exit-code 1 --python-expr "import bpy, os; expected=os.environ['EXPECTED_VERSION']; actual='.'.join(map(str,bpy.app.version[:3])); assert actual == expected, (actual, expected)"
 
       - name: Test Blender add-on registration, mesh generation and edit preservation
-        run: blender --background --factory-startup --python tests/blender_smoke.py
+        run: blender --background --python-exit-code 1 --factory-startup --python tests/blender_smoke.py
 
       - name: Build Blender Extension packages
         run: python3 scripts/build_extension.py

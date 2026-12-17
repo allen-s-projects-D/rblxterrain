@@ -109,7 +109,8 @@ def _cluster_noise(world_x, world_z, seed, salt, scale=420.0):
 
 def _sample_grid(grid, world_x, world_z, origin_x, origin_z, width, depth):
     """Bilinearly sample a pixel-centred field with an optional multi-cell halo."""
-    rows, columns = len(grid), len(grid[0]) if grid else 0
+    rows = len(grid)
+    columns = len(grid[0]) if rows else 0
     if rows < 2 or columns < 2:
         raise ValueError("Environmental sampling needs matching grids of at least 2x2")
     min_x, min_z = origin_x - width * 0.5, origin_z - depth * 0.5
@@ -124,7 +125,8 @@ def _sample_grid(grid, world_x, world_z, origin_x, origin_z, width, depth):
 
 
 def _nearest_grid(grid, world_x, world_z, origin_x, origin_z, width, depth):
-    rows, columns = len(grid), len(grid[0]) if grid else 0
+    rows = len(grid)
+    columns = len(grid[0]) if rows else 0
     min_x, min_z = origin_x - width * 0.5, origin_z - depth * 0.5
     fx = (world_x - min_x) * columns / width - 0.5
     fz = (world_z - min_z) * rows / depth - 0.5
@@ -718,7 +720,8 @@ def build_environment_manifest(
     required_margin = buffer_studs + 4.0
     if sample_width < width + required_margin * 2 or sample_depth < depth + required_margin * 2:
         raise ValueError("Environmental sample fields must include the tile plus the interaction halo")
-    rows, columns = len(height_grid), len(height_grid[0]) if height_grid else 0
+    rows = len(height_grid)
+    columns = len(height_grid[0]) if rows else 0
     if rows < 2 or columns < 2:
         raise ValueError("Environmental source grids must be at least 2x2")
     for label, grid in (("slope", slope_grid), ("biome", biome_grid)):

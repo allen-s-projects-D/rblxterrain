@@ -158,7 +158,8 @@ def write_heightmap_metadata(path, grid, width_studs, depth_studs, vertical_scal
                              value_scale=None, value_offset=None, studs_per_pixel=None,
                              sample_spacing_x_studs=None, sample_spacing_z_studs=None):
     """Write a sidecar JSON describing the exact Studio selection settings."""
-    height, width = len(grid), len(grid[0]) if grid else 0
+    height = len(grid)
+    width = len(grid[0]) if height else 0
     observed_min = min(min(float(v) for v in row) for row in grid) if height else 0.0
     observed_max = max(max(float(v) for v in row) for row in grid) if height else 0.0
     resolved_scale = float(vertical_scale_studs if value_scale is None else value_scale)
@@ -298,7 +299,7 @@ def write_roblox_studio_instructions(path, width_studs, depth_studs, vertical_ra
 
 def write_heightmap_raw16(path, grid, minimum=0.0, maximum=1.0, value_scale=1.0, value_offset=0.0):
     """Write big-endian unsigned 16-bit samples in the same top-down order as Height.png."""
-    if not grid or len(grid) < 2 or len(grid[0]) < 2:
+    if len(grid) < 2 or len(grid[0]) < 2:
         raise ValueError("Raw heightmap must be at least 2x2")
     if maximum <= minimum:
         raise ValueError("Heightmap maximum must exceed minimum")

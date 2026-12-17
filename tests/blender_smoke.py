@@ -153,6 +153,9 @@ try:
         "REGIONAL_TERRAIN", "Smoke Region", captured_region
     )
     assert normalized_region["payload"]["geometry"]["cyclic"]
+    assert abs(
+        normalized_region["payload"]["region_parameters"]["range_direction"] - 30.0
+    ) < 1e-5
     lake_curve = lake_region.data
     bpy.data.objects.remove(lake_region, do_unlink=True)
     if lake_curve.users == 0:
@@ -200,6 +203,12 @@ try:
     assert scene.rblx_terrain_search == ""
     settings.width = 128.0
     settings.depth = 128.0
+    # Keep the smoke-test noise envelope proportional to its small tile so
+    # the low-resolution grid still samples a meaningful mountain field.
+    settings.world_span = 1024.0
+    settings.mountain_amplitude = 1.2
+    settings.mountain_scale = 5.0
+    settings.range_frequency = 4.0
     settings.resolution = 33
     settings.erosion_iterations = 0
     settings.thermal_iterations = 0
@@ -244,8 +253,14 @@ try:
     settings.resolution = 1025
     settings.resolution_mode = "MANUAL"
     settings.generation_memory_limit_mb = 256
-    result = bpy.ops.rblx_terrain.generate()
-    assert "CANCELLED" in result, result
+    try:
+        result = bpy.ops.rblx_terrain.generate()
+    except RuntimeError as exc:
+        # Blender raises RuntimeError for an operator that reports ERROR and
+        # returns CANCELLED in background mode.
+        assert "Estimated peak memory" in str(exc), str(exc)
+    else:
+        assert "CANCELLED" in result, result
     assert bpy.data.objects[settings.output_name].data is original_source_mesh
     settings.resolution = 33
     settings.generation_memory_limit_mb = 4096
@@ -412,6 +427,9 @@ try:
     assert abs((self_region_base - world_base_attr.data[region_center].value) - 20.0) < 1e-3
     assert abs((obj.data.vertices[region_center].co.z - self_region_base) - 2.0) < 1e-3
 
+    bpy.ops.object.select_all(action="DESELECT")
+    region.select_set(True)
+    bpy.context.view_layer.objects.active = region
     result = bpy.ops.rblx_terrain.delete_world_region()
     assert "FINISHED" in result, result
     obj = bpy.data.objects.get("RBLX_Terrain")
@@ -440,6 +458,7 @@ try:
     )
     assert "FINISHED" in result, result
     lake_region = bpy.context.view_layer.objects.active
+    lake_region_name = lake_region.name
     lake_region.rblx_world_region.feature_type = "LAKE"
     lake_region.rblx_world_region.lake_level_offset_studs = 20.0
     lake_region.rblx_world_region.lake_depth_studs = 30.0
@@ -453,13 +472,13 @@ try:
     lake_region.rblx_world_region.transition_distance_studs = 8.0
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
-    water_surface = bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name)
+    water_surface = bpy.data.objects.get("RBLX_WaterSurface_" + lake_region_name)
     assert water_surface is not None and water_surface.type == "MESH"
     assert len(water_surface.data.polygons) >= 2
     assert abs(float(water_surface.data.vertices[0].co.z) - 20.0) < 1e-5
     assert len(water_surface.data.vertices) >= 8
     assert len(water_surface.data.polygons) == 3 * (len(water_surface.data.vertices) // 2) - 4
-    lake_islands = bpy.data.objects.get("RBLX_LakeIslands_" + lake_region.name)
+    lake_islands = bpy.data.objects.get("RBLX_LakeIslands_" + lake_region_name)
     assert lake_islands is not None and len(lake_islands.data.polygons) > 0
     lake_edge_counts = {}
     for polygon_face in water_surface.data.polygons:
@@ -475,25 +494,25 @@ try:
         layer for layer in settings.layers if layer.kind == "LAKE_BASIN"
     )
     lake_layer.mask_mode = "EXCLUDE"
-    lake_layer.mask_regions = lake_region.name
+    lake_layer.mask_regions = lake_region_name
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
-    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name) is None
-    assert bpy.data.objects.get("RBLX_LakeIslands_" + lake_region.name) is None
+    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region_name) is None
+    assert bpy.data.objects.get("RBLX_LakeIslands_" + lake_region_name) is None
     lake_layer.mask_mode = "NONE"
     lake_layer.mask_regions = ""
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
-    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name) is not None
+    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region_name) is not None
     lake_layer.enabled = False
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
-    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name) is None
-    assert bpy.data.objects.get("RBLX_LakeIslands_" + lake_region.name) is None
+    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region_name) is None
+    assert bpy.data.objects.get("RBLX_LakeIslands_" + lake_region_name) is None
     lake_layer.enabled = True
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
-    water_surface = bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name)
+    water_surface = bpy.data.objects.get("RBLX_WaterSurface_" + lake_region_name)
     assert water_surface is not None
 
     obj = bpy.data.objects.get("RBLX_Terrain")
@@ -505,8 +524,8 @@ try:
     bpy.context.view_layer.objects.active = lake_region
     result = bpy.ops.rblx_terrain.delete_world_region()
     assert "FINISHED" in result, result
-    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name) is None
-    assert bpy.data.objects.get("RBLX_LakeIslands_" + lake_region.name) is None
+    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region_name) is None
+    assert bpy.data.objects.get("RBLX_LakeIslands_" + lake_region_name) is None
 
     # Export capture must read the same edit field used by regeneration.
     operator_module = importlib.import_module("rblx_terrain_studio.operators")
@@ -558,12 +577,13 @@ try:
     source = bpy.data.objects.get("RBLX_Terrain")
     base_before = source.data.attributes.get("RBLX_BaseElevation").data[0].value
     pad_probe_index = (16 - 4) * 33 + (16 - 4)
-    pad_height_before_regen = source.data.vertices[pad_probe_index].co.z
     context_scene = bpy.context.scene
     context_scene.cursor.location = (128.0, -256.0, 0.0)
     result = bpy.ops.rblx_terrain.flatten_building_pad()
     assert "FINISHED" in result, result
     assert source.get("rblxterrain_building_pad_count") == 1
+    # Compare against the post-pad surface, not the pre-edit terrain.
+    pad_height_before_regen = source.data.vertices[pad_probe_index].co.z
     base_after = source.data.attributes.get("RBLX_BaseElevation").data[0].value
     assert abs(base_after - base_before) < 1e-5
     result = bpy.ops.rblx_terrain.generate()
@@ -705,6 +725,43 @@ try:
     east.select_set(True)
     bpy.context.view_layer.objects.active = source
 
+    # Use a deliberately low-relief, world-consistent profile for road/river
+    # authoring so the straight cross-tile smoke route satisfies the default
+    # 12% longitudinal grade constraint.
+    settings.landmass = 1.0
+    settings.continent_scale = 0.1
+    settings.continent_power = 0.2
+    settings.warp_strength = 0.0
+    settings.macro_amplitude = 0.0
+    settings.hills_amplitude = 0.0
+    settings.detail_amplitude = 0.0
+    settings.mountain_amplitude = 0.0
+    settings.erosion_iterations = 0
+    settings.thermal_iterations = 0
+    settings.river_strength = 0.0
+    settings.output_name = "RBLX_Terrain"
+    settings.origin_x = 128.0
+    bpy.ops.object.select_all(action="DESELECT")
+    source.select_set(True)
+    bpy.context.view_layer.objects.active = source
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    source = bpy.data.objects.get("RBLX_Terrain")
+    settings.output_name = "RBLX_Terrain_East"
+    settings.origin_x = 256.0
+    bpy.ops.object.select_all(action="DESELECT")
+    east.select_set(True)
+    bpy.context.view_layer.objects.active = east
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    east = bpy.data.objects.get("RBLX_Terrain_East")
+    settings.output_name = "RBLX_Terrain"
+    settings.origin_x = 128.0
+    bpy.ops.object.select_all(action="DESELECT")
+    source.select_set(True)
+    east.select_set(True)
+    bpy.context.view_layer.objects.active = source
+
     # Apply an actual road and river channel from a shared world-space Poly path.
     cross_data = bpy.data.curves.new("RBLX_CrossTilePath_Curve", "CURVE")
     cross_data.dimensions = "3D"
@@ -763,6 +820,13 @@ try:
     settings.erosion_iterations = 8
     settings.river_strength = 0.025
     settings.thermal_iterations = 1
+    # Connected erosion permits changing the erosion controls, but verifies
+    # that the base terrain, procedural stack and region state still match.
+    active_field_signature = operator_module._terrain_generation_field_signature(
+        settings, context_scene
+    )
+    assert active_field_signature == source.get("rblxterrain_field_signature")
+    assert active_field_signature == east.get("rblxterrain_field_signature")
     result = bpy.ops.rblx_terrain.connected_erosion()
     assert "FINISHED" in result, result
     settings.erosion_iterations = 0
