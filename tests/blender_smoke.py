@@ -153,6 +153,9 @@ try:
         "REGIONAL_TERRAIN", "Smoke Region", captured_region
     )
     assert normalized_region["payload"]["geometry"]["cyclic"]
+    assert abs(
+        normalized_region["payload"]["region_parameters"]["range_direction"] - 30.0
+    ) < 1e-5
     lake_curve = lake_region.data
     bpy.data.objects.remove(lake_region, do_unlink=True)
     if lake_curve.users == 0:
