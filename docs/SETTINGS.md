@@ -1,3 +1,31 @@
+## World Designer regions
+
+World Designer region settings are stored on editable Blender Poly/Bezier boundary curves and are configured in the RBLX Terrain sidebar. See [WORLD_DESIGNER.md](WORLD_DESIGNER.md) for the authoring workflow.
+
+| Setting | Meaning |
+|---|---|
+| Regional Feature | General Region, Mountain Range, Lake, Swamp, Forest, Plateau or Coastline. |
+| Terrain Profile | Regional relief family: Custom, Alpine Mountains, Elevated Highlands, River Basin, Grassland Plains, Wetlands, Coastal Lowlands or Volcanic Ranges. |
+| Climate / Biome | Regional temperature/moisture baseline and automatic or explicit biome classification. |
+| Priority | Higher values blend over lower-priority region layers where boundaries overlap. |
+| Elevation Offset | Relative elevation adjustment in studs. |
+| Transition Distance | Feather distance in world studs across the boundary. |
+| Noise Amplitude / Frequency | Regional height variation and its spatial scale. |
+| Macro / Hill / Mountain Relief | Independent regional relief multipliers. |
+| Ridge Frequency / Direction / Sharpness | Regional ridge spacing, orientation and crest profile. |
+| Valley Definition | Strength of valley separation in the regional ridgeline field. |
+| Noise Seed Offset | Deterministic region-specific variation independent of tile partition. |
+| Lake Water Level Offset | Separate Blender lake-surface height relative to world Sea Level Y. |
+| Lake Depth | Target basin depth below the lake surface. |
+| Feature Elevation | Plateau top elevation relative to world Sea Level Y. |
+| Flatten Strength | How strongly a Lake or Plateau region approaches its target elevation. |
+
+Region mask/noise sampling is world-coordinate anchored. Keep the same seed and world envelope on adjoining tiles. Higher-priority regions are applied after lower-priority regions. Manual biome painting takes precedence over regional biome layers.
+
+Local region updates require an unchunked World Designer-enabled regular grid. They reuse the stored RBLX_WorldBaseElevation, update terrain vertices inside the changed region bounds plus transition feather, and preserve sculpt offsets. When region overlaps affect climate/biome assignment, regional masks are reevaluated in priority order to keep field attributes consistent.
+
+Lake water-surface objects are currently Blender authoring meshes and are not yet serialized into the Roblox terrain package or Studio companion manifest; export/place them separately. Lake basin elevation and biome fields do flow through the existing terrain exporter.
+
 # Settings reference
 
 ## Dimensions and coordinates
