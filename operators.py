@@ -125,6 +125,78 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     surface_hydrology_erosion_mm_per_hour: FloatProperty(name="Surface Erosion (mm/hour)", default=2.0, min=0.0, max=100.0)
     surface_hydrology_deposition_mm_per_hour: FloatProperty(name="Surface Deposition (mm/hour)", default=2.0, min=0.0, max=100.0)
     surface_hydrology_open_boundary: BoolProperty(name="Drain at World Boundary", default=True)
+
+    # Connected watershed and automatic river authoring.
+    hydrology_channel_threshold_cells: FloatProperty(
+        name="Channel Accumulation Threshold",
+        description="Minimum D8 contributing area in samples before a stream is extracted",
+        default=48.0, min=2.0, max=1000000.0,
+    )
+    hydrology_minimum_stream_order: IntProperty(
+        name="Minimum Stream Order", default=1, min=1, max=32,
+    )
+    hydrology_channel_width_studs: FloatProperty(
+        name="Main Channel Width", default=16.0, min=2.0, max=512.0,
+    )
+    hydrology_channel_depth_studs: FloatProperty(
+        name="Main Channel Depth", default=6.0, min=0.25, max=128.0,
+    )
+    hydrology_valley_width_studs: FloatProperty(
+        name="River Valley Width", default=128.0, min=8.0, max=4096.0,
+    )
+    hydrology_valley_depth_studs: FloatProperty(
+        name="River Valley Depth", default=12.0, min=0.0, max=256.0,
+    )
+    hydrology_water_base_depth_studs: FloatProperty(
+        name="Base River Water Depth", default=1.5, min=0.1, max=64.0,
+    )
+    hydrology_water_depth_scale_studs: FloatProperty(
+        name="Flow Depth Scale", default=2.5, min=0.0, max=64.0,
+    )
+    hydrology_waterfall_drop_threshold_studs: FloatProperty(
+        name="Waterfall Drop Threshold", default=8.0, min=0.5, max=512.0,
+    )
+    hydrology_create_water_geometry: BoolProperty(
+        name="Generate Water Geometry", default=True,
+    )
+    hydrology_overland_water_minimum_depth_m: FloatProperty(
+        name="Minimum Runoff Water Depth (m)", default=0.002, min=0.0, max=1.0,
+    )
+
+    # Coastal profile controls.
+    coastal_beach_width_studs: FloatProperty(
+        name="Beach Width", default=48.0, min=0.0, max=2048.0,
+    )
+    coastal_beach_height_studs: FloatProperty(
+        name="Beach Rise", default=2.0, min=0.0, max=128.0,
+    )
+    coastal_tidal_flat_width_studs: FloatProperty(
+        name="Tidal Flat Width", default=36.0, min=0.0, max=2048.0,
+    )
+    coastal_tidal_flat_depth_studs: FloatProperty(
+        name="Tidal Flat Depth", default=1.25, min=0.0, max=64.0,
+    )
+    coastal_cliff_band_width_studs: FloatProperty(
+        name="Coastal Cliff Band", default=24.0, min=0.0, max=1024.0,
+    )
+    coastal_cliff_lip_height_studs: FloatProperty(
+        name="Coastal Cliff Lip", default=18.0, min=0.0, max=512.0,
+    )
+    coastal_island_spacing_studs: FloatProperty(
+        name="Offshore Island Spacing", default=900.0, min=64.0, max=8192.0,
+    )
+    coastal_island_radius_studs: FloatProperty(
+        name="Offshore Island Radius", default=72.0, min=8.0, max=1024.0,
+    )
+    coastal_island_peak_height_studs: FloatProperty(
+        name="Offshore Island Relief", default=28.0, min=0.0, max=512.0,
+    )
+    coastal_generate_islands: BoolProperty(
+        name="Generate Offshore Islands", default=True,
+    )
+    coastal_boundary_is_shore: BoolProperty(
+        name="Treat Selected World Edge as Coast", default=False,
+    )
     deform_mode: EnumProperty(name="Brush Mode", items=[
         ("RAISE", "Raise", "Raise terrain"),
         ("LOWER", "Lower", "Lower terrain"),
@@ -463,8 +535,6 @@ def _capture_sculpt_delta_grid(source, samples_x, samples_z):
             if obj.type != "MESH":
                 continue
             base_attr = obj.data.attributes.get("RBLX_WorldBaseElevation")
-            if base_attr is None:
-                base_attr = obj.data.attributes.get("RBLX_WorldBaseElevation")
             if base_attr is None:
                 base_attr = obj.data.attributes.get("RBLX_BaseElevation")
             if (base_attr is None or base_attr.domain != "POINT" or
@@ -1222,7 +1292,9 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                     "RBLX_BiomeOverride", "RBLX_BiomeOverrideStrength",
                     "RBLX_ManualBiomeOverride", "RBLX_ManualBiomeOverrideStrength",
                     "RBLX_AutomaticMaterialPaint", "RBLX_MaterialPaint",
-            ):
+                    "RBLX_FlowAccumulation", "RBLX_MFDFlowAccumulation",
+                    "RBLX_StreamOrder", "RBLX_WatershedId",
+                ):
                     indices = [z * nx + x for z in range(z0, z1 + 1) for x in range(x0, x1 + 1)]
                     copy_point_attribute(source.data, mesh, attr_name, indices)
                 paint_attr = mesh.color_attributes.get("RBLX_MaterialPaint")

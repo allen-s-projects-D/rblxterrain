@@ -388,6 +388,37 @@ local function prepareMeshPackage(files)
             error("MeshPackage.json contains an invalid or duplicate chunk descriptor")
         end
         seenIds[chunk.id] = true
+        if chunk.water ~= nil then
+            local water = chunk.water
+            local allowedMaterials = {Glass = true, Grass = true, SmoothPlastic = true}
+            local transparency = type(water) == "table" and tonumber(water.transparency) or nil
+            local reflectance = type(water) == "table" and tonumber(water.reflectance) or nil
+            local basinId = type(water) == "table" and tonumber(water.basin_id) or nil
+            local streamOrder = type(water) == "table" and tonumber(water.stream_order) or nil
+            local materialName = type(water) == "table" and tostring(water.material or "") or ""
+            if type(water) ~= "table" or type(water.is_water) ~= "boolean" or
+                type(water.kind) ~= "string" or water.kind == "" or
+                not allowedMaterials[materialName] or
+                not meshIsFinite(transparency) or transparency < 0 or transparency > 0.8 or
+                not meshIsFinite(reflectance) or reflectance < 0 or reflectance > 1 or
+                type(water.can_collide) ~= "boolean" or
+                type(water.cast_shadows) ~= "boolean" or
+                not meshIsFinite(basinId) or basinId < 0 or basinId % 1 ~= 0 or
+                not meshIsFinite(streamOrder) or streamOrder < 0 or streamOrder % 1 ~= 0 then
+                error("Mesh chunk " .. tostring(chunk.id) .. " has invalid water appearance or routing metadata")
+            end
+            for _, field in ipairs({"reach_id", "source_lake"}) do
+                if water[field] ~= nil and type(water[field]) ~= "string" then
+                    error("Mesh chunk " .. tostring(chunk.id) .. " has an invalid water " .. field)
+                end
+            end
+            if water.drop_studs ~= nil then
+                local drop = tonumber(water.drop_studs)
+                if not meshIsFinite(drop) or drop < 0 then
+                    error("Mesh chunk " .. tostring(chunk.id) .. " has an invalid waterfall drop")
+                end
+            end
+        end
         for _, coordinate in ipairs(chunk.origin) do
             if type(coordinate) ~= "number" or not meshIsFinite(coordinate) then
                 error("Mesh chunk origin must contain finite coordinates")
@@ -2834,6 +2865,33 @@ local function placeMeshPackage(data)
             renderPart.CanTouch = false
             renderPart.CanQuery = not useCollision
             renderPart.CastShadow = manifest.render.cast_shadows
+            local water = chunk.water
+            if type(water) == "table" then
+                local isWater = water.is_water ~= false
+                local materialName = tostring(water.material or (isWater and "Glass" or "Grass"))
+                local material = Enum.Material[materialName]
+                if material then
+                    renderPart.Material = material
+                end
+                local transparency = tonumber(water.transparency)
+                local reflectance = tonumber(water.reflectance)
+                if meshIsFinite(transparency) then
+                    renderPart.Transparency = math.clamp(transparency, 0, 0.8)
+                end
+                if meshIsFinite(reflectance) then
+                    renderPart.Reflectance = math.clamp(reflectance, 0, 1)
+                end
+                renderPart.CanCollide = water.can_collide == true
+                renderPart.CanQuery = water.can_collide == true
+                renderPart.CastShadow = water.cast_shadows == true
+                renderPart:SetAttribute("RBLXTerrainWater", isWater)
+                renderPart:SetAttribute("RBLXTerrainWaterKind", tostring(water.kind or "WATER"))
+                renderPart:SetAttribute("RBLXTerrainWaterBasinId", tonumber(water.basin_id) or 0)
+                renderPart:SetAttribute("RBLXTerrainWaterStreamOrder", tonumber(water.stream_order) or 0)
+                renderPart:SetAttribute("RBLXTerrainWaterReachId", tostring(water.reach_id or ""))
+                renderPart:SetAttribute("RBLXTerrainWaterSourceLake", tostring(water.source_lake or ""))
+                renderPart:SetAttribute("RBLXTerrainWaterfallDropStuds", tonumber(water.drop_studs) or 0)
+            end
             renderPart.CFrame = meshPackageCFrame(chunk.origin)
             local texture = data.textures[chunk.id]
             if texture then

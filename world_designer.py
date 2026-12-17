@@ -71,6 +71,47 @@ class RBLX_PG_WorldRegion(bpy.types.PropertyGroup):
     lake_depth_studs: FloatProperty(
         name="Lake Depth", default=32.0, min=4.0, max=1024.0, unit="LENGTH",
     )
+    lake_outlet_enabled: BoolProperty(
+        name="Generate Downstream Outlet", default=True,
+    )
+    lake_outlet_mode: EnumProperty(
+        name="Outlet Placement",
+        description="Choose the lowest shoreline point or the point nearest the 3D cursor",
+        items=[
+            ("AUTOMATIC", "Lowest Shoreline", "Use the lowest suitable shoreline sample"),
+            ("CURSOR", "Near 3D Cursor", "Use the suitable shoreline sample nearest the 3D cursor"),
+        ],
+        default="AUTOMATIC",
+    )
+    lake_shoreline_inset_studs: FloatProperty(
+        name="Shoreline Inset", default=0.0, min=0.0, max=512.0, unit="LENGTH",
+    )
+    lake_island_count: IntProperty(
+        name="Lake Islands", default=0, min=0, max=16,
+    )
+    lake_island_radius_studs: FloatProperty(
+        name="Lake Island Radius", default=18.0, min=4.0, max=256.0, unit="LENGTH",
+    )
+    lake_island_height_studs: FloatProperty(
+        name="Lake Island Height", default=12.0, min=0.0, max=256.0, unit="LENGTH",
+    )
+    lake_outlet_enabled: BoolProperty(
+        name="Generate Downstream Outlet", description="Allow the hydrology tools to route a river from this lake",
+        default=True,
+    )
+    lake_shoreline_inset_studs: FloatProperty(
+        name="Shoreline Inset", description="Inset the lake water edge from the region boundary",
+        default=0.0, min=0.0, max=512.0, unit="LENGTH",
+    )
+    lake_island_count: IntProperty(
+        name="Lake Islands", default=0, min=0, max=16,
+    )
+    lake_island_radius_studs: FloatProperty(
+        name="Lake Island Radius", default=18.0, min=4.0, max=256.0, unit="LENGTH",
+    )
+    lake_island_height_studs: FloatProperty(
+        name="Lake Island Height", default=12.0, min=0.0, max=256.0, unit="LENGTH",
+    )
     feature_elevation_studs: FloatProperty(
         name="Feature Elevation", description="Plateau top height relative to sea level",
         default=300.0, min=-1024.0, max=4096.0, unit="LENGTH",
@@ -223,6 +264,125 @@ def _triangulate_simple_polygon(points):
     return triangles
 
 
+def _inset_water_polygon(points, inset):
+    """Offset a simple polygon toward its interior; fall back on invalid miters."""
+    inset = max(0.0, float(inset))
+    if inset <= 1e-6:
+        return list(points)
+    orientation = 1.0 if _polygon_signed_area(points) >= 0.0 else -1.0
+    result = []
+    for index, current in enumerate(points):
+        previous = points[index - 1]
+        following = points[(index + 1) % len(points)]
+        e1 = (current[0] - previous[0], current[1] - previous[1])
+        e2 = (following[0] - current[0], following[1] - current[1])
+        length1 = math.hypot(*e1)
+        length2 = math.hypot(*e2)
+        if length1 <= 1e-8 or length2 <= 1e-8:
+            raise ValueError("Lake shoreline contains a zero-length boundary edge")
+        n1 = (-e1[1] * orientation / length1, e1[0] * orientation / length1)
+        n2 = (-e2[1] * orientation / length2, e2[0] * orientation / length2)
+        bisector = (n1[0] + n2[0], n1[1] + n2[1])
+        magnitude = math.hypot(*bisector)
+        if magnitude <= 1e-8:
+            raise ValueError("Lake shoreline inset cannot resolve a 180-degree corner")
+        bisector = (bisector[0] / magnitude, bisector[1] / magnitude)
+        denominator = bisector[0] * n1[0] + bisector[1] * n1[1]
+        if denominator <= 0.1:
+            raise ValueError("Lake shoreline inset produces an unstable corner")
+        distance = inset / denominator
+        if distance > inset * 8.0:
+            raise ValueError("Lake shoreline inset is too large for this boundary")
+        result.append((
+            current[0] + bisector[0] * distance,
+            current[1] + bisector[1] * distance,
+        ))
+    return validate_polygon(result)
+
+
+def _lake_island_geometry(region_object, polygon, surface_z):
+    settings = region_object.rblx_world_region
+    count = int(settings.lake_island_count)
+    radius = float(settings.lake_island_radius_studs)
+    height = float(settings.lake_island_height_studs)
+    if count <= 0 or radius <= 0.0 or height <= 0.0:
+        return [], []
+    min_x = min(point[0] for point in polygon)
+    max_x = max(point[0] for point in polygon)
+    min_y = min(point[1] for point in polygon)
+    max_y = max(point[1] for point in polygon)
+    seed = sum((index + 1) * ord(character) for index, character in enumerate(region_object.name))
+    centers = []
+    for candidate in range(max(32, count * 160)):
+        token = (seed * 73856093 ^ (candidate + 1) * 19349663) & 0xFFFFFFFF
+        token ^= token >> 13
+        token = (token * 1274126177) & 0xFFFFFFFF
+        u = (token & 0xFFFF) / 65535.0
+        v = ((token >> 16) & 0xFFFF) / 65535.0
+        x = min_x + u * (max_x - min_x)
+        y = min_y + v * (max_y - min_y)
+        if signed_distance_to_polygon(x, y, polygon) < radius * 1.5:
+            continue
+        if any(math.hypot(x - old[0], y - old[1]) < radius * 3.0 for old in centers):
+            continue
+        centers.append((x, y))
+        if len(centers) >= count:
+            break
+
+    vertices, faces = [], []
+    segments = 16
+    ring_scales = (0.28, 0.62, 1.0, 1.28)
+    ring_heights = (1.0, 0.76, 0.28, -0.35)
+    for center_x, center_y in centers:
+        base = len(vertices)
+        vertices.append((center_x, center_y, surface_z + height))
+        for scale, elevation_scale in zip(ring_scales, ring_heights):
+            for segment in range(segments):
+                angle = 2.0 * math.pi * segment / segments
+                vertices.append((
+                    center_x + math.cos(angle) * radius * scale,
+                    center_y + math.sin(angle) * radius * scale,
+                    surface_z + height * elevation_scale,
+                ))
+        # Center fan followed by each radial ring strip.
+        first_ring = base + 1
+        for segment in range(segments):
+            next_segment = (segment + 1) % segments
+            faces.append((base, first_ring + segment, first_ring + next_segment))
+        for ring in range(len(ring_scales) - 1):
+            inner = base + 1 + ring * segments
+            outer = inner + segments
+            for segment in range(segments):
+                next_segment = (segment + 1) % segments
+                faces.append((
+                    inner + segment, outer + segment,
+                    outer + next_segment, inner + next_segment,
+                ))
+        outer_start = base + 1 + (len(ring_scales) - 1) * segments
+        bottom_center = len(vertices)
+        vertices.append((
+            center_x, center_y,
+            surface_z - max(4.0, height * 0.45),
+        ))
+        for segment in range(segments):
+            next_segment = (segment + 1) % segments
+            faces.append((bottom_center, outer_start + next_segment, outer_start + segment))
+    return vertices, faces
+
+
+def _lake_island_material():
+    material = bpy.data.materials.get("RBLX_WorldDesigner_LakeIsland")
+    if material is None:
+        material = bpy.data.materials.new("RBLX_WorldDesigner_LakeIsland")
+    material.diffuse_color = (0.16, 0.27, 0.13, 1.0)
+    material.use_nodes = True
+    shader = material.node_tree.nodes.get("Principled BSDF") if material.node_tree else None
+    if shader is not None:
+        shader.inputs["Base Color"].default_value = (0.11, 0.22, 0.09, 1.0)
+        shader.inputs["Roughness"].default_value = 0.92
+    return material
+
+
 def _water_material():
     material = bpy.data.materials.get("RBLX_WorldDesigner_Water")
     if material is None:
@@ -257,10 +417,35 @@ def sync_region_water_surfaces(scene):
             continue
 
         polygon = _curve_world_polygon(region_object)
-        faces = _triangulate_simple_polygon(polygon)
+        inset_error = ""
+        try:
+            water_polygon = _inset_water_polygon(
+                polygon, settings.lake_shoreline_inset_studs
+            )
+        except ValueError as exc:
+            # Keep the lake surface valid if an artist requests an inset that
+            # cannot be represented by this particular concave boundary.
+            water_polygon = polygon
+            inset_error = str(exc)
+        top_faces = _triangulate_simple_polygon(water_polygon)
         sea_level = float(scene.rblx_terrain.sea_level_y)
         surface_z = sea_level + float(settings.lake_level_offset_studs)
-        vertices = [(x, y, surface_z) for x, y in polygon]
+        bottom_z = surface_z - max(4.0, float(settings.lake_depth_studs))
+        point_count = len(water_polygon)
+        vertices = (
+            [(x, y, surface_z) for x, y in water_polygon]
+            + [(x, y, bottom_z) for x, y in water_polygon]
+        )
+        faces = list(top_faces)
+        faces.extend(
+            tuple(point_count + index for index in reversed(face))
+            for face in top_faces
+        )
+        for index in range(point_count):
+            following = (index + 1) % point_count
+            faces.append((
+                following, index, point_count + index, point_count + following
+            ))
         mesh = bpy.data.meshes.new(water_name + "_Mesh")
         mesh.from_pydata(vertices, [], faces)
         mesh.update()
@@ -283,8 +468,49 @@ def sync_region_water_surfaces(scene):
         water_object["rblx_world_designer_water"] = True
         water_object["rblx_world_designer_region"] = region_object.name
         water_object["rblx_world_designer_water_level"] = surface_z
+        water_object["rblxterrain_water_kind"] = "LAKE"
+        water_object["rblxterrain_hydrology_kind"] = "LAKE"
+        water_object["rblxterrain_water_volume"] = True
+        water_object["rblxterrain_generated_hydrology"] = True
+        water_object["rblxterrain_lake_region"] = region_object.name
+        water_object["rblxterrain_lake_outlet_enabled"] = bool(settings.lake_outlet_enabled)
+        water_object["rblxterrain_lake_shoreline_inset_studs"] = float(settings.lake_shoreline_inset_studs)
+        water_object["rblxterrain_lake_shoreline_inset_warning"] = inset_error
         mesh.materials.clear()
         mesh.materials.append(_water_material())
+
+        island_name = "RBLX_LakeIslands_" + region_object.name
+        old_islands = bpy.data.objects.get(island_name)
+        island_vertices, island_faces = _lake_island_geometry(
+            region_object, polygon, surface_z
+        )
+        if island_vertices and island_faces:
+            island_mesh = bpy.data.meshes.new(island_name + "_Mesh")
+            island_mesh.from_pydata(island_vertices, [], island_faces)
+            island_mesh.update()
+            if old_islands is not None and old_islands.type == "MESH":
+                old_mesh = old_islands.data
+                old_islands.data = island_mesh
+                if old_mesh.users == 0:
+                    bpy.data.meshes.remove(old_mesh)
+                island_object = old_islands
+            else:
+                island_object = bpy.data.objects.new(island_name, island_mesh)
+                scene.collection.objects.link(island_object)
+            island_object.location = (0.0, 0.0, 0.0)
+            island_object.color = (0.16, 0.27, 0.13, 1.0)
+            island_object["rblxterrain_water_kind"] = "LAKE_ISLAND"
+            island_object["rblxterrain_generated_hydrology"] = True
+            island_object["rblxterrain_lake_region"] = region_object.name
+            island_object["rblxterrain_lake_island_count"] = int(settings.lake_island_count)
+            island_mesh.materials.clear()
+            island_mesh.materials.append(_lake_island_material())
+            valid_regions[region_object.name + "_ISLANDS"] = island_object
+        elif old_islands is not None and old_islands.get("rblxterrain_lake_region") == region_object.name:
+            old_mesh = old_islands.data if old_islands.type == "MESH" else None
+            bpy.data.objects.remove(old_islands, do_unlink=True)
+            if old_mesh is not None and old_mesh.users == 0:
+                bpy.data.meshes.remove(old_mesh)
         valid_regions[region_object.name] = water_object
 
     # Remove orphaned water surfaces if a boundary object was renamed or deleted.
@@ -293,6 +519,15 @@ def sync_region_water_surfaces(scene):
             continue
         region_name = str(obj.get("rblx_world_designer_region", ""))
         if region_name not in valid_regions:
+            old_mesh = obj.data if obj.type == "MESH" else None
+            bpy.data.objects.remove(obj, do_unlink=True)
+            if old_mesh is not None and old_mesh.users == 0:
+                bpy.data.meshes.remove(old_mesh)
+    for obj in list(scene.objects):
+        if obj.get("rblxterrain_water_kind") != "LAKE_ISLAND":
+            continue
+        region_name = str(obj.get("rblxterrain_lake_region", ""))
+        if region_name + "_ISLANDS" not in valid_regions:
             old_mesh = obj.data if obj.type == "MESH" else None
             bpy.data.objects.remove(obj, do_unlink=True)
             if old_mesh is not None and old_mesh.users == 0:

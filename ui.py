@@ -6,6 +6,7 @@ import bpy
 from .operators import CLASSES
 from .blender_compat import register_classes, unregister_classes
 from .world_designer import CLASSES as WORLD_DESIGNER_CLASSES, RBLX_PG_WorldRegion
+from .hydrology_ops import CLASSES as HYDROLOGY_CLASSES
 
 
 # Each feature group is a native Blender layout panel. Keeping the descriptions
@@ -161,7 +162,13 @@ _SECTIONS = (
         "id": "site_shaping",
         "title": "Roads, Rivers & Site Shaping",
         "icon": "CURVE_BEZCURVE",
-        "keywords": ("site", "shaping", "road", "river", "channel", "path", "building", "pad", "brush", "sculpt", "hydrology", "rainfall", "runoff", "flow"),
+        "keywords": (
+            "site", "shaping", "road", "river", "channel", "path", "building",
+            "pad", "brush", "sculpt", "hydrology", "rainfall", "runoff", "flow",
+            "watershed", "basin", "stream order", "accumulation", "tributary",
+            "waterfall", "lake outlet", "spillway", "shoreline", "tidal flat",
+            "coastal", "beach", "offshore island", "water surface", "water volume",
+        ),
         "properties": (
             "pad_width_studs", "pad_depth_studs", "pad_falloff_studs",
             "curve_kind", "curve_width_studs", "curve_surface_offset_studs",
@@ -176,9 +183,21 @@ _SECTIONS = (
             "surface_hydrology_sediment_capacity",
             "surface_hydrology_erosion_mm_per_hour",
             "surface_hydrology_deposition_mm_per_hour",
-            "surface_hydrology_open_boundary", "deform_mode",
-            "deform_radius_studs", "deform_strength_studs", "deform_falloff",
-            "deform_smooth_factor",
+            "surface_hydrology_open_boundary",
+            "hydrology_channel_threshold_cells", "hydrology_minimum_stream_order",
+            "hydrology_channel_width_studs", "hydrology_channel_depth_studs",
+            "hydrology_valley_width_studs", "hydrology_valley_depth_studs",
+            "hydrology_water_base_depth_studs", "hydrology_water_depth_scale_studs",
+            "hydrology_waterfall_drop_threshold_studs",
+            "hydrology_create_water_geometry", "hydrology_overland_water_minimum_depth_m",
+            "coastal_beach_width_studs", "coastal_beach_height_studs",
+            "coastal_tidal_flat_width_studs", "coastal_tidal_flat_depth_studs",
+            "coastal_cliff_band_width_studs", "coastal_cliff_lip_height_studs",
+            "coastal_island_spacing_studs", "coastal_island_radius_studs",
+            "coastal_island_peak_height_studs", "coastal_generate_islands",
+            "coastal_boundary_is_shore",
+            "deform_mode", "deform_radius_studs", "deform_strength_studs",
+            "deform_falloff", "deform_smooth_factor",
         ),
         "actions": (
             ("rblx_terrain.flatten_building_pad", "Flatten Building Pad", "MESH_CUBE",
@@ -189,6 +208,18 @@ _SECTIONS = (
              ("road", "river", "curve", "conform")),
             ("rblx_terrain.simulate_2d_surface_hydrology", "Run 2D Surface Hydrology", "MOD_FLUID",
              ("water", "rainfall", "runoff", "flow", "sediment", "river")),
+            ("rblx_terrain.analyze_watersheds", "Analyze Watersheds", "MOD_FLUID",
+             ("watershed", "basin", "divide", "flow accumulation", "drainage analysis")),
+            ("rblx_terrain.generate_river_network", "Generate Automatic River Network", "CURVE_DATA",
+             ("river", "tributary", "stream order", "automatic", "network", "valley")),
+            ("rblx_terrain.generate_lake_river_network", "Generate Lake Outlet & River Network", "OUTLINER_OB_CURVE",
+             ("lake", "outlet", "spillway", "downstream", "river network")),
+            ("rblx_terrain.shape_coastal_systems", "Shape Coastal Systems", "MOD_OCEAN",
+             ("coast", "beach", "tidal flat", "cliff", "offshore island", "shoreline")),
+            ("rblx_terrain.refresh_lake_surfaces", "Refresh Lake Shorelines & Islands", "FILE_REFRESH",
+             ("lake", "shoreline", "water surface", "lake island")),
+            ("rblx_terrain.export_hydrology_package", "Export Hydrology Water Package", "EXPORT",
+             ("water", "hydrology", "waterfall", "river volume", "mesh", "export", "roblox")),
             ("rblx_terrain.apply_path_shaping", "Apply Road / River to Terrain", "MOD_BUILD",
              ("road", "river", "channel", "carve", "path")),
             ("rblx_terrain.deform_terrain_brush", "Apply Terrain Deformation Brush", "SCULPTMODE_HLT",
@@ -414,6 +445,12 @@ _REGION_PROPERTY_ALIASES = {
     "feature_type": ("regional feature", "mountain range", "lake", "swamp", "forest", "plateau", "coastline"),
     "lake_level_offset_studs": ("lake level", "water level", "water surface height"),
     "lake_depth_studs": ("lake depth", "basin depth"),
+    "lake_outlet_enabled": ("lake outlet", "generate outlet", "spillway", "downstream connection"),
+    "lake_outlet_mode": ("outlet placement", "automatic outlet", "cursor outlet", "outlet position"),
+    "lake_shoreline_inset_studs": ("shoreline inset", "shoreline", "shore", "lake edge"),
+    "lake_island_count": ("lake islands", "number of islands", "island count"),
+    "lake_island_radius_studs": ("lake island radius", "island size", "island width"),
+    "lake_island_height_studs": ("lake island height", "island elevation", "island relief"),
     "feature_elevation_studs": ("plateau elevation", "plateau height", "plateau top"),
     "flatten_strength": ("flatten strength", "basin flatness", "plateau flatness"),
     "priority": ("region priority", "overlap priority", "layer order"),
@@ -437,8 +474,11 @@ def _matching_region_properties(region_settings, query):
     for identifier in (
         "enabled", "feature_type", "region_profile", "climate_profile", "biome",
         "priority", "elevation_offset_studs", "transition_distance_studs",
-        "lake_level_offset_studs", "lake_depth_studs", "feature_elevation_studs",
-        "flatten_strength", "noise_amplitude_studs", "noise_frequency",
+        "lake_level_offset_studs", "lake_depth_studs", "lake_outlet_enabled",
+        "lake_outlet_mode", "lake_shoreline_inset_studs", "lake_island_count",
+        "lake_island_radius_studs", "lake_island_height_studs",
+        "feature_elevation_studs", "flatten_strength",
+        "noise_amplitude_studs", "noise_frequency",
         "macro_relief", "hill_relief", "mountain_relief", "ridge_frequency",
         "range_direction", "ridge_sharpness", "valley_strength", "seed_offset",
     ):
@@ -520,7 +560,11 @@ def _draw_world_designer(layout, context, query=None, actions=None):
         ]
         if region_settings.feature_type == "LAKE":
             properties.extend((
-                "lake_level_offset_studs", "lake_depth_studs", "flatten_strength",
+                "lake_level_offset_studs", "lake_depth_studs",
+                "lake_outlet_enabled", "lake_outlet_mode",
+                "lake_shoreline_inset_studs",
+                "lake_island_count", "lake_island_radius_studs",
+                "lake_island_height_studs", "flatten_strength",
             ))
         elif region_settings.feature_type == "PLATEAU":
             properties.extend(("feature_elevation_studs", "flatten_strength"))
@@ -673,7 +717,7 @@ class RBLX_PT_terrain(bpy.types.Panel):
 
 
 def register():
-    register_classes(CLASSES + WORLD_DESIGNER_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))
+    register_classes(CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))
     bpy.types.Object.rblx_world_region = bpy.props.PointerProperty(type=RBLX_PG_WorldRegion)
     bpy.types.Scene.rblx_terrain_search = bpy.props.StringProperty(
         name="Search RBLX Terrain",
@@ -696,4 +740,4 @@ def unregister():
         del bpy.types.Scene.rblx_terrain
     if hasattr(bpy.types.Scene, "rblx_terrain_search"):
         del bpy.types.Scene.rblx_terrain_search
-    unregister_classes(CLASSES + WORLD_DESIGNER_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))
+    unregister_classes(CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))

@@ -59,7 +59,65 @@ The river model is a deterministic 1D reach approximation. It accounts for reach
 
 For connected overland drainage rather than a hand-authored channel, select adjacent unchunked terrain tiles and use **Run 2D Surface Hydrology**. The solver applies rainfall, soil infiltration and four-neighbour surface flow using a wide-channel Manning approximation. It transports sediment according to local flow and a capacity factor, then erodes or deposits the bed at configured rates. Open boundaries discharge to a fixed exterior stage; closed boundaries retain water for basin studies.
 
-The operation writes changed elevations back to the selected tile mosaic and reports rainfall input, infiltration, boundary discharge, storage, eroded/deposited/exported sediment and water/sediment balance errors. It is bounded to a maximum of four million cell-steps per run. This is an explicit authoring-scale shallow surface-flow model, not a full Navier–Stokes solver or a calibrated watershed prediction. It does not generate visible water geometry. The existing path-based river tool remains useful for designing a specific channel route.
+The operation writes changed elevations back to the selected tile mosaic and reports rainfall input, infiltration, boundary discharge, storage, eroded/deposited/exported sediment and water/sediment balance errors. It is bounded to a maximum of four million cell-steps per run. When **Generate Water Geometry** is enabled, the solver also creates a visible overland-water surface mesh using the returned depth and surface-elevation grids. This is an authoring-scale shallow surface-flow snapshot, not a full Navier–Stokes solver or a calibrated watershed prediction.
+
+## Advanced watersheds, rivers and water surfaces
+
+Select the adjoining unchunked terrain tiles that form the complete drainage region before running a watershed or river-network operation. The tools assemble one world-space mosaic and write shared results back to the source tiles.
+
+### Analyze watersheds
+
+1. Select the connected terrain tiles to analyze.
+2. Run **Analyze Watersheds** in **Roads, Rivers & Site Shaping**.
+3. Inspect the generated attributes on the terrain mesh:
+   - RBLX_FlowAccumulation: D8 contributing sample count.
+   - RBLX_MFDFlowAccumulation: multiple-flow-direction contributing area.
+   - RBLX_StreamOrder: Strahler stream order.
+   - RBLX_WatershedId: boundary-outlet catchment ID.
+4. Inspect the **RBLX Hydrology Analysis** collection for the watershed-divide line overlay.
+
+Priority-Flood fills are used only to build routing surfaces; the terrain is not raised during watershed analysis. The input terrain is retained. Each D8 cell routes to one lower neighbor and terminates at a world-edge outlet. MFD flow distributes accumulation across downhill neighbors for broad contributing-area visualization.
+
+### Generate river networks and valleys
+
+1. Choose **Channel Accumulation Threshold** and **Minimum Stream Order**. Lower thresholds include smaller streams and headwaters; increasing the order removes the smallest tributaries.
+2. Configure main channel width/depth and river-valley width/depth.
+3. Run **Generate Automatic River Network**.
+4. The generator creates editable polyline river guides split at confluences, with stream-order and basin metadata. It carves channel beds and wider, shallower valleys; higher-order reaches scale wider and deeper.
+5. If **Generate Water Geometry** is enabled, the generator creates closed river-water volumes and waterfall curtains where the modeled water surface drops more than **Waterfall Drop Threshold**.
+
+The stream network is extracted from D8 receiver routing. Flow accumulation and river widths are derived deterministically from the same world-space terrain sample grid.
+
+### Lake-to-river generation
+
+1. Create a **Lake** feature from World Designer and set its water level, basin depth and shoreline inset.
+2. Set **Lake Islands** to a value from 0 to 16 and configure island radius/height where needed. Refresh the lake surface after changing shoreline or island settings.
+3. Enable **Generate Downstream Outlet** and choose **Lowest Shoreline** or **Near 3D Cursor** as the outlet placement mode.
+4. Select the lake boundary curve in the World Designer region list.
+5. Select the terrain tiles containing the lake and its downstream catchment, then run **Generate Lake Outlet & River Network**.
+6. The tool finds a below-water shoreline sample, traces its D8 downstream route to the world edge, extracts the connected watershed network and carves its channel/valley system. The lake water edge is joined to the first river reach.
+
+The spillway must intersect the selected tile mosaic and have terrain below the configured lake level. Lower the lake outlet terrain, increase the lake level or select a larger connected tile mosaic when no viable spill point is found.
+
+### Coastal systems
+
+1. Select the connected terrain tile mosaic that contains the shoreline.
+2. Configure beach width/rise, tidal-flat width/depth and cliff-band width/lip height.
+3. Configure offshore island spacing, radius, relief and seed.
+4. Run **Shape Coastal Systems**.
+5. Enable **Treat Selected World Edge as Coast** only when the outer boundary of the selected tile mosaic is intentionally an open coastline. Leave it disabled for inland analysis tiles.
+
+The island placement lattice uses absolute world coordinates and the terrain seed so adjacent tile runs can resolve the same offshore-island candidates.
+
+### Export and place water geometry in Roblox
+
+1. Generate river/waterfall geometry, lake surfaces or overland runoff sheets.
+2. Run **Export Hydrology Water Package** and choose an output folder.
+3. The exporter writes a standard RBLX Terrain Studio Mesh Chunk Package: MeshPackage.json plus one or more bounded Water_*.meshbin payloads. Each chunk stays below the Studio horizontal bounds, vertex, triangle and binary-size limits.
+4. In Roblox Studio, open **RBLX Terrain Studio**, select MeshPackage.json and every referenced Water_*.meshbin file, then use **Place mesh chunks**.
+5. Water MeshParts use a translucent material, carry water-kind/basin/stream metadata as Attributes, and are non-collidable. Lake islands are exported as separate collidable land meshes.
+
+The water package is separate from the heightmap/voxel Terrain package. It does not change the existing native 4-stud Terrain import. Water geometry is a static authoring/export snapshot; the Studio companion does not simulate real-time fluid physics. Mesh LOD and collision proxies are intentionally disabled for this water package.
 
 ## Erosion
 

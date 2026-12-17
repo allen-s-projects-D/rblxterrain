@@ -6,6 +6,7 @@ import bpy
 from mathutils import Vector
 
 from .rblxterrain.hydrology import simulate_2d_surface_hydrology
+from .rblxterrain.water_geometry import build_surface_water_mesh
 from .rblxterrain.shaping import (
     build_heightfield_mosaic,
     apply_building_pad,
@@ -382,8 +383,29 @@ class RBLX_OT_simulate_2d_surface_hydrology(bpy.types.Operator):
                 erosion_rate_mm_per_hour=settings.surface_hydrology_erosion_mm_per_hour,
                 deposition_rate_mm_per_hour=settings.surface_hydrology_deposition_mm_per_hour,
                 open_boundary=settings.surface_hydrology_open_boundary,
+                return_water_grid=settings.hydrology_create_water_geometry,
             )
             _write_mosaic(mosaic, "HYDROLOGY_2D")
+            if settings.hydrology_create_water_geometry:
+                from .hydrology_ops import _create_runoff_surface
+                runoff_geometry = build_surface_water_mesh(
+                    stats["water_surface_grid_studs"],
+                    stats["water_depth_grid_m"],
+                    mosaic["min_x"], mosaic["min_y"],
+                    mosaic["spacing_x"], mosaic["spacing_y"],
+                    minimum_depth_m=settings.hydrology_overland_water_minimum_depth_m,
+                )
+                _create_runoff_surface(
+                    context.scene,
+                    runoff_geometry,
+                    group="OVERLAND_RUNOFF",
+                    name="RBLX_OverlandRunoff",
+                    metadata={
+                        "rblxterrain_runoff_duration_seconds": float(settings.surface_hydrology_duration_seconds),
+                        "rblxterrain_runoff_water_stored_m3": float(stats["water_stored_m3"]),
+                        "rblxterrain_runoff_open_boundary": bool(settings.surface_hydrology_open_boundary),
+                    },
+                )
             active = context.active_object
             if active is not None and active.type == "CURVE":
                 for key, value in stats.items():
