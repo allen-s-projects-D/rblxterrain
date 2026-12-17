@@ -71,6 +71,27 @@ def _terrain_field_signature(cfg, sea_level_y):
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+def _terrain_generation_field_signature(settings, scene):
+    """Rebuild the exact composite signature written to a generated terrain mesh."""
+    ensure_default_layer_stack(settings)
+    cfg = _config(settings)
+    layer_stack_json = json.dumps(
+        serialize_layer_stack(settings),
+        sort_keys=True, separators=(",", ":"), allow_nan=False,
+    )
+    layer_stack_sha256 = hashlib.sha256(layer_stack_json.encode("utf-8")).hexdigest()
+    region_specs = collect_world_region_specs(scene)
+    region_state_json = json.dumps(
+        region_specs,
+        sort_keys=True, separators=(",", ":"), allow_nan=False,
+    )
+    region_state_sha256 = hashlib.sha256(region_state_json.encode("utf-8")).hexdigest()
+    base_signature = _terrain_field_signature(cfg, settings.sea_level_y)
+    return hashlib.sha256(
+        (base_signature + ":" + layer_stack_sha256 + ":" + region_state_sha256).encode("ascii")
+    ).hexdigest()
+
+
 def _paint_material_enum_items(settings, context):
     global _PAINT_ITEM_CACHE
     try:
