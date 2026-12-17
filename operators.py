@@ -1183,13 +1183,21 @@ class RBLX_OT_generate(bpy.types.Operator):
             s, cfg, region_specs
         )
         yield {"stage": "mesh", "progress": 0.05, "message": "Building terrain mesh vertices"}
-        world_base_elevations = [
-            s.sea_level_y + float(value) * s.height
-            for row in world_base_grid for value in row
-        ]
-        base_elevations = [
-            s.sea_level_y + float(value) * s.height for row in grid for value in row
-        ]
+        world_base_elevations = []
+        base_elevations = []
+        for row_index, row in enumerate(world_base_grid):
+            world_base_elevations.extend(
+                s.sea_level_y + float(value) * s.height for value in row
+            )
+            base_elevations.extend(
+                s.sea_level_y + float(value) * s.height for value in grid[row_index]
+            )
+            if (row_index + 1) % 32 == 0 or row_index == len(world_base_grid) - 1:
+                yield {
+                    "stage": "attributes",
+                    "progress": 0.02 * (row_index + 1) / float(len(world_base_grid)),
+                    "message": "Preparing base elevation attributes (%d/%d rows)" % (row_index + 1, len(world_base_grid)),
+                }
         if sculpt_delta is not None:
             apply_sculpt_delta(grid, sculpt_delta, s.height)
 
@@ -1290,8 +1298,13 @@ class RBLX_OT_generate(bpy.types.Operator):
                 gx = (right-left) / (dx * (2 if 0 < x < n-1 else 1))
                 gy = (up-down) / (dy * (2 if 0 < y < n-1 else 1))
                 slopes.append(min(1.0, math.atan(math.sqrt(gx*gx+gy*gy)) / (math.pi*0.5)))
+            if (y + 1) % 16 == 0 or y == n - 1:
+                yield {
+                    "stage": "attributes",
+                    "progress": 0.02 + 0.18 * (y + 1) / float(n),
+                    "message": "Calculating terrain slopes (%d/%d rows)" % (y + 1, n),
+                }
         slope_grid = [slopes[row * n:(row + 1) * n] for row in range(n)]
-        yield {"stage": "attributes", "progress": 0.20, "message": "Calculated terrain slopes"}
         palette = _palette_for_settings(s)
         manual_ids = _resample_biome_grid_nearest(previous_biome_override_grid, n, n)
         manual_strengths = _resample_biome_grid_nearest(previous_biome_override_strength_grid, n, n)
@@ -1321,27 +1334,38 @@ class RBLX_OT_generate(bpy.types.Operator):
         # baseline. Region-authored biome assignments and manual paint remain
         # explicit overlays and are applied after this baseline.
         biome_region_fields = {
-            "biome_ids": [[BIOME_IDS["GRASSLAND"] for _ in range(n)] for _ in range(n)],
-            "biome_strengths": [[1.0 - biome_opacity for _ in range(n)] for _ in range(n)],
-            "temperature_bias": [
-                [float(region_fields["temperature_bias"][z][x]) * biome_opacity for x in range(n)]
-                for z in range(n)
-            ],
-            "moisture_bias": [
-                [float(region_fields["moisture_bias"][z][x]) * biome_opacity for x in range(n)]
-                for z in range(n)
-            ],
+            "biome_ids": [],
+            "biome_strengths": [],
+            "temperature_bias": [],
+            "moisture_bias": [],
         }
-        if biome_mask is not None:
-            for z in range(n):
-                for x in range(n):
-                    if biome_mask[z][x] < 0.5:
-                        biome_region_fields["biome_strengths"][z][x] = 1.0
         for z in range(n):
+            biome_id_row = [BIOME_IDS["GRASSLAND"]] * n
+            biome_strength_row = [1.0 - biome_opacity] * n
+            temperature_row = []
+            moisture_row = []
             for x in range(n):
+                temperature_row.append(
+                    float(region_fields["temperature_bias"][z][x]) * biome_opacity
+                )
+                moisture_row.append(
+                    float(region_fields["moisture_bias"][z][x]) * biome_opacity
+                )
+                if biome_mask is not None and biome_mask[z][x] < 0.5:
+                    biome_strength_row[x] = 1.0
                 if region_fields["biome_strengths"][z][x] > 0.0:
-                    biome_region_fields["biome_ids"][z][x] = region_fields["biome_ids"][z][x]
-                    biome_region_fields["biome_strengths"][z][x] = region_fields["biome_strengths"][z][x]
+                    biome_id_row[x] = region_fields["biome_ids"][z][x]
+                    biome_strength_row[x] = region_fields["biome_strengths"][z][x]
+            biome_region_fields["biome_ids"].append(biome_id_row)
+            biome_region_fields["biome_strengths"].append(biome_strength_row)
+            biome_region_fields["temperature_bias"].append(temperature_row)
+            biome_region_fields["moisture_bias"].append(moisture_row)
+            if (z + 1) % 16 == 0 or z == n - 1:
+                yield {
+                    "stage": "attributes",
+                    "progress": 0.20 + 0.16 * (z + 1) / float(n),
+                    "message": "Applying regional biome fields (%d/%d rows)" % (z + 1, n),
+                }
         combined_ids, combined_strengths = combine_biome_overrides(
             biome_region_fields, manual_ids, manual_strengths
         )
