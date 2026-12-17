@@ -10,7 +10,7 @@ World Designer adds editable world-space regional layers to the procedural terra
 - Regional elevation offsets, lake/plateau elevations, and feathered transition distances.
 - Priority ordering for overlapping regions.
 - Region feature modes for mountain ranges, lakes, swamps, forests, plateaus and coastlines.
-- Local region updates and deletion/reversion without rerunning the base terrain noise or erosion simulation.
+- Region update and deletion through the ordered procedural layer stack, preserving separate manual sculpt offsets and paint.
 - Region-specific biome and climate fields passed to the existing biome and environmental-scatter pipeline.
 - Separate lake water-surface meshes for Blender inspection.
 
@@ -87,7 +87,7 @@ The original procedural heightfield and erosion are not regenerated for a local 
 
 Use **Delete Selected Region** to remove a region. The previous region bounds are restored from the stored world base and all remaining regions are reapplied. Existing sculpt offsets are preserved.
 
-Local region updates require an unchunked regular-grid terrain generated with World Designer support. If the current mesh predates RBLX_WorldBaseElevation, regenerate the source terrain once. If it has already been split into Roblox mesh chunks, regenerate the unchunked source mesh before updating regions.
+Region updates require an unchunked regular-grid terrain generated with World Designer support. When the procedural layer stack is present, region updates and deletion rerun the ordered layer evaluator so erosion and biome stages downstream from regional shaping remain consistent. Manual sculpt deltas, material paint and manual biome overrides are captured and reapplied separately. If the terrain has already been split into Roblox mesh chunks, regenerate the unchunked source mesh before updating regions.
 
 ## Regeneration and export
 
@@ -120,4 +120,4 @@ Run the complete Python suite:
 python -m unittest discover -s tests -v
 ~~~
 
-The Blender compatibility workflow runs tests/blender_smoke.py to verify Blender registration, polygon/Bezier authoring, regional generation, local update, deletion, water-surface creation and existing terrain/edit/export workflows.
+The Blender compatibility workflow runs tests/blender_smoke.py to verify Blender registration, polygon/Bezier authoring, regional generation, ordered-stack update/deletion, water-surface creation and existing terrain/edit/export workflows.

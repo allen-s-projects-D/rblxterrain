@@ -22,9 +22,30 @@ World Designer region settings are stored on editable Blender Poly/Bezier bounda
 
 Region mask/noise sampling is world-coordinate anchored. Keep the same seed and world envelope on adjoining tiles. Higher-priority regions are applied after lower-priority regions. Manual biome painting takes precedence over regional biome layers.
 
-Local region updates require an unchunked World Designer-enabled regular grid. They reuse the stored RBLX_WorldBaseElevation, update terrain vertices inside the changed region bounds plus transition feather, and preserve sculpt offsets. When region overlaps affect climate/biome assignment, regional masks are reevaluated in priority order to keep field attributes consistent.
+Region updates require an unchunked generated terrain mesh. With the procedural layer stack present, updating or deleting a region reruns the ordered layer evaluator so downstream erosion, thermal and biome stages remain consistent. The generator captures and reapplies manual sculpt offsets, material paint and manual biome overrides separately.
 
 Lake basin elevation and biome fields flow through the terrain exporter. Lake water surfaces, islands, rivers, waterfalls and runoff sheets are separate meshes exported with **Export Hydrology Water Package**; see [HYDROLOGY.md](HYDROLOGY.md).
+
+## Procedural Layer Stack
+
+The **Procedural Layer Stack** sidebar section controls the ordered procedural generation pipeline. See [LAYERS.md](LAYERS.md) for the complete workflow and [ARCHITECTURE.md](ARCHITECTURE.md) for implementation details.
+
+| Control | Meaning |
+|---|---|
+| Enabled | Includes or skips the selected layer during terrain generation. Base Landmass is always enabled. |
+| Layer Name | Editable layer label; it does not alter the generator implementation. |
+| Opacity | Strength of the layer result from 0 (skipped) to 1 (full contribution). |
+| Blend Mode | Mix interpolates the candidate layer's signed elevation change; Maximum applies positive changes, Minimum applies negative changes, and Subtract removes the magnitude of the change. |
+| Use Global Settings | Reuses the existing global terrain settings for this stage. Turn off to show supported per-layer controls. |
+| Region Mask | No Mask, Include Regions or Exclude Regions. The mask uses exact World Designer curve object names and their transition distances. |
+| Move Up / Move Down | Changes procedural evaluation order. The Base Landmass stays at index 0. |
+| Duplicate / Remove | Creates a new independent layer identity or removes a selected non-base layer. |
+| Layer Version Name | Unique name for a saved layer-stack snapshot stored inside the Blender project. |
+| Save / Restore Saved Version | Saves or restores the ordered layer definitions and terrain-generation controls. Run Generate Terrain after restoring. |
+
+The default stack contains Base Landmass, Continental Mountains, Hydraulic Erosion, River Valleys, Great Lake Basin, Regional Elevation Masks, Thermal Erosion and Biome Distribution. The Base Landmass is required. Lake Basin controls the generation of lake basins, water surfaces and islands; Regional Elevation Masks applies non-lake World Designer regions.
+
+Manual sculpt deltas, manual material paint and artist biome overrides remain separate from the procedural layers. They are reapplied or preserved on compatible terrain regeneration. World Designer region changes run the ordered evaluator so stages after region shaping are not skipped.
 
 # Settings reference
 

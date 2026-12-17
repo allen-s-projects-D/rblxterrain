@@ -9,7 +9,7 @@ Do not generate a very large region as one dense Blender mesh. Generate low-reso
 1. Generate the overall base terrain once at preview resolution.
 2. Use the **World Designer** sidebar to add a polygon, Bezier or freehand boundary. Freehand drawing uses the horizontal plane at the 3D cursor height.
 3. Select each region boundary from the World Designer region list and set its regional feature, terrain profile, climate, biome, priority, elevation, transition and noise values.
-4. Update a selected region to apply its changed mesh footprint. The operation reuses the stored procedural/erosion source and preserves existing sculpt deltas.
+4. Update a selected region to rebuild the ordered procedural layer stack with the changed boundary/parameters. This ensures downstream erosion and biome layers are reevaluated, while the separate manual sculpt and paint layers are preserved.
 5. Use priority values to control overlapping features. Higher-priority regions blend over lower-priority relief and biome choices in their active cores.
 6. Use Lake regions for basin shaping and a separate Blender water-surface preview; use the existing path and hydrology tools for connected rivers. Lake water surfaces still require separate Roblox placement and are not yet part of the terrain package manifest.
 
@@ -45,6 +45,24 @@ Use range direction to establish coherent connected mountain systems before chan
 12. Export the tiled Roblox package. The exporter writes `Instances.json` for each tile and a root `EnvironmentAssets.json` catalog when environmental generation is enabled.
 13. Use Roblox's native Terrain heightmap/colormap workflow for surface-only terrain. For material strata, water, caves or overhangs, use the Studio companion and select all six terrain files (`Height.raw16`, `Colormap.raw24`, `Height.json`, `palette.json`, `Biome.raw8`, `Geology.json`) from the same tile folder. Direct voxel writes are streamed in bounded blocks and can process the full 4096 × 4096-pixel export tile.
 14. For trees, rocks and vegetation, create `ServerStorage/RBLXTerrainAssets` in Studio using the catalog's exact keys. For custom LOD, include the `RBLXTerrainLOD0`, `RBLXTerrainLOD1` and `RBLXTerrainLOD2` groups in each Model template. Select the six terrain files plus that tile's `Instances.json` and click **Place environment instances**. Place each adjacent tile using its matching manifest. See `docs/ENVIRONMENT.md`.
+
+## Non-destructive procedural layer workflow
+
+Use **Procedural Layer Stack** to control the generation pipeline without turning your manual sculpt edits into procedural settings.
+
+1. Open **N → RBLX Terrain → Procedural Layer Stack**. A new scene receives the example eight-layer stack, with Base Landmass fixed at the top.
+2. Select a layer to edit its name, enabled state, opacity, blend mode, region mask and supported custom parameters.
+3. Use the up/down controls to change evaluation order. Use Duplicate to create an independently configured copy, or Remove to delete a non-base layer.
+4. Turn off **Use Global Settings** to expose the selected layer's local controls. Leave it enabled to reuse the existing terrain settings.
+5. To constrain a layer, choose Include Regions or Exclude Regions and enter exact World Designer curve object names separated by commas. The selected boundaries are evaluated as smooth world-space masks.
+6. Generate Terrain to evaluate the current stack. Disabled and zero-opacity layers are skipped; later layers receive the accumulated result of earlier layers.
+7. Enter a unique name under **Layer Version History** and click Save to snapshot the stack and generation controls. Restore a saved name to load that snapshot, then Generate Terrain to rebuild the surface.
+
+The Base Landmass is required and cannot be disabled, removed, duplicated or moved. The other seven layer types can be reordered and independently enabled. Default stages separate the continent, mountain ridges, hydraulic erosion, river carving, lake basins, other regional elevation, thermal erosion and biome classification.
+
+Manual sculpting remains separate. Terrain generation applies the procedural stack first, then reapplies the stored sculpt delta. Manual material paint and biome overrides are also preserved independently. A change to the procedural stack therefore does not convert or discard those manual edits.
+
+Layer versions are stored as JSON in Blender Text datablocks and saved with the .blend project. Version names must be unique within that project. See [LAYERS.md](LAYERS.md) for the complete stack, blend/mask semantics and parameter reference.
 
 ## Advanced landform guide workflow
 

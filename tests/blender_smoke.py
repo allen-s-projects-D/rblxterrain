@@ -67,6 +67,92 @@ try:
         assert all(math.isfinite(item.value) for item in attribute.data)
     paint = obj.data.attributes.get("RBLX_MaterialPaint")
     assert paint is not None and paint.data_type == "FLOAT_COLOR"
+
+    # The procedural stack is real generation input and remains separate from
+    # the manual sculpt-delta capture below.
+    assert len(settings.layers) == 8
+    assert settings.layers[0].kind == "BASE_LANDMASS"
+    assert settings.layers[0].enabled
+    original_layer_surface = [vertex.co.z for vertex in obj.data.vertices]
+    original_layer_hash = obj.get("rblxterrain_layer_stack_sha256")
+    original_field_signature = obj.get("rblxterrain_field_signature")
+    assert original_layer_hash and original_field_signature
+    mountain_index = next(
+        index for index, layer in enumerate(settings.layers)
+        if layer.kind == "CONTINENTAL_MOUNTAINS"
+    )
+    settings.layers[mountain_index].enabled = False
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    obj = bpy.data.objects.get(settings.output_name)
+    without_mountains = [vertex.co.z for vertex in obj.data.vertices]
+    assert obj.get("rblxterrain_layer_stack_sha256") != original_layer_hash
+    assert obj.get("rblxterrain_field_signature") != original_field_signature
+    assert any(
+        abs(a - b) > 1e-4
+        for a, b in zip(original_layer_surface, without_mountains)
+    )
+    settings.layers[mountain_index].enabled = True
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    obj = bpy.data.objects.get(settings.output_name)
+    restored_layer_surface = [vertex.co.z for vertex in obj.data.vertices]
+    assert obj.get("rblxterrain_layer_stack_sha256") == original_layer_hash
+    assert obj.get("rblxterrain_field_signature") == original_field_signature
+    assert all(
+        abs(a - b) < 1e-4
+        for a, b in zip(original_layer_surface, restored_layer_surface)
+    )
+
+    # Duplicate, reorder and remove are persistent collection operations.
+    settings.layer_active_index = mountain_index
+    original_layer_id = settings.layers[mountain_index].layer_id
+    original_count = len(settings.layers)
+    result = bpy.ops.rblx_terrain.duplicate_terrain_layer()
+    assert "FINISHED" in result, result
+    duplicate_index = settings.layer_active_index
+    assert len(settings.layers) == original_count + 1
+    assert settings.layers[duplicate_index].layer_id != original_layer_id
+    result = bpy.ops.rblx_terrain.remove_terrain_layer()
+    assert "FINISHED" in result, result
+    assert len(settings.layers) == original_count
+
+    thermal_index = next(
+        index for index, layer in enumerate(settings.layers)
+        if layer.kind == "THERMAL_EROSION"
+    )
+    settings.layer_active_index = thermal_index
+    original_order = [layer.layer_id for layer in settings.layers]
+    result = bpy.ops.rblx_terrain.move_terrain_layer(direction="UP")
+    assert "FINISHED" in result, result
+    assert [layer.layer_id for layer in settings.layers] != original_order
+    result = bpy.ops.rblx_terrain.move_terrain_layer(direction="DOWN")
+    assert "FINISHED" in result, result
+    assert [layer.layer_id for layer in settings.layers] == original_order
+
+    # A named snapshot stores the stack and scene-generation controls in the
+    # Blender file; restoring it puts the procedural stack back exactly.
+    settings.layer_version_name = "baseline-smoke-test"
+    saved_landmass = settings.landmass
+    result = bpy.ops.rblx_terrain.save_layer_version()
+    assert "FINISHED" in result, result
+    settings.landmass = min(1.0, saved_landmass + 0.1)
+    settings.layers[mountain_index].enabled = False
+    result = bpy.ops.rblx_terrain.restore_layer_version()
+    assert "FINISHED" in result, result
+    assert abs(settings.landmass - saved_landmass) < 1e-6
+    assert settings.layers[mountain_index].enabled
+    assert settings.layer_active_index == thermal_index
+    version_text = bpy.data.texts.get("RBLX_TerrainLayerVersion_baseline-smoke-test")
+    assert version_text is not None
+    version_snapshot = json.loads(version_text.as_string())
+    assert version_snapshot["schema_version"] == 1
+    assert version_snapshot["layers"][0]["layer_id"] == settings.layers[0].layer_id
+    assert version_snapshot["active_index"] == thermal_index
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    obj = bpy.data.objects.get(settings.output_name)
+    paint = obj.data.attributes.get("RBLX_MaterialPaint")
     original_base = obj.data.attributes.get("RBLX_BaseElevation").data[0].value
     obj.data.vertices[0].co.z += 12.5
     paint.data[0].color = (0.1, 0.2, 0.3, 1.0)
@@ -200,6 +286,34 @@ try:
             edge = tuple(sorted((first, second)))
             lake_edge_counts[edge] = lake_edge_counts.get(edge, 0) + 1
     assert lake_edge_counts and all(count == 2 for count in lake_edge_counts.values())
+
+    # The Lake Basin layer controls both the basin elevation contribution and
+    # the companion Blender lake water/island surfaces.
+    lake_layer = next(
+        layer for layer in settings.layers if layer.kind == "LAKE_BASIN"
+    )
+    lake_layer.mask_mode = "EXCLUDE"
+    lake_layer.mask_regions = lake_region.name
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name) is None
+    assert bpy.data.objects.get("RBLX_LakeIslands_" + lake_region.name) is None
+    lake_layer.mask_mode = "NONE"
+    lake_layer.mask_regions = ""
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name) is not None
+    lake_layer.enabled = False
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name) is None
+    assert bpy.data.objects.get("RBLX_LakeIslands_" + lake_region.name) is None
+    lake_layer.enabled = True
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    water_surface = bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name)
+    assert water_surface is not None
+
     obj = bpy.data.objects.get("RBLX_Terrain")
     lake_probe = 16 * 33 + 16
     assert obj.data.attributes.get("RBLX_BiomeOverride").data[lake_probe].value == 9

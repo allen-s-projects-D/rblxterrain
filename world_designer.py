@@ -406,7 +406,35 @@ def sync_region_water_surfaces(scene):
         if region_object.type != "CURVE" or settings is None or not settings.is_region:
             continue
         water_name = "RBLX_WaterSurface_" + region_object.name
-        should_exist = settings.enabled and settings.feature_type == "LAKE"
+        terrain_settings = getattr(scene, "rblx_terrain", None)
+        layer_stack = getattr(terrain_settings, "layers", ()) if terrain_settings is not None else ()
+        lake_layer_enabled = not layer_stack
+        if layer_stack:
+            for layer in layer_stack:
+                if (
+                    layer.kind != "LAKE_BASIN"
+                    or not layer.enabled
+                    or layer.opacity <= 0.0
+                ):
+                    continue
+                selected_names = {
+                    name.strip().casefold()
+                    for name in layer.mask_regions.split(",")
+                    if name.strip()
+                }
+                region_key = region_object.name.casefold()
+                mask_mode = layer.mask_mode
+                if mask_mode == "INCLUDE" and region_key not in selected_names:
+                    continue
+                if mask_mode == "EXCLUDE" and region_key in selected_names:
+                    continue
+                lake_layer_enabled = True
+                break
+        should_exist = (
+            settings.enabled
+            and settings.feature_type == "LAKE"
+            and lake_layer_enabled
+        )
         if not should_exist:
             old = bpy.data.objects.get(water_name)
             if old is not None and old.get("rblx_world_designer_water", False):
@@ -829,6 +857,25 @@ def _write_point_attribute(mesh, name, data_type, values):
 
 def _rebuild_region_area(context, source, region_object=None, bounds_override=None):
     settings = context.scene.rblx_terrain
+    # The layered generator is now the source of truth for regional height,
+    # erosion and biome stages. A local mask-only rebuild would bypass later
+    # procedural layers and could produce a surface different from Generate.
+    # Re-run the ordered stack instead; Generate captures/reapplies the user's
+    # sculpt delta independently before writing the new mesh.
+    if getattr(settings, "layers", None) is not None and len(settings.layers):
+        if source is None or source.type != "MESH":
+            raise ValueError("Generate terrain before updating a World Designer region")
+        if bpy.data.collections.get(source.name + "_RobloxChunks") is not None:
+            raise ValueError("Regenerate the unchunked source mesh before updating individual regions")
+        result = bpy.ops.rblx_terrain.generate()
+        if "FINISHED" not in result:
+            raise RuntimeError("Could not rebuild the ordered terrain layer stack after the region change")
+        rebuilt = bpy.data.objects.get(settings.output_name)
+        if rebuilt is None or rebuilt.type != "MESH":
+            raise RuntimeError("Layer stack regeneration did not produce the terrain mesh")
+        nx = int(rebuilt.get("rblxterrain_resolution", 0))
+        ny = int(rebuilt.get("rblxterrain_resolution_z", nx))
+        return (0, nx, 0, ny)
     if source is None or source.type != "MESH":
         raise ValueError("Generate terrain before updating a region")
     if bpy.data.collections.get(source.name + "_RobloxChunks") is not None:

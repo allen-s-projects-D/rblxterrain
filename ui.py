@@ -7,12 +7,29 @@ from .operators import CLASSES
 from .blender_compat import register_classes, unregister_classes
 from .world_designer import CLASSES as WORLD_DESIGNER_CLASSES, RBLX_PG_WorldRegion
 from .hydrology_ops import CLASSES as HYDROLOGY_CLASSES
+from .layer_ops import CLASSES as LAYER_CLASSES, ensure_default_layer_stack
 from .landform_ops import CLASSES as LANDFORM_CLASSES, RBLX_PG_LandformGuide
 
 
 # Each feature group is a native Blender layout panel. Keeping the descriptions
 # and aliases alongside the controls makes the search index easy to maintain.
 _SECTIONS = (
+    {
+        "id": "procedural_layers",
+        "title": "Procedural Layer Stack",
+        "icon": "NODETREE",
+        "keywords": (
+            "layer", "layers", "stack", "non destructive", "procedural",
+            "enable disable", "reorder", "duplicate", "blend", "opacity",
+            "region mask", "version history", "save version", "restore version",
+            "base landmass", "continental mountains", "river valleys",
+            "lake basin", "thermal erosion", "biome distribution",
+        ),
+        "notes": (
+            "The Base Landmass layer is required. Reorder the remaining layers to change their evaluation order.",
+            "Sculpt offsets remain separate from the procedural stack and are reapplied after generation.",
+        ),
+    },
     {
         "id": "world_designer",
         "title": "World Designer",
@@ -518,6 +535,127 @@ def _matching_region_properties(region_settings, query):
     return matches
 
 
+
+def _draw_terrain_layer_stack(layout, context, actions=None, show_notes=True):
+    settings = context.scene.rblx_terrain
+    ensure_default_layer_stack(settings)
+    if show_notes:
+        layout.label(text="Top-to-bottom procedural evaluation order", icon="INFO")
+    row = layout.row()
+    row.template_list(
+        "RBLX_UL_terrain_layers", "",
+        settings, "layers",
+        settings, "layer_active_index",
+        rows=7,
+    )
+    controls = row.column(align=True)
+    controls.operator_menu_enum(
+        "rblx_terrain.add_terrain_layer", "kind",
+        text="", icon="ADD",
+    )
+    controls.operator(
+        "rblx_terrain.duplicate_terrain_layer", text="", icon="DUPLICATE"
+    )
+    controls.operator(
+        "rblx_terrain.remove_terrain_layer", text="", icon="REMOVE"
+    )
+    controls.separator()
+    move_up = controls.operator(
+        "rblx_terrain.move_terrain_layer", text="", icon="TRIA_UP"
+    )
+    move_up.direction = "UP"
+    move_down = controls.operator(
+        "rblx_terrain.move_terrain_layer", text="", icon="TRIA_DOWN"
+    )
+    move_down.direction = "DOWN"
+
+    index = int(settings.layer_active_index)
+    if not 0 <= index < len(settings.layers):
+        return
+    layer = settings.layers[index]
+    layout.separator(factor=0.8)
+    layout.label(
+        text="%s · %s" % (layer.name, layer.kind.replace("_", " ").title()),
+        icon="NODETREE",
+    )
+    column = layout.column(align=True)
+    column.use_property_split = True
+    column.use_property_decorate = False
+    enabled_row = column.row(align=True)
+    enabled_row.enabled = layer.kind != "BASE_LANDMASS"
+    enabled_row.prop(layer, "enabled")
+    column.prop(layer, "name")
+    if layer.kind != "BASE_LANDMASS":
+        column.prop(layer, "opacity")
+        if layer.kind != "BIOME_DISTRIBUTION":
+            column.prop(layer, "blend_mode")
+    column.prop(layer, "use_scene_settings")
+    mask_row = column.row(align=True)
+    mask_row.enabled = layer.kind != "BASE_LANDMASS"
+    mask_row.prop(layer, "mask_mode")
+    if layer.mask_mode != "NONE" and layer.kind != "BASE_LANDMASS":
+        column.prop(layer, "mask_regions")
+        layout.label(
+            text="Enter exact region object names, separated by commas.",
+            icon="INFO",
+        )
+
+    if not layer.use_scene_settings:
+        column.separator(factor=0.7)
+        if layer.kind == "BASE_LANDMASS":
+            column.prop(layer, "landmass")
+            column.prop(layer, "continent_scale")
+            column.prop(layer, "continent_power")
+            column.prop(layer, "macro_amplitude")
+            column.prop(layer, "hills_amplitude")
+            column.prop(layer, "detail_amplitude")
+        elif layer.kind == "CONTINENTAL_MOUNTAINS":
+            column.prop(layer, "strength")
+            column.prop(layer, "frequency")
+            column.prop(layer, "seed_offset")
+        elif layer.kind == "HYDRAULIC_EROSION":
+            column.prop(layer, "iterations")
+            column.prop(layer, "rain")
+            column.prop(layer, "sediment_capacity")
+            column.prop(layer, "deposition")
+            column.prop(layer, "inertia")
+            column.prop(layer, "evaporation")
+            column.prop(layer, "minimum_slope")
+            column.prop(layer, "seed_offset")
+        elif layer.kind == "RIVER_VALLEYS":
+            column.prop(layer, "river_strength")
+            column.prop(layer, "threshold")
+        elif layer.kind == "THERMAL_EROSION":
+            column.prop(layer, "thermal_iterations")
+            column.prop(layer, "talus")
+            column.prop(layer, "thermal_strength")
+        elif layer.kind == "BIOME_DISTRIBUTION":
+            column.prop(layer, "temperature_offset")
+            column.prop(layer, "moisture_offset")
+        elif layer.kind in {"LAKE_BASIN", "REGIONAL_ELEVATION"}:
+            layout.label(
+                text="Edit individual region boundaries and relief in World Designer.",
+                icon="INFO",
+            )
+
+    layout.separator(factor=0.8)
+    layout.label(text="Layer Version History", icon="FILE_BACKUP")
+    row = layout.row(align=True)
+    row.prop(settings, "layer_version_name", text="Version")
+    row.operator(
+        "rblx_terrain.save_layer_version", text="Save", icon="ADD"
+    )
+    layout.operator(
+        "rblx_terrain.restore_layer_version",
+        text="Restore Saved Version",
+        icon="FILE_REFRESH",
+    )
+    layout.label(
+        text="Restoring changes the stack and settings; run Generate Terrain to rebuild.",
+        icon="INFO",
+    )
+
+
 def _draw_world_designer(layout, context, query=None, actions=None):
     """Draw the World Designer controls and the selected region's settings."""
     actions = list(
@@ -791,6 +929,10 @@ class RBLX_PT_terrain(bpy.types.Panel):
                             _draw_world_designer(
                                 body, context, query=query, actions=actions
                             )
+                        elif section["id"] == "procedural_layers":
+                            _draw_terrain_layer_stack(
+                                body, context, actions=actions, show_notes=False
+                            )
                         elif section["id"] == "landform_sculpting":
                             _draw_landform_section(
                                 body, context, actions=actions, show_notes=False
@@ -818,6 +960,8 @@ class RBLX_PT_terrain(bpy.types.Panel):
             if body is not None:
                 if section["id"] == "world_designer":
                     _draw_world_designer(body, context)
+                elif section["id"] == "procedural_layers":
+                    _draw_terrain_layer_stack(body, context)
                 elif section["id"] == "landform_sculpting":
                     _draw_landform_section(body, context)
                 else:
@@ -825,7 +969,7 @@ class RBLX_PT_terrain(bpy.types.Panel):
 
 
 def register():
-    register_classes(CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))
+    register_classes(LAYER_CLASSES + CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))
     bpy.types.Object.rblx_world_region = bpy.props.PointerProperty(type=RBLX_PG_WorldRegion)
     bpy.types.Object.rblx_landform = bpy.props.PointerProperty(type=RBLX_PG_LandformGuide)
     bpy.types.Scene.rblx_terrain_search = bpy.props.StringProperty(
@@ -851,4 +995,4 @@ def unregister():
         del bpy.types.Scene.rblx_terrain
     if hasattr(bpy.types.Scene, "rblx_terrain_search"):
         del bpy.types.Scene.rblx_terrain_search
-    unregister_classes(CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))
+    unregister_classes(LAYER_CLASSES + CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))

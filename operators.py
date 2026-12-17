@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: MIT
 """Blender operators and scene settings."""
+import hashlib
+import json
 import math
 import os
+from dataclasses import replace
 
 import bpy
-from bpy.props import IntProperty, FloatProperty, EnumProperty, StringProperty, BoolProperty
+from bpy.props import IntProperty, FloatProperty, EnumProperty, StringProperty, BoolProperty, CollectionProperty
 from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion, apply_river_carving
+from .rblxterrain.engine import apply_continental_mountains
 from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
@@ -19,6 +23,8 @@ from .rblxterrain.pbr import bake_pbr_texture_maps
 from .rblxterrain.caves import build_geology_features, clip_manual_cave_features
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MAX_MESH_CHUNKS
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute, create_point_color_attribute, copy_point_attribute
+from .layer_ops import RBLX_PG_TerrainLayer, ensure_default_layer_stack, serialize_layer_stack
+from .rblxterrain.layers import evaluate_layer_stack, build_region_mask_grid, clone_grid
 from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid, resample_delta_grid
 from .rblxterrain.materials import load_palette, classify_material_name, palette_color_linear, paint_color_grid_to_material_names
 from .rblxterrain.biomes import build_biome_fields, paint_colors_from_material_grid, BIOME_IDS
@@ -84,6 +90,17 @@ def _paint_material_enum_items(settings, context):
     return _PAINT_ITEM_CACHE
 
 class RBLXTerrainSettings(bpy.types.PropertyGroup):
+    layers: CollectionProperty(
+        name="Procedural Layers",
+        type=RBLX_PG_TerrainLayer,
+        description="Ordered, non-destructive terrain generation layers",
+    )
+    layer_active_index: IntProperty(name="Active Terrain Layer", default=0, min=0)
+    layer_version_name: StringProperty(
+        name="Layer Version Name",
+        description="Unique name used when saving or restoring a procedural layer version",
+        default="baseline",
+    )
     width: FloatProperty(name="World Width (studs)", default=36864, min=64, max=65536)
     depth: FloatProperty(name="World Depth (studs)", default=36864, min=64, max=65536)
     world_span: FloatProperty(name="World Envelope (studs)", default=36864, min=64, max=262144)
@@ -682,6 +699,242 @@ def _flat_numeric(grid):
     except ImportError:
         return [float(value) for row in grid for value in row]
 
+def _layer_scene_mask(layer, scene_settings, region_specs):
+    """Build/cache the region selection mask shared by height and metadata blending."""
+    return build_region_mask_grid(
+        scene_settings.resolution + (1 if scene_settings.resolution % 2 == 0 else 0),
+        scene_settings.resolution + (1 if scene_settings.resolution % 2 == 0 else 0),
+        region_specs,
+        width=scene_settings.width,
+        depth=scene_settings.depth,
+        origin_x=scene_settings.origin_x,
+        origin_y=scene_settings.origin_y,
+        mask_mode=layer.get("mask_mode", "NONE"),
+        mask_regions=layer.get("mask_regions", ""),
+    )
+
+
+def _merge_layer_region_fields(target, source, layer, mask):
+    """Blend region climate and categorical biome outputs using a layer mask."""
+    opacity = float(layer.get("opacity", 1.0))
+    rows = len(target["biome_ids"])
+    columns = len(target["biome_ids"][0]) if rows else 0
+    try:
+        import numpy as np
+        weight = np.full((rows, columns), opacity, dtype=np.float32)
+        if mask is not None:
+            mask_values = np.asarray(mask, dtype=np.float32)
+            if mask_values.shape != (rows, columns) or not np.isfinite(mask_values).all():
+                raise ValueError("Region layer mask must be finite and match the terrain grid")
+            weight *= mask_values
+        old_temperature = np.asarray(target["temperature_bias"], dtype=np.float32)
+        old_moisture = np.asarray(target["moisture_bias"], dtype=np.float32)
+        source_temperature = np.asarray(source["temperature_bias"], dtype=np.float32)
+        source_moisture = np.asarray(source["moisture_bias"], dtype=np.float32)
+        target["temperature_bias"] = (
+            old_temperature * (1.0 - weight) + source_temperature * weight
+        )
+        target["moisture_bias"] = (
+            old_moisture * (1.0 - weight) + source_moisture * weight
+        )
+        old_ids = np.asarray(target["biome_ids"], dtype=np.uint8)
+        old_strengths = np.asarray(target["biome_strengths"], dtype=np.float32)
+        source_ids = np.asarray(source["biome_ids"], dtype=np.uint8)
+        source_strengths = np.asarray(source["biome_strengths"], dtype=np.float32) * weight
+        wins = source_strengths > old_strengths
+        target["biome_ids"] = np.where(wins, source_ids, old_ids).astype(np.uint8, copy=False)
+        target["biome_strengths"] = np.where(
+            wins, source_strengths, old_strengths
+        ).astype(np.float32, copy=False)
+    except ImportError:
+        for z in range(rows):
+            for x in range(columns):
+                weight = opacity * (1.0 if mask is None else float(mask[z][x]))
+                if weight <= 0.0:
+                    continue
+                target["temperature_bias"][z][x] = (
+                    target["temperature_bias"][z][x] * (1.0 - weight)
+                    + float(source["temperature_bias"][z][x]) * weight
+                )
+                target["moisture_bias"][z][x] = (
+                    target["moisture_bias"][z][x] * (1.0 - weight)
+                    + float(source["moisture_bias"][z][x]) * weight
+                )
+                source_strength = float(source["biome_strengths"][z][x]) * weight
+                if source_strength > float(target["biome_strengths"][z][x]):
+                    target["biome_ids"][z][x] = int(source["biome_ids"][z][x])
+                    target["biome_strengths"][z][x] = source_strength
+
+
+def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
+    """Evaluate the ordered procedural stack; sculpt offsets are applied later."""
+    ensure_default_layer_stack(settings)
+    specifications = serialize_layer_stack(settings)
+    rows = settings.resolution + (1 if settings.resolution % 2 == 0 else 0)
+    neutral_region_fields = {
+        "biome_ids": [[0 for _ in range(rows)] for _ in range(rows)],
+        "biome_strengths": [[0.0 for _ in range(rows)] for _ in range(rows)],
+        "temperature_bias": [[0.0 for _ in range(rows)] for _ in range(rows)],
+        "moisture_bias": [[0.0 for _ in range(rows)] for _ in range(rows)],
+    }
+    region_fields = neutral_region_fields
+    world_base_grid = [None]
+    mask_cache = {}
+
+    def layer_mask(layer):
+        identity = str(layer.get("layer_id", ""))
+        if identity not in mask_cache:
+            mask_cache[identity] = build_region_mask_grid(
+                rows, rows, region_specs,
+                width=settings.width, depth=settings.depth,
+                origin_x=settings.origin_x, origin_y=settings.origin_y,
+                mask_mode=layer.get("mask_mode", "NONE"),
+                mask_regions=layer.get("mask_regions", ""),
+            )
+        return mask_cache[identity]
+
+    def selected_regions(layer, feature):
+        selected_names = {
+            name.strip().casefold()
+            for name in str(layer.get("mask_regions", "")).split(",")
+            if name.strip()
+        }
+        mode = str(layer.get("mask_mode", "NONE")).upper()
+        available_names = {
+            str(region.get("name", "")).casefold() for region in region_specs
+        }
+        if mode in {"INCLUDE", "EXCLUDE"}:
+            missing = selected_names - available_names
+            if missing:
+                raise ValueError(
+                    "Layer mask references missing World Designer region(s): %s"
+                    % ", ".join(sorted(missing))
+                )
+        result = []
+        for region in region_specs:
+            is_feature = str(region.get("feature_type", "GENERAL")).upper() == feature
+            if feature == "NOT_LAKE":
+                is_feature = str(region.get("feature_type", "GENERAL")).upper() != "LAKE"
+            if not is_feature:
+                continue
+            name = str(region.get("name", "")).casefold()
+            if mode == "INCLUDE" and name not in selected_names:
+                continue
+            if mode == "EXCLUDE" and name in selected_names:
+                continue
+            result.append(region)
+        return result
+
+    def apply_regions(current, layer, feature):
+        nonlocal region_fields
+        if world_base_grid[0] is None:
+            world_base_grid[0] = clone_grid(current)
+        selected = selected_regions(layer, feature)
+        if not selected:
+            return clone_grid(current)
+        fields = apply_region_layers(
+            current, selected,
+            width=settings.width, depth=settings.depth,
+            origin_x=settings.origin_x, origin_y=settings.origin_y,
+            world_span=settings.world_span, vertical_range=settings.height,
+            seed=settings.seed, global_climate=settings.biome,
+        )
+        mask = layer_mask(layer)
+        _merge_layer_region_fields(region_fields, fields, layer, mask)
+        return fields["height_grid"]
+
+    def base_landmass(_current, layer):
+        base_config = replace(
+            cfg, mountain_amplitude=0.0, river_strength=0.0,
+            erosion_iterations=0, thermal_iterations=0,
+        )
+        if not layer.get("use_scene_settings", True):
+            base_config = replace(
+                base_config,
+                landmass=float(layer.get("landmass", base_config.landmass)),
+                continent_scale=float(layer.get("continent_scale", base_config.continent_scale)),
+                continent_power=float(layer.get("continent_power", base_config.continent_power)),
+                macro_amplitude=float(layer.get("macro_amplitude", base_config.macro_amplitude)),
+                hills_amplitude=float(layer.get("hills_amplitude", base_config.hills_amplitude)),
+                detail_amplitude=float(layer.get("detail_amplitude", base_config.detail_amplitude)),
+            )
+        return generate_heightfield(base_config)
+
+    def continental_mountains(current, layer):
+        candidate = clone_grid(current)
+        use_scene = bool(layer.get("use_scene_settings", True))
+        return apply_continental_mountains(
+            candidate, cfg,
+            strength=1.0 if use_scene else float(layer.get("strength", 1.0)),
+            frequency=1.0 if use_scene else float(layer.get("frequency", 1.0)),
+            seed_offset=0 if use_scene else int(layer.get("seed_offset", 0)),
+        )
+
+    def hydraulic_erosion(current, layer):
+        candidate = clone_grid(current)
+        use_scene = bool(layer.get("use_scene_settings", True))
+        iterations = settings.erosion_iterations if use_scene else int(layer.get("iterations", 2500))
+        if iterations:
+            apply_hydraulic_erosion(
+                candidate, iterations,
+                settings.erosion_rain if use_scene else float(layer.get("rain", 0.035)),
+                settings.erosion_capacity if use_scene else float(layer.get("sediment_capacity", 3.0)),
+                settings.erosion_deposition if use_scene else float(layer.get("deposition", 0.3)),
+                settings.seed + (0 if use_scene else int(layer.get("seed_offset", 0))),
+                settings.erosion_inertia if use_scene else float(layer.get("inertia", 0.32)),
+                settings.erosion_evaporation if use_scene else float(layer.get("evaporation", 0.015)),
+                settings.erosion_min_slope if use_scene else float(layer.get("minimum_slope", 0.01)),
+            )
+        return candidate
+
+    def river_valleys(current, layer):
+        candidate = clone_grid(current)
+        use_scene = bool(layer.get("use_scene_settings", True))
+        strength = cfg.river_strength if use_scene else float(layer.get("river_strength", 0.025))
+        threshold = settings.river_threshold if use_scene else float(layer.get("threshold", 0.002))
+        if strength:
+            apply_river_carving(candidate, strength, threshold)
+        return candidate
+
+    def lake_basin(current, layer):
+        return apply_regions(current, layer, "LAKE")
+
+    def regional_elevation(current, layer):
+        return apply_regions(current, layer, "NOT_LAKE")
+
+    def thermal_erosion(current, layer):
+        candidate = clone_grid(current)
+        use_scene = bool(layer.get("use_scene_settings", True))
+        iterations = settings.thermal_iterations if use_scene else int(layer.get("thermal_iterations", 2))
+        if iterations:
+            apply_thermal_erosion(
+                candidate, iterations,
+                settings.thermal_talus if use_scene else float(layer.get("talus", 0.035)),
+                settings.thermal_strength if use_scene else float(layer.get("thermal_strength", 0.18)),
+            )
+        return candidate
+
+    def biome_distribution(current, _layer):
+        return clone_grid(current)
+
+    handlers = {
+        "BASE_LANDMASS": base_landmass,
+        "CONTINENTAL_MOUNTAINS": continental_mountains,
+        "HYDRAULIC_EROSION": hydraulic_erosion,
+        "RIVER_VALLEYS": river_valleys,
+        "LAKE_BASIN": lake_basin,
+        "REGIONAL_ELEVATION": regional_elevation,
+        "THERMAL_EROSION": thermal_erosion,
+        "BIOME_DISTRIBUTION": biome_distribution,
+    }
+    grid, applied_layer_ids = evaluate_layer_stack(
+        specifications, handlers, mask_builder=layer_mask
+    )
+    if world_base_grid[0] is None:
+        world_base_grid[0] = clone_grid(grid)
+    return grid, world_base_grid[0], region_fields, applied_layer_ids
+
+
 class RBLX_OT_generate(bpy.types.Operator):
     bl_idname = "rblx_terrain.generate"
     bl_label = "Generate Terrain"
@@ -783,33 +1036,11 @@ class RBLX_OT_generate(bpy.types.Operator):
                             sculpt_delta.append(row)
 
         cfg = _config(s)
-        grid = generate_heightfield(cfg)
-        if s.erosion_iterations:
-            apply_hydraulic_erosion(
-                grid, s.erosion_iterations, s.erosion_rain,
-                s.erosion_capacity, s.erosion_deposition, s.seed,
-                s.erosion_inertia, s.erosion_evaporation, s.erosion_min_slope,
-            )
-        if s.river_strength:
-            apply_river_carving(grid, s.river_strength*_region_river_scale(s), s.river_threshold)
-        if s.thermal_iterations:
-            apply_thermal_erosion(grid, s.thermal_iterations, s.thermal_talus, s.thermal_strength)
-
-        # Keep the unmodified procedural/erosion surface separately from the
-        # regional stack. Local region edits rebuild from this immutable field.
-        if hasattr(grid, "copy"):
-            world_base_grid = grid.copy()
-        else:
-            world_base_grid = [list(row) for row in grid]
+        ensure_default_layer_stack(s)
         region_specs = collect_world_region_specs(context.scene)
-        region_fields = apply_region_layers(
-            world_base_grid, region_specs,
-            width=s.width, depth=s.depth,
-            origin_x=s.origin_x, origin_y=s.origin_y,
-            world_span=s.world_span, vertical_range=s.height, seed=s.seed,
-            global_climate=s.biome,
+        grid, world_base_grid, region_fields, applied_layer_ids = _evaluate_procedural_layer_stack(
+            s, cfg, region_specs
         )
-        grid = region_fields["height_grid"]
         world_base_elevations = [
             s.sea_level_y + float(value) * s.height
             for row in world_base_grid for value in row
@@ -861,7 +1092,31 @@ class RBLX_OT_generate(bpy.types.Operator):
                 poly.use_smooth = True
         obj["rblxterrain_version"] = "0.8.0"
         obj["rblxterrain_config_signature"] = _terrain_config_signature(cfg, s.sea_level_y)
-        obj["rblxterrain_field_signature"] = _terrain_field_signature(cfg, s.sea_level_y)
+        layer_stack_json = json.dumps(
+            serialize_layer_stack(s),
+            sort_keys=True, separators=(",", ":"), allow_nan=False,
+        )
+        layer_stack_sha256 = hashlib.sha256(
+            layer_stack_json.encode("utf-8")
+        ).hexdigest()
+        obj["rblxterrain_layer_stack_version"] = 1
+        obj["rblxterrain_layer_stack_json"] = layer_stack_json
+        obj["rblxterrain_layer_stack_sha256"] = layer_stack_sha256
+        region_state_json = json.dumps(
+            region_specs,
+            sort_keys=True, separators=(",", ":"), allow_nan=False,
+        )
+        region_state_sha256 = hashlib.sha256(
+            region_state_json.encode("utf-8")
+        ).hexdigest()
+        obj["rblxterrain_region_state_sha256"] = region_state_sha256
+        base_field_signature = _terrain_field_signature(cfg, s.sea_level_y)
+        obj["rblxterrain_field_signature"] = hashlib.sha256(
+            (
+                base_field_signature + ":" + layer_stack_sha256
+                + ":" + region_state_sha256
+            ).encode("ascii")
+        ).hexdigest()
         obj["rblxterrain_seed"] = s.seed
         obj["rblxterrain_region_profile"] = s.region_profile
         obj["rblxterrain_climate_profile"] = s.biome
@@ -898,21 +1153,73 @@ class RBLX_OT_generate(bpy.types.Operator):
         if manual_ids is None:
             manual_ids = [[0 for _ in range(n)] for _ in range(n)]
             manual_strengths = [[0.0 for _ in range(n)] for _ in range(n)]
-        combined_ids, combined_strengths = combine_biome_overrides(
-            region_fields, manual_ids, manual_strengths
+        layer_specs = serialize_layer_stack(s)
+        biome_layer = next(
+            (item for item in layer_specs if item["kind"] == "BIOME_DISTRIBUTION"),
+            None,
         )
+        biome_enabled = bool(
+            biome_layer and biome_layer["enabled"]
+            and biome_layer["layer_id"] in applied_layer_ids
+        )
+        biome_opacity = float(biome_layer["opacity"]) if biome_enabled else 0.0
+        biome_mask = None
+        if biome_layer is not None and biome_layer["mask_mode"] != "NONE":
+            biome_mask = build_region_mask_grid(
+                n, n, region_specs,
+                width=s.width, depth=s.depth,
+                origin_x=s.origin_x, origin_y=s.origin_y,
+                mask_mode=biome_layer["mask_mode"],
+                mask_regions=biome_layer["mask_regions"],
+            )
+        # Opacity blends automatic biome classification against a grassland
+        # baseline. Region-authored biome assignments and manual paint remain
+        # explicit overlays and are applied after this baseline.
+        biome_region_fields = {
+            "biome_ids": [[BIOME_IDS["GRASSLAND"] for _ in range(n)] for _ in range(n)],
+            "biome_strengths": [[1.0 - biome_opacity for _ in range(n)] for _ in range(n)],
+            "temperature_bias": [
+                [float(region_fields["temperature_bias"][z][x]) * biome_opacity for x in range(n)]
+                for z in range(n)
+            ],
+            "moisture_bias": [
+                [float(region_fields["moisture_bias"][z][x]) * biome_opacity for x in range(n)]
+                for z in range(n)
+            ],
+        }
+        if biome_mask is not None:
+            for z in range(n):
+                for x in range(n):
+                    if biome_mask[z][x] < 0.5:
+                        biome_region_fields["biome_strengths"][z][x] = 1.0
+        for z in range(n):
+            for x in range(n):
+                if region_fields["biome_strengths"][z][x] > 0.0:
+                    biome_region_fields["biome_ids"][z][x] = region_fields["biome_ids"][z][x]
+                    biome_region_fields["biome_strengths"][z][x] = region_fields["biome_strengths"][z][x]
+        combined_ids, combined_strengths = combine_biome_overrides(
+            biome_region_fields, manual_ids, manual_strengths
+        )
+        biome_temperature_offset = (
+            s.biome_temperature_offset if biome_layer is None or biome_layer["use_scene_settings"]
+            else float(biome_layer["temperature_offset"])
+        ) * biome_opacity
+        biome_moisture_offset = (
+            s.biome_moisture_offset if biome_layer is None or biome_layer["use_scene_settings"]
+            else float(biome_layer["moisture_offset"])
+        ) * biome_opacity
         biome_fields = build_biome_fields(
             grid, slope_grid, seed=s.seed, world_span=s.world_span,
             origin_x=s.origin_x, origin_z=s.origin_y,
             width_studs=s.width, depth_studs=s.depth,
             climate_profile=s.biome,
-            temperature_offset=s.biome_temperature_offset,
-            moisture_offset=s.biome_moisture_offset,
+            temperature_offset=biome_temperature_offset,
+            moisture_offset=biome_moisture_offset,
             palette=palette,
             biome_override_grid=combined_ids,
             biome_override_strength_grid=combined_strengths,
-            temperature_bias_grid=region_fields["temperature_bias"],
-            moisture_bias_grid=region_fields["moisture_bias"],
+            temperature_bias_grid=biome_region_fields["temperature_bias"],
+            moisture_bias_grid=biome_region_fields["moisture_bias"],
         )
         automatic_paint = paint_colors_from_material_grid(biome_fields["materials"], palette)
         if previous_paint_grid is not None:
