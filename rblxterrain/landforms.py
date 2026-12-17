@@ -226,6 +226,14 @@ def build_landform_delta(
     pairs, offsets = _segments(guide, closed)
     total_length = offsets[-1]
 
+    branch_count = 0
+    branch_length = 0.0
+    if kind == "RIDGE":
+        branch_count = max(0, min(32, int(params["branch_spurs"])))
+        branch_length = max(
+            0.0, _finite(params["branch_length_studs"], "Branch length")
+        )
+
     if closed:
         bounds = _area_layout(guide)
         min_px, max_px, min_py, max_py = bounds[:4]
@@ -238,6 +246,8 @@ def build_landform_delta(
         y1 = min(rows - 1, int(math.ceil((max_py + margin - min_y) / spacing_y)))
     else:
         radius = width * 0.5 + shoulder + transition + depth
+        if kind == "RIDGE":
+            radius += branch_length
         bx0, bx1, by0, by1 = _line_bounds(guide, radius)
         x0 = max(0, int(math.floor((bx0 - min_x) / spacing_x)))
         x1 = min(columns - 1, int(math.ceil((bx1 - min_x) / spacing_x)))
@@ -250,10 +260,7 @@ def build_landform_delta(
 
     branches = []
     if kind == "RIDGE":
-        branches = _build_branches(
-            guide, max(0, min(32, int(params["branch_spurs"]))),
-            max(0.0, _finite(params["branch_length_studs"], "Branch length")), seed + 1907,
-        )
+        branches = _build_branches(guide, branch_count, branch_length, seed + 1907)
 
     massif_peaks = []
     volcano_layout = None
@@ -310,9 +317,11 @@ def build_landform_delta(
                 elif kind == "PLATEAU":
                     if not inside and edge > transition:
                         continue
-                    amount = _smoothstep(0.0, max(transition, 1.0), edge) if inside else (
-                        1.0 - _smoothstep(0.0, max(transition, 1.0), edge)
-                    )
+                    if transition > 0.0:
+                        signed_edge = edge if inside else -edge
+                        amount = _smoothstep(-transition, transition, signed_edge)
+                    else:
+                        amount = 1.0 if inside else 0.0
                     target = height
                     current = float(grid[z][x])
                     output_row[x] = (target - current) * amount
