@@ -157,6 +157,147 @@ def _curve_world_polygon(obj):
     return validate_polygon(points)
 
 
+def _polygon_signed_area(points):
+    return 0.5 * sum(
+        points[index][0] * points[(index + 1) % len(points)][1]
+        - points[(index + 1) % len(points)][0] * points[index][1]
+        for index in range(len(points))
+    )
+
+
+def _cross_2d(a, b, c):
+    return (
+        (b[0] - a[0]) * (c[1] - a[1])
+        - (b[1] - a[1]) * (c[0] - a[0])
+    )
+
+
+def _point_in_triangle_2d(point, a, b, c, orientation):
+    return (
+        orientation * _cross_2d(a, b, point) >= -1e-8
+        and orientation * _cross_2d(b, c, point) >= -1e-8
+        and orientation * _cross_2d(c, a, point) >= -1e-8
+    )
+
+
+def _triangulate_simple_polygon(points):
+    """Ear-clip a simple polygon and return CCW triangle index tuples."""
+    if len(points) < 3:
+        raise ValueError("A water surface needs at least three boundary points")
+    orientation = 1.0 if _polygon_signed_area(points) >= 0 else -1.0
+    remaining = list(range(len(points)))
+    triangles = []
+    guard = len(points) * len(points)
+    while len(remaining) > 3 and guard > 0:
+        guard -= 1
+        ear_found = False
+        for position in range(len(remaining)):
+            previous = remaining[position - 1]
+            current = remaining[position]
+            following = remaining[(position + 1) % len(remaining)]
+            a, b, c = points[previous], points[current], points[following]
+            if orientation * _cross_2d(a, b, c) <= 1e-8:
+                continue
+            contains_vertex = False
+            for candidate in remaining:
+                if candidate in (previous, current, following):
+                    continue
+                if _point_in_triangle_2d(points[candidate], a, b, c, orientation):
+                    contains_vertex = True
+                    break
+            if contains_vertex:
+                continue
+            triangle = (previous, current, following)
+            triangles.append(triangle if orientation > 0 else tuple(reversed(triangle)))
+            del remaining[position]
+            ear_found = True
+            break
+        if not ear_found:
+            raise ValueError(
+                "Lake boundary is self-intersecting or too narrow to triangulate; edit its Poly/Bezier points"
+            )
+    if len(remaining) == 3:
+        triangle = tuple(remaining)
+        triangles.append(triangle if orientation > 0 else tuple(reversed(triangle)))
+    return triangles
+
+
+def _water_material():
+    material = bpy.data.materials.get("RBLX_WorldDesigner_Water")
+    if material is None:
+        material = bpy.data.materials.new("RBLX_WorldDesigner_Water")
+    material.diffuse_color = (0.035, 0.24, 0.34, 0.72)
+    material.use_nodes = True
+    shader = material.node_tree.nodes.get("Principled BSDF") if material.node_tree else None
+    if shader is not None:
+        shader.inputs["Base Color"].default_value = (0.035, 0.24, 0.34, 1.0)
+        shader.inputs["Roughness"].default_value = 0.18
+        if "Alpha" in shader.inputs:
+            shader.inputs["Alpha"].default_value = 0.72
+    return material
+
+
+def sync_region_water_surfaces(scene):
+    """Create/update separate editable water meshes for enabled lake regions."""
+    valid_regions = {}
+    for region_object in scene.objects:
+        settings = getattr(region_object, "rblx_world_region", None)
+        if region_object.type != "CURVE" or settings is None or not settings.is_region:
+            continue
+        water_name = "RBLX_WaterSurface_" + region_object.name
+        should_exist = settings.enabled and settings.feature_type == "LAKE"
+        if not should_exist:
+            old = bpy.data.objects.get(water_name)
+            if old is not None and old.get("rblx_world_designer_water", False):
+                old_mesh = old.data if old.type == "MESH" else None
+                bpy.data.objects.remove(old, do_unlink=True)
+                if old_mesh is not None and old_mesh.users == 0:
+                    bpy.data.meshes.remove(old_mesh)
+            continue
+
+        polygon = _curve_world_polygon(region_object)
+        faces = _triangulate_simple_polygon(polygon)
+        sea_level = float(scene.rblx_terrain.sea_level_y)
+        surface_z = sea_level + float(settings.lake_level_offset_studs)
+        vertices = [(x, y, surface_z) for x, y in polygon]
+        mesh = bpy.data.meshes.new(water_name + "_Mesh")
+        mesh.from_pydata(vertices, [], faces)
+        mesh.update()
+        old = bpy.data.objects.get(water_name)
+        if old is not None and old.type == "MESH":
+            old_mesh = old.data
+            old.data = mesh
+            if old_mesh.users == 0:
+                bpy.data.meshes.remove(old_mesh)
+            water_object = old
+        else:
+            water_object = bpy.data.objects.new(water_name, mesh)
+            scene.collection.objects.link(water_object)
+        water_object.location = (0.0, 0.0, 0.0)
+        water_object.rotation_euler = (0.0, 0.0, 0.0)
+        water_object.scale = (1.0, 1.0, 1.0)
+        water_object.display_type = "SOLID"
+        water_object.color = (0.035, 0.24, 0.34, 0.72)
+        water_object.hide_render = False
+        water_object["rblx_world_designer_water"] = True
+        water_object["rblx_world_designer_region"] = region_object.name
+        water_object["rblx_world_designer_water_level"] = surface_z
+        mesh.materials.clear()
+        mesh.materials.append(_water_material())
+        valid_regions[region_object.name] = water_object
+
+    # Remove orphaned water surfaces if a boundary object was renamed or deleted.
+    for obj in list(scene.objects):
+        if not obj.get("rblx_world_designer_water", False):
+            continue
+        region_name = str(obj.get("rblx_world_designer_region", ""))
+        if region_name not in valid_regions:
+            old_mesh = obj.data if obj.type == "MESH" else None
+            bpy.data.objects.remove(obj, do_unlink=True)
+            if old_mesh is not None and old_mesh.users == 0:
+                bpy.data.meshes.remove(old_mesh)
+
+
 def collect_world_region_specs(scene):
     """Collect enabled scene regions in stable name order."""
     specs = []
@@ -211,6 +352,7 @@ def stamp_region_bounds(scene):
         except ValueError:
             if "rblx_world_region_last_bounds" in obj:
                 del obj["rblx_world_region_last_bounds"]
+    sync_region_water_surfaces(scene)
 
 
 def _make_region_curve(context, points, shape, name):
@@ -566,6 +708,7 @@ def _rebuild_region_area(context, source, region_object=None, bounds_override=No
             polygon_bounds(_curve_world_polygon(region_object), region_object.rblx_world_region.transition_distance_studs)
         )
     source.data.update()
+    sync_region_water_surfaces(context.scene)
     return index_window
 
 
