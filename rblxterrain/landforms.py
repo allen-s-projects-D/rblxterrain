@@ -34,6 +34,7 @@ DEFAULTS = {
     "barrier_gap_spacing_studs": 0.0,
     "barrier_gap_width_studs": 24.0,
     "lava_channels": 5,
+    "lava_field_relief_studs": 12.0,
     "seed_offset": 0,
 }
 
@@ -340,16 +341,31 @@ def build_landform_delta(
                     rim = height * 0.12 * math.exp(-(((radial - crater_radius) / 0.045) ** 2))
                     flow_count = max(0, min(16, int(params["lava_channels"])))
                     flow = 0.0
+                    lava_lobes = 0.0
                     if flow_count:
                         angle = math.atan2(world_y - cy, world_x - cx)
                         flow_angle = ((angle + math.pi) / (2.0 * math.pi)) * flow_count
-                        nearest_ray = abs((flow_angle - round(flow_angle)) * (2.0 * math.pi / flow_count))
-                        if radial > crater_radius and radial < 1.25:
-                            flow = depth * 0.18 * math.exp(-((nearest_ray / 0.11) ** 2)) * (
-                                1.0 - _smoothstep(0.85, 1.25, radial)
+                        angular_pitch = 2.0 * math.pi / flow_count
+                        nearest_ray = abs(
+                            (flow_angle - round(flow_angle)) * angular_pitch
+                        )
+                        if radial > crater_radius and radial < 1.35:
+                            radial_gate = 1.0 - _smoothstep(0.85, 1.35, radial)
+                            flow = depth * 0.18 * math.exp(
+                                -((nearest_ray / 0.075) ** 2)
+                            ) * radial_gate
+                            field_start = min(0.78, crater_radius + 0.04)
+                            field_gate = _smoothstep(field_start, 0.62, radial) * (
+                                1.0 - _smoothstep(0.98, 1.35, radial)
                             )
+                            lava_lobes = max(
+                                0.0, _finite(
+                                    params["lava_field_relief_studs"],
+                                    "Lava-field relief",
+                                )
+                            ) * math.exp(-(((nearest_ray - 0.14) / 0.075) ** 2)) * field_gate
                     edge_weight = 1.0 if inside else (1.0 - _smoothstep(1.0, 1.35, radial))
-                    output_row[x] = (cone + rim - crater - flow) * edge_weight
+                    output_row[x] = (cone + rim - crater - flow + lava_lobes) * edge_weight
                 continue
 
             distance, station, side = _closest_path(
