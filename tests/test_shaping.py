@@ -37,6 +37,8 @@ class MultiTileShapingTests(unittest.TestCase):
         self.assertEqual((mosaic["samples_x"], mosaic["samples_z"]), (5, 3))
         self.assertEqual(mosaic["grid"][1], [1.0, 1.0, 2.0, 3.0, 3.0])
         self.assertEqual(mosaic["tiles"][1]["x_start"], 2)
+        self.assertFalse(mosaic["boundary_validation"]["valid"])
+        self.assertEqual(mosaic["boundary_validation"]["mismatched_edge_count"], 1)
 
     def test_mosaic_rejects_gaps(self):
         with self.assertRaisesRegex(ValueError, "uncovered grid samples"):
