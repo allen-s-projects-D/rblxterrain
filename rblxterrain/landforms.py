@@ -19,6 +19,7 @@ DEFAULTS = {
     "width_studs": 320.0,
     "height_studs": 96.0,
     "depth_studs": 48.0,
+    "valley_bank_lift_studs": 12.0,
     "shoulder_studs": 96.0,
     "transition_studs": 48.0,
     "peak_count": 5,
@@ -388,7 +389,10 @@ def build_landform_delta(
             elif kind == "VALLEY":
                 floor = 1.0 - _smoothstep(half_width * 0.12, half_width, distance)
                 bank = math.exp(-(((distance - half_width * 1.16) / max(shoulder * 0.26, 1.0)) ** 2))
-                output_row[x] = -depth * floor + height * 0.12 * bank
+                bank_lift = max(0.0, _finite(
+                    params["valley_bank_lift_studs"], "Valley bank lift"
+                ))
+                output_row[x] = -depth * floor + bank_lift * bank
             elif kind == "CLIFF":
                 signed = side * cliff_side * distance
                 noise = (
