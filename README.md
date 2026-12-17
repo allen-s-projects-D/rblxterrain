@@ -26,7 +26,7 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - Generated meshes include elevation, base elevation, slope, biome ID, temperature, moisture and material-paint attributes.
 - Sculpt offsets are stored relative to the unsculpted procedural base and reapplied on regeneration.
 - An editable procedural layer stack separates base landmass, continental mountains, hydraulic erosion, river valleys, lake basins, regional elevation, thermal erosion and biome distribution. Layers support enable/disable, reordering, duplication, opacity/blending, World Designer region masks and saved project-local versions. Manual sculpt offsets remain a separate overlay. See [docs/LAYERS.md](docs/LAYERS.md).
-- The World Designer adds editable polygon, Bezier and freehand region boundaries with independent terrain profiles, climate, biome, elevation offsets, transition distances, noise settings, priority blending and local updates. See [docs/WORLD_DESIGNER.md](docs/WORLD_DESIGNER.md).
+- The World Designer adds editable polygon, Bezier and freehand region boundaries with independent terrain profiles, climate, biome, elevation offsets, transition distances, noise settings, priority blending and ordered-stack regeneration. See [docs/WORLD_DESIGNER.md](docs/WORLD_DESIGNER.md).
 - Material paint and categorical biome-transition overrides are stored separately, survive regeneration and are carried into mesh chunks and tile exports.
 - The material paint layer can be painted using Blender Vertex Paint Mode with a palette-driven brush.
 - Regeneration preservation requires the regular grid topology. Do not enable Dyntopo or remesh the generated source before regeneration; those operations change vertex topology.
