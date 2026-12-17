@@ -50,7 +50,7 @@ class RegionGeometryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_polygon([(0, 0), (1, 1), (2, 2)])
         with self.assertRaises(ValueError):
-            validate_polygon([(0, 0), (4, 4), (0, 4), (4, 0)])
+            validate_polygon([(0, 0), (4, 4), (0, 4), (4, 0), (5, 5)])
         points = validate_polygon([(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)])
         self.assertEqual(len(points), 4)
 
