@@ -186,6 +186,38 @@ class RegionFieldTests(unittest.TestCase):
                 places=6,
             )
 
+    def test_lake_feature_carves_flat_basin_below_water_level(self):
+        region = make_region(
+            feature_type="LAKE",
+            lake_level_offset=0.0,
+            lake_depth=50.0,
+            flatten_strength=1.0,
+            noise_amplitude=0.0,
+        )
+        result = self._apply(flat_grid(), [region], vertical_range=1000.0)
+        self.assertAlmostEqual(float(result["height_grid"][4][4]), -0.05, places=6)
+        self.assertEqual(int(result["biome_ids"][4][4]), BIOME_IDS["COASTAL"])
+
+    def test_plateau_feature_flattens_to_configured_elevation(self):
+        region = make_region(
+            feature_type="PLATEAU",
+            feature_elevation=240.0,
+            flatten_strength=1.0,
+            noise_amplitude=0.0,
+        )
+        result = self._apply(flat_grid(), [region], vertical_range=1000.0)
+        self.assertAlmostEqual(float(result["height_grid"][4][4]), 0.24, places=6)
+
+    def test_region_feature_defaults_choose_expected_profiles(self):
+        swamp = self._apply(
+            flat_grid(), [make_region(feature_type="SWAMP")]
+        )
+        forest = self._apply(
+            flat_grid(), [make_region(feature_type="FOREST")]
+        )
+        self.assertEqual(int(swamp["biome_ids"][4][4]), BIOME_IDS["WETLAND"])
+        self.assertEqual(int(forest["biome_ids"][4][4]), BIOME_IDS["TEMPERATE_FOREST"])
+
     def test_invalid_profile_is_rejected(self):
         with self.assertRaises(ValueError):
             self._apply(flat_grid(), [make_region(profile="UNKNOWN")])
