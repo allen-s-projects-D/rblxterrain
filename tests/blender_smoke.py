@@ -725,6 +725,43 @@ try:
     east.select_set(True)
     bpy.context.view_layer.objects.active = source
 
+    # Use a deliberately low-relief, world-consistent profile for road/river
+    # authoring so the straight cross-tile smoke route satisfies the default
+    # 12% longitudinal grade constraint.
+    settings.landmass = 1.0
+    settings.continent_scale = 0.1
+    settings.continent_power = 0.2
+    settings.warp_strength = 0.0
+    settings.macro_amplitude = 0.0
+    settings.hills_amplitude = 0.0
+    settings.detail_amplitude = 0.0
+    settings.mountain_amplitude = 0.0
+    settings.erosion_iterations = 0
+    settings.thermal_iterations = 0
+    settings.river_strength = 0.0
+    settings.output_name = "RBLX_Terrain"
+    settings.origin_x = 128.0
+    bpy.ops.object.select_all(action="DESELECT")
+    source.select_set(True)
+    bpy.context.view_layer.objects.active = source
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    source = bpy.data.objects.get("RBLX_Terrain")
+    settings.output_name = "RBLX_Terrain_East"
+    settings.origin_x = 256.0
+    bpy.ops.object.select_all(action="DESELECT")
+    east.select_set(True)
+    bpy.context.view_layer.objects.active = east
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    east = bpy.data.objects.get("RBLX_Terrain_East")
+    settings.output_name = "RBLX_Terrain"
+    settings.origin_x = 128.0
+    bpy.ops.object.select_all(action="DESELECT")
+    source.select_set(True)
+    east.select_set(True)
+    bpy.context.view_layer.objects.active = source
+
     # Apply an actual road and river channel from a shared world-space Poly path.
     cross_data = bpy.data.curves.new("RBLX_CrossTilePath_Curve", "CURVE")
     cross_data.dimensions = "3D"
