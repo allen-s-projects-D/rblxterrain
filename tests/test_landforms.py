@@ -119,6 +119,15 @@ class LandformGeneratorTests(unittest.TestCase):
         self.assertGreater(center, 0.0)
         self.assertGreater(rim, center)
         self.assertGreater(max(max(row) for row in delta), 90.0)
+        no_lava_field = evaluate("VOLCANO", polygon, {
+            "height_studs": 140.0,
+            "crater_radius": 0.22,
+            "crater_depth_studs": 70.0,
+            "lava_channels": 0,
+            "depth_studs": 30.0,
+        })
+        self.assertGreater(delta[43][55], no_lava_field[43][55])
+        self.assertLess(delta[40][55], no_lava_field[40][55])
         self.assertEqual(delta[0][40], 0.0)
 
     def test_barrier_can_include_deterministic_passes(self):
