@@ -7,6 +7,7 @@ import bpy
 from mathutils import Vector
 
 from .blender_compat import create_point_color_attribute
+from .rblxterrain.engine import generate_heightfield
 from .rblxterrain.materials import classify_material_name, palette_color_linear
 from .rblxterrain.roblox_package import compute_slope_field, _apply_export_erosion
 from .operators import _config, _palette_for_settings

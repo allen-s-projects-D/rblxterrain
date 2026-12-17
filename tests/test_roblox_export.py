@@ -5,6 +5,7 @@ import struct
 import tempfile
 import unittest
 import zlib
+from unittest.mock import patch
 
 from rblxterrain.engine import TerrainConfig, generate_heightfield
 from rblxterrain.export import (write_heightmap_png, write_heightmap_png_8bit, write_colormap_png,
@@ -12,7 +13,7 @@ from rblxterrain.export import (write_heightmap_png, write_heightmap_png_8bit, w
                                 write_material_raw24_from_fields, write_biome_raw8)
 from rblxterrain.materials import (load_palette, validate_palette, classify_material_grid,
                                     palette_color_linear, paint_color_grid_to_material_names)
-from rblxterrain.roblox_package import export_roblox_tiles
+from rblxterrain.roblox_package import _apply_export_erosion, export_roblox_tiles
 
 def decode_png(path):
     with open(path, "rb") as stream:
@@ -160,6 +161,25 @@ class RobloxExportTests(unittest.TestCase):
         grid = generate_heightfield(cfg)
         self.assertEqual(len(grid), 2)
         self.assertEqual(len(grid[0]), 4)
+
+    def test_preview_erosion_samples_shared_delta_at_four_stud_pixel_centers(self):
+        cfg = TerrainConfig(
+            width=8, depth=8, world_span=16, origin_x=12, origin_y=-4,
+            resolution=(2, 2), sample_spacing=4.0,
+        )
+        grid = [[10.0, 10.0], [10.0, 10.0]]
+        delta = [[0.0, 1.0], [2.0, 3.0]]
+        with patch(
+            "rblxterrain.roblox_package._build_export_erosion_delta",
+            return_value=delta,
+        ):
+            result = _apply_export_erosion(grid, cfg)
+
+        self.assertIs(result, grid)
+        expected = ((9.25, 8.75), (8.25, 7.75))
+        for actual_row, expected_row in zip(result, expected):
+            for actual, expected_value in zip(actual_row, expected_row):
+                self.assertAlmostEqual(actual, expected_value, places=6)
 
     def test_biome_raw8_is_top_down_and_validates_ids(self):
         with tempfile.TemporaryDirectory() as directory:

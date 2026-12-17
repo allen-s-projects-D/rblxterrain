@@ -191,6 +191,24 @@ def _apply_world_delta(grid, delta_grid, cfg, target_x0, target_z0, multiplier):
     return grid
 
 
+def _apply_export_erosion(grid, cfg):
+    """Apply the shared export erosion delta to a 4-stud pixel-centered grid.
+
+    Preview samples are generated at pixel centers, matching the tile exporter.
+    Keep this compatibility helper here so Blender preview code uses exactly
+    the same world-domain erosion field and sampling convention as export.
+    """
+    erosion_delta = _build_export_erosion_delta(cfg)
+    if erosion_delta is None:
+        return grid
+    return _apply_world_delta(
+        grid, erosion_delta, cfg,
+        cfg.origin_x - float(cfg.width) * 0.5,
+        cfg.origin_y - float(cfg.depth) * 0.5,
+        -1.0,
+    )
+
+
 def _crop_halo(grid, padding=1):
     """Return the tile interior after border-aware field evaluation."""
     padding = int(padding)
