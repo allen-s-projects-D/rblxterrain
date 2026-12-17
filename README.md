@@ -60,6 +60,20 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - Erosion can run as one connected hydraulic, priority-flood/MFD drainage and thermal pass across a selected multi-tile region. The procedural baseline remains unchanged, so edits continue to be preserved as sculpt offsets during regeneration.
 - Curve guides remain editable Blender objects; applying their shaping to terrain is a separate operation.
 
+### Interactive terrain analysis
+
+The **Interactive Analysis & Visualization** panel displays diagnostic copies of generated terrain without modifying the authoring mesh:
+
+- Elevation and slope heatmaps, with slope expressed as an angle from 0–90 degrees.
+- Log-scaled MFD flow accumulation and color-coded watershed basins with boundary lines. Run **Analyze Watersheds** first to populate those fields.
+- Biome colors that respect regional/manual biome overrides, and the current Roblox material-paint overlay.
+- Water-depth visualization sampled from existing lake/river meshes plus sea-level bathymetry. This is a static geometry snapshot, not a live fluid simulation.
+- Marching-squares contour lines at a configurable vertical interval.
+- Elevation cross-sections sampled along a selected Poly/Bezier curve. The profile includes separate topsoil, subsoil and fractured-rock depth guides based on export settings; these are stratigraphy boundaries, not reconstructed caves or arbitrary underground meshes.
+- Terrain statistics for minimum/maximum elevation, average slope, mesh resolution and density, estimated 4-stud export sample count and estimated raster payload.
+
+The raster payload estimate uses uncompressed height/color/biome image and raw-stream sizes. PNG compression and optional geology/environment sidecars are not predicted. Analysis overlays are disposable diagnostic objects stored separately from the source terrain. **Clear Analysis Visuals** removes generated overlays, contours and cross-sections.
+
 ### Preview and scale analysis
 
 - A stepped surface proxy samples at exact 4-stud spacing for small regions, with separate sea-level water faces.

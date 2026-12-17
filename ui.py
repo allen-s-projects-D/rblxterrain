@@ -9,6 +9,7 @@ from .world_designer import CLASSES as WORLD_DESIGNER_CLASSES, RBLX_PG_WorldRegi
 from .hydrology_ops import CLASSES as HYDROLOGY_CLASSES
 from .layer_ops import CLASSES as LAYER_CLASSES, ensure_default_layer_stack
 from .landform_ops import CLASSES as LANDFORM_CLASSES, RBLX_PG_LandformGuide
+from .analysis_ops import CLASSES as ANALYSIS_CLASSES, RBLX_PG_AnalysisSettings
 
 
 # Each feature group is a native Blender layout panel. Keeping the descriptions
@@ -275,7 +276,7 @@ _SECTIONS = (
         "id": "preview_analysis",
         "title": "Preview & Analysis",
         "icon": "VIEW_CAMERA",
-        "keywords": ("preview", "analysis", "voxel", "slope", "steep", "scale", "character"),
+        "keywords": ("preview", "analysis", "voxel", "slope", "steep", "scale", "character", "elevation", "flow accumulation", "watershed", "biome overlay", "material overlay", "contours", "cross-section", "water depth", "statistics", "export size"),
         "actions": (
             ("rblx_terrain.create_voxel_preview", "Create 4-Stud Terrain Preview", "MESH_CUBE",
              ("preview", "voxel", "surface")),
@@ -969,7 +970,7 @@ class RBLX_PT_terrain(bpy.types.Panel):
 
 
 def register():
-    register_classes(LAYER_CLASSES + CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))
+    register_classes(LAYER_CLASSES + CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain) + ANALYSIS_CLASSES)
     bpy.types.Object.rblx_world_region = bpy.props.PointerProperty(type=RBLX_PG_WorldRegion)
     bpy.types.Object.rblx_landform = bpy.props.PointerProperty(type=RBLX_PG_LandformGuide)
     bpy.types.Scene.rblx_terrain_search = bpy.props.StringProperty(
@@ -978,6 +979,7 @@ def register():
         default="",
         options={"TEXTEDIT_UPDATE"},
     )
+    bpy.types.Scene.rblx_terrain_analysis = bpy.props.PointerProperty(type=RBLX_PG_AnalysisSettings)
     bpy.types.Scene.rblx_terrain = bpy.props.PointerProperty(
         type=__import__(
             __package__ + ".operators",
@@ -991,8 +993,10 @@ def unregister():
         del bpy.types.Object.rblx_landform
     if hasattr(bpy.types.Object, "rblx_world_region"):
         del bpy.types.Object.rblx_world_region
+    if hasattr(bpy.types.Scene, "rblx_terrain_analysis"):
+        del bpy.types.Scene.rblx_terrain_analysis
     if hasattr(bpy.types.Scene, "rblx_terrain"):
         del bpy.types.Scene.rblx_terrain
     if hasattr(bpy.types.Scene, "rblx_terrain_search"):
         del bpy.types.Scene.rblx_terrain_search
-    unregister_classes(LAYER_CLASSES + CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))
+    unregister_classes(LAYER_CLASSES + CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain) + ANALYSIS_CLASSES)
