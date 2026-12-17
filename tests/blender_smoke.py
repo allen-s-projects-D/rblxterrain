@@ -150,6 +150,36 @@ try:
     assert len(world_designer_module._curve_world_polygon(bezier_region)) >= 24
     bpy.data.objects.remove(bezier_region, do_unlink=True)
 
+    # Lake regions carve a basin, create a separate Blender water surface,
+    # and remove that water surface when the region is deleted.
+    result = bpy.ops.rblx_terrain.add_world_region(
+        shape="POLYGON", width_studs=32.0, depth_studs=32.0
+    )
+    assert "FINISHED" in result, result
+    lake_region = bpy.context.view_layer.objects.active
+    lake_region.rblx_world_region.feature_type = "LAKE"
+    lake_region.rblx_world_region.lake_level_offset_studs = 20.0
+    lake_region.rblx_world_region.lake_depth_studs = 30.0
+    lake_region.rblx_world_region.flatten_strength = 1.0
+    lake_region.rblx_world_region.noise_amplitude_studs = 0.0
+    lake_region.rblx_world_region.transition_distance_studs = 8.0
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    water_surface = bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name)
+    assert water_surface is not None and water_surface.type == "MESH"
+    assert len(water_surface.data.polygons) >= 2
+    assert abs(float(water_surface.data.vertices[0].co.z) - 20.0) < 1e-5
+    obj = bpy.data.objects.get("RBLX_Terrain")
+    lake_probe = 16 * 33 + 16
+    assert obj.data.attributes.get("RBLX_BiomeOverride").data[lake_probe].value == 9
+
+    bpy.ops.object.select_all(action="DESELECT")
+    lake_region.select_set(True)
+    bpy.context.view_layer.objects.active = lake_region
+    result = bpy.ops.rblx_terrain.delete_world_region()
+    assert "FINISHED" in result, result
+    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name) is None
+
     # Export capture must read the same edit field used by regeneration.
     operator_module = importlib.import_module("rblx_terrain_studio.operators")
     captured = operator_module._capture_sculpt_delta_grid(obj, 33, 33)
