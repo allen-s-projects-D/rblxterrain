@@ -359,6 +359,7 @@ def _create_river_assets(
     water_count = 0
     waterfall_count = 0
     guide_count = 0
+    lake_outlet_connected = False
     for reach in reaches:
         cells = list(reach["cells"])
         if len(cells) < 2:
@@ -375,19 +376,26 @@ def _create_river_assets(
             depth = _flow_water_depth(accumulation, maximum_accumulation, settings)
             centerline.append((px, py, bed, depth))
             route_points.append((px, py, bed + 0.2))
-        is_lake_outlet = bool(
-            spill is not None and tuple(cells[0]) == tuple(spill["cell"])
-            and lake_object is not None
-        )
+        spill_index = None
+        if (
+            spill is not None and lake_object is not None
+            and not lake_outlet_connected
+        ):
+            try:
+                spill_index = cells.index(tuple(spill["cell"]))
+            except ValueError:
+                spill_index = None
+        is_lake_outlet = spill_index is not None
         if is_lake_outlet:
             edge_x, edge_y = spill["edge_position"]
-            centerline.insert(0, (
+            centerline.insert(spill_index, (
                 float(edge_x), float(edge_y), float(spill["lake_bed"]),
                 float(spill["water_depth"]),
             ))
-            route_points.insert(0, (
+            route_points.insert(spill_index, (
                 float(edge_x), float(edge_y), float(spill["water_level"]) + 0.2,
             ))
+            lake_outlet_connected = True
         properties = {
             "rblxterrain_hydrology_group": "RIVER_GUIDES",
             "rblxterrain_hydrology_kind": "RIVER_GUIDE",
