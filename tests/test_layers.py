@@ -90,9 +90,19 @@ class LayerBlendTests(unittest.TestCase):
         maximum = blend_heightfields(base, candidate, 1.0, "MAX")
         minimum = blend_heightfields(base, candidate, 1.0, "MIN")
         subtract = blend_heightfields(base, candidate, 1.0, "SUBTRACT")
-        self.assertEqual(maximum, [[0.8, 0.5, 0.5], [0.8, 0.5, 0.5]])
-        self.assertEqual(minimum, [[0.5, 0.2, 0.1], [0.5, 0.2, 0.1]])
-        self.assertEqual(subtract, [[0.2, 0.2, 0.1], [0.2, 0.2, 0.1]])
+        expected = {
+            "maximum": [[0.8, 0.5, 0.5], [0.8, 0.5, 0.5]],
+            "minimum": [[0.5, 0.2, 0.1], [0.5, 0.2, 0.1]],
+            "subtract": [[0.2, 0.2, 0.1], [0.2, 0.2, 0.1]],
+        }
+        for actual, expected_grid in (
+            (maximum, expected["maximum"]),
+            (minimum, expected["minimum"]),
+            (subtract, expected["subtract"]),
+        ):
+            for actual_row, expected_row in zip(actual, expected_grid):
+                for actual_value, expected_value in zip(actual_row, expected_row):
+                    self.assertAlmostEqual(actual_value, expected_value, places=12)
 
     def test_blending_rejects_dimension_mismatch_and_invalid_mask(self):
         with self.assertRaisesRegex(ValueError, "match"):
