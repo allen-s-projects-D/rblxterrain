@@ -80,7 +80,7 @@ class TileBoundaryValidationTests(unittest.TestCase):
         left = [[0.0, 1.0, 2.0] for _ in range(3)]
         right = [[2.0, 3.0, 4.0] for _ in range(4)]
         tile = self.tile("right", right, 3.0, 1.0)
-        tile["depth"] = 3.0
+        tile["depth"] = 2.0
         result = validate_tile_boundaries([
             self.tile("left", left, 1.0, 1.0), tile,
         ])
