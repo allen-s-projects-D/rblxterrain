@@ -14,7 +14,9 @@ from .rblxterrain.regions import (
     BIOME_IDS, apply_region_layers, combine_biome_overrides, polygon_bounds,
     validate_polygon,
 )
-from .rblxterrain.biomes import build_biome_fields
+from .rblxterrain.biomes import build_biome_fields, paint_colors_from_material_grid
+from .rblxterrain.materials import load_palette
+from .blender_compat import create_point_color_attribute
 
 
 _PROFILE_ITEMS = [
@@ -489,11 +491,39 @@ def _rebuild_region_area(context, source, region_object=None, bounds_override=No
             temperature_bias_grid=region_fields["temperature_bias"],
             moisture_bias_grid=region_fields["moisture_bias"],
         )
+        _write_point_attribute(source.data, "RBLX_Slope", "FLOAT", slopes)
         _write_point_attribute(source.data, "RBLX_BiomeId", "FLOAT", biome_fields["biome_ids"])
         _write_point_attribute(source.data, "RBLX_Temperature", "FLOAT", biome_fields["temperature"])
         _write_point_attribute(source.data, "RBLX_Moisture", "FLOAT", biome_fields["moisture"])
         _write_point_attribute(source.data, "RBLX_BiomeOverride", "INT", combined_ids)
         _write_point_attribute(source.data, "RBLX_BiomeOverrideStrength", "FLOAT", combined_strengths)
+
+        # Refresh generated material colors only where the current paint still
+        # matches its previous automatic value. Hand-painted vertices survive.
+        palette_path = bpy.path.abspath(settings.palette_file) if settings.palette_file else None
+        palette = load_palette(palette_path)
+        automatic_paint = paint_colors_from_material_grid(biome_fields["materials"], palette)
+        flat_auto = [
+            channel for row in automatic_paint for color in row for channel in color
+        ]
+        old_auto_attr = source.data.color_attributes.get("RBLX_AutomaticMaterialPaint")
+        current_paint_attr = source.data.color_attributes.get("RBLX_MaterialPaint")
+        new_auto = np.asarray(flat_auto, dtype=np.float32).reshape((ny, nx, 4))
+        if current_paint_attr is None:
+            create_point_color_attribute(source.data, "RBLX_MaterialPaint", flat_auto)
+        elif old_auto_attr is not None and len(old_auto_attr.data) == nx * ny:
+            old_auto = np.empty(nx * ny * 4, dtype=np.float32)
+            current = np.empty(nx * ny * 4, dtype=np.float32)
+            old_auto_attr.data.foreach_get("color", old_auto)
+            current_paint_attr.data.foreach_get("color", current)
+            old_auto = old_auto.reshape((ny, nx, 4))
+            current = current.reshape((ny, nx, 4))
+            for y in range(y0, y1):
+                for x in range(x0, x1):
+                    if np.max(np.abs(current[y, x] - old_auto[y, x])) <= 1e-4:
+                        current[y, x] = new_auto[y, x]
+            current_paint_attr.data.foreach_set("color", current.reshape(-1))
+        create_point_color_attribute(source.data, "RBLX_AutomaticMaterialPaint", flat_auto)
     except ImportError:
         pass
 
