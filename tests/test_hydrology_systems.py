@@ -134,9 +134,9 @@ class WatershedAnalysisTests(unittest.TestCase):
 
 class RiverValleyTests(unittest.TestCase):
     def test_channel_and_valley_carving_widen_with_higher_order(self):
-        grid = [[100.0 for _ in range(25)] for _ in range(25)]
+        grid = [[100.0 for _ in range(41)] for _ in range(41)]
         reach = {
-            "cells": [(x, 12) for x in range(3, 22)],
+            "cells": [(x, 20) for x in range(3, 22)],
             "stream_order": 3,
         }
         stats = carve_river_network(
@@ -145,8 +145,8 @@ class RiverValleyTests(unittest.TestCase):
             valley_width_studs=80.0, valley_depth_studs=20.0,
         )
         self.assertGreater(stats["changed_cells"], 0)
-        self.assertLess(grid[12][12], 100.0)
-        self.assertLess(grid[10][12], 100.0)
+        self.assertLess(grid[20][12], 100.0)
+        self.assertLess(grid[18][12], 100.0)
         self.assertEqual(grid[0][0], 100.0)
 
 
