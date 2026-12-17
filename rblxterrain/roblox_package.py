@@ -716,7 +716,7 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         "environment_generation_enabled": bool(environment_exported),
         "environment_instances_file": "per-tile Instances.json" if environment_exported else None,
         "environment_asset_catalog": environment_asset_file,
-        "environment_asset_folder": "ServerStorage/RBLXTerrainAssets" if environment_enabled else None,
+        "environment_asset_folder": "ServerStorage/RBLXTerrainAssets" if environment_exported else None,
         "environment_generation_model": "world-anchored collision-aware age-cohort ecology with canopy competition and native Roblox LOD v2",
         "sculpted_elevation_applied": sculpt_delta_grid is not None,
         "erosion_mode": "single shared world-domain erosion field with one-sample tile halos",

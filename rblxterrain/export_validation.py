@@ -644,6 +644,11 @@ def audit_export_package(output_dir, manifest=None):
             "name": name,
             "row": row,
             "column": column,
+            "regions": list(tile.get("regions", [])),
+            "region_export_policy": tile.get("region_export_policy"),
+            "caves_enabled": bool(tile.get("caves_enabled", manifest.get("caves_enabled", True))),
+            "environment_enabled": bool(tile.get("environment_enabled", False)),
+            "environment_instance_count": int(tile.get("environment_instance_count", 0)),
             "valid": not tile_errors,
             "errors": tile_errors,
             "sample_count": samples,
@@ -685,6 +690,8 @@ def audit_export_package(output_dir, manifest=None):
                     })
             hydrology_result = {
                 "chunk_count": len(hydrology.get("chunks", [])),
+                "feature_kinds": list(hydrology.get("feature_kinds", [])),
+                "mesh_payload_bytes": int(hydrology.get("mesh_payload_bytes", 0)),
                 "mesh_files": mesh_files,
                 "valid": not any("Hydrology" in item for item in errors),
             }
