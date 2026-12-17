@@ -49,6 +49,8 @@ class RegionGeometryTests(unittest.TestCase):
     def test_polygon_rejects_degenerate_or_repeated_points(self):
         with self.assertRaises(ValueError):
             validate_polygon([(0, 0), (1, 1), (2, 2)])
+        with self.assertRaises(ValueError):
+            validate_polygon([(0, 0), (4, 4), (0, 4), (4, 0)])
         points = validate_polygon([(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)])
         self.assertEqual(len(points), 4)
 
