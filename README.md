@@ -74,6 +74,16 @@ The **Interactive Analysis & Visualization** panel displays diagnostic copies of
 
 The raster payload estimate uses uncompressed height/color/biome image and raw-stream sizes. PNG compression and optional geology/environment sidecars are not predicted. Analysis overlays are disposable diagnostic objects stored separately from the source terrain. **Clear Analysis Visuals** removes generated overlays, contours and cross-sections.
 
+### Terrain presets and Asset Browser library
+
+RBLX Terrain Studio includes a schema-validated JSON preset library for mountain formations, river and lake configurations, regional terrain, biome/climate profiles, environmental asset collections, cave configurations and Roblox material profiles. The library includes built-in starting presets and stores user presets in Blender's per-user configuration directory. Import and export individual `.json` files to share them.
+
+The **Terrain Presets & Asset Library** sidebar section applies a preset to the existing authoring systems. Mountain formations create editable landform guides; lake and regional presets create editable World Designer boundaries; river, biome and cave presets update their corresponding settings; material profiles install a local palette JSON; environmental collections constrain the exported asset keys to the selected supported set.
+
+**Refresh Asset Browser** writes reusable, marked `.blend` proxy assets with preset IDs and categorized Asset Browser metadata, then registers the local folder as a Blender Asset Library. Drag an asset proxy into the scene and use **Apply Active Asset Browser Item**, or choose the matching JSON preset from the sidebar. Proxies are handles to preset definitions, not finished Roblox models.
+
+Environmental asset collections select among the extension's supported placement keys. Production Models, meshes and textures remain replaceable user-provided templates in `ServerStorage/RBLXTerrainAssets`; the preset library does not bundle Roblox inventory assets. See [docs/PRESETS.md](docs/PRESETS.md).
+ 
 ### Preview and scale analysis
 
 - A stepped surface proxy samples at exact 4-stud spacing for small regions, with separate sea-level water faces.

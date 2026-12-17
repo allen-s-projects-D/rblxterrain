@@ -303,7 +303,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                         environment_lod_enabled=True,
                         environment_lod_medium_distance=320.0,
                         environment_lod_low_distance=900.0,
-                        environment_lod_hysteresis=40.0):
+                        environment_lod_hysteresis=40.0,
+                        environment_asset_keys=None):
     """Generate a tiled, fixed-scale, 4-stud-per-pixel Roblox import package.
 
     cfg.width/depth describe the full map; cfg.origin_x/origin_y are its world-space
@@ -498,6 +499,7 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                     lod_low_distance_studs=environment_lod_low_distance,
                     lod_hysteresis_studs=environment_lod_hysteresis,
                     interaction_buffer_studs=64.0,
+                    allowed_asset_keys=environment_asset_keys,
                 )
                 environment["tile"]["name"] = tile_name
                 with open(environment_path, "w", encoding="utf-8") as stream:

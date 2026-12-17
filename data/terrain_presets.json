@@ -1,0 +1,1834 @@
+{
+  "format": "RBLX Terrain Studio Preset Library",
+  "schema_version": 1,
+  "presets": [
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_mountain_ridge",
+      "category": "MOUNTAIN_FORMATION",
+      "name": "Branching Mountain Ridge",
+      "description": "A long connected ridge with spurs and broad shoulders.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "ridge",
+        "mountain",
+        "branching"
+      ],
+      "payload": {
+        "kind": "RIDGE",
+        "parameters": {
+          "width_studs": 420,
+          "height_studs": 150,
+          "shoulder_studs": 180,
+          "transition_studs": 72,
+          "branch_spurs": 6,
+          "branch_length_studs": 220,
+          "seed_offset": 17
+        },
+        "geometry": {
+          "cyclic": false,
+          "points": [
+            [
+              -1100,
+              0,
+              0
+            ],
+            [
+              -700,
+              90,
+              0
+            ],
+            [
+              -300,
+              -45,
+              0
+            ],
+            [
+              0,
+              80,
+              0
+            ],
+            [
+              420,
+              -20,
+              0
+            ],
+            [
+              850,
+              65,
+              0
+            ],
+            [
+              1150,
+              0,
+              0
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_mountain_massif",
+      "category": "MOUNTAIN_FORMATION",
+      "name": "Alpine Mountain Massif",
+      "description": "A connected group of peaks within a broad mountain footprint.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "massif",
+        "alpine",
+        "peaks"
+      ],
+      "payload": {
+        "kind": "MASSIF",
+        "parameters": {
+          "width_studs": 1800,
+          "height_studs": 420,
+          "shoulder_studs": 420,
+          "transition_studs": 180,
+          "peak_count": 8,
+          "seed_offset": 42
+        },
+        "geometry": {
+          "cyclic": true,
+          "points": [
+            [
+              -800,
+              -600,
+              0
+            ],
+            [
+              -450,
+              -880,
+              0
+            ],
+            [
+              200,
+              -850,
+              0
+            ],
+            [
+              760,
+              -520,
+              0
+            ],
+            [
+              900,
+              120,
+              0
+            ],
+            [
+              550,
+              780,
+              0
+            ],
+            [
+              -250,
+              880,
+              0
+            ],
+            [
+              -820,
+              430,
+              0
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_mountain_glacier",
+      "category": "MOUNTAIN_FORMATION",
+      "name": "Glacial Trough",
+      "description": "A glacial accumulation field with a broad trough and moraine shoulders.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "glacier",
+        "trough",
+        "moraine"
+      ],
+      "payload": {
+        "kind": "GLACIER",
+        "parameters": {
+          "width_studs": 540,
+          "height_studs": 85,
+          "depth_studs": 115,
+          "shoulder_studs": 180,
+          "transition_studs": 120,
+          "ice_field_height_studs": 110,
+          "moraine_height_studs": 26,
+          "seed_offset": 31
+        },
+        "geometry": {
+          "cyclic": false,
+          "points": [
+            [
+              -1200,
+              0,
+              0
+            ],
+            [
+              -700,
+              70,
+              0
+            ],
+            [
+              -250,
+              -40,
+              0
+            ],
+            [
+              250,
+              40,
+              0
+            ],
+            [
+              700,
+              -70,
+              0
+            ],
+            [
+              1200,
+              0,
+              0
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_river_mountain",
+      "category": "RIVER_CONFIGURATION",
+      "name": "Mountain River",
+      "description": "A narrow, steep channel suited to headwater streams.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "river",
+        "mountain",
+        "headwater"
+      ],
+      "payload": {
+        "parameters": {
+          "river_discharge_m3_s": 0.65,
+          "river_manning_roughness": 0.035,
+          "river_time_step_seconds": 0.6,
+          "river_simulation_steps": 180,
+          "river_sediment_capacity": 0.12,
+          "river_erosion_rate_m_per_hour": 1.4,
+          "river_deposition_rate_m_per_hour": 1,
+          "hydrology_channel_threshold_cells": 24,
+          "hydrology_minimum_stream_order": 1,
+          "hydrology_channel_width_studs": 8,
+          "hydrology_channel_depth_studs": 3,
+          "hydrology_valley_width_studs": 52,
+          "hydrology_valley_depth_studs": 6,
+          "hydrology_water_base_depth_studs": 0.8,
+          "hydrology_water_depth_scale_studs": 1.8,
+          "hydrology_waterfall_drop_threshold_studs": 5,
+          "hydrology_create_water_geometry": true
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_river_major",
+      "category": "RIVER_CONFIGURATION",
+      "name": "Major River System",
+      "description": "A broad main river with developed valley shoulders and deeper water.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "river",
+        "main channel",
+        "valley"
+      ],
+      "payload": {
+        "parameters": {
+          "river_discharge_m3_s": 12,
+          "river_manning_roughness": 0.04,
+          "river_time_step_seconds": 1.8,
+          "river_simulation_steps": 256,
+          "river_sediment_capacity": 0.28,
+          "river_erosion_rate_m_per_hour": 2.4,
+          "river_deposition_rate_m_per_hour": 1.8,
+          "hydrology_channel_threshold_cells": 120,
+          "hydrology_minimum_stream_order": 2,
+          "hydrology_channel_width_studs": 38,
+          "hydrology_channel_depth_studs": 12,
+          "hydrology_valley_width_studs": 280,
+          "hydrology_valley_depth_studs": 24,
+          "hydrology_water_base_depth_studs": 2.4,
+          "hydrology_water_depth_scale_studs": 4.8,
+          "hydrology_waterfall_drop_threshold_studs": 12,
+          "hydrology_create_water_geometry": true
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_lake_alpine",
+      "category": "LAKE_CONFIGURATION",
+      "name": "Alpine Lake",
+      "description": "A deep mountain lake with a small inset shoreline and a natural outlet.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "lake",
+        "alpine",
+        "deep"
+      ],
+      "payload": {
+        "region_parameters": {
+          "enabled": true,
+          "region_profile": "SNOWY_MOUNTAINS",
+          "climate_profile": "ALPINE",
+          "biome": "AUTO",
+          "feature_type": "LAKE",
+          "lake_level_offset_studs": 0,
+          "lake_depth_studs": 52,
+          "lake_outlet_enabled": true,
+          "lake_outlet_mode": "AUTOMATIC",
+          "lake_shoreline_inset_studs": 8,
+          "lake_island_count": 1,
+          "lake_island_radius_studs": 22,
+          "lake_island_height_studs": 14,
+          "priority": 15,
+          "transition_distance_studs": 180,
+          "elevation_offset_studs": 0,
+          "flatten_strength": 0.96,
+          "noise_amplitude_studs": 38,
+          "noise_frequency": 3.2,
+          "seed_offset": 43
+        },
+        "geometry": {
+          "cyclic": true,
+          "points": [
+            [
+              -420,
+              -320,
+              0
+            ],
+            [
+              -160,
+              -430,
+              0
+            ],
+            [
+              210,
+              -360,
+              0
+            ],
+            [
+              430,
+              -120,
+              0
+            ],
+            [
+              370,
+              250,
+              0
+            ],
+            [
+              50,
+              420,
+              0
+            ],
+            [
+              -330,
+              310,
+              0
+            ],
+            [
+              -470,
+              20,
+              0
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_lake_caldera",
+      "category": "LAKE_CONFIGURATION",
+      "name": "Volcanic Caldera Lake",
+      "description": "A high-elevation lake basin with a volcanic regional profile.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "lake",
+        "volcanic",
+        "caldera"
+      ],
+      "payload": {
+        "region_parameters": {
+          "enabled": true,
+          "region_profile": "VOLCANIC_RANGES",
+          "climate_profile": "VOLCANIC",
+          "biome": "AUTO",
+          "feature_type": "LAKE",
+          "lake_level_offset_studs": 160,
+          "lake_depth_studs": 68,
+          "lake_outlet_enabled": false,
+          "lake_outlet_mode": "AUTOMATIC",
+          "lake_shoreline_inset_studs": 0,
+          "lake_island_count": 0,
+          "lake_island_radius_studs": 18,
+          "lake_island_height_studs": 12,
+          "priority": 30,
+          "transition_distance_studs": 96,
+          "elevation_offset_studs": 120,
+          "flatten_strength": 0.9,
+          "noise_amplitude_studs": 65,
+          "noise_frequency": 4.2,
+          "seed_offset": 88
+        },
+        "geometry": {
+          "cyclic": true,
+          "points": [
+            [
+              -350,
+              -250,
+              0
+            ],
+            [
+              -120,
+              -380,
+              0
+            ],
+            [
+              250,
+              -320,
+              0
+            ],
+            [
+              390,
+              -40,
+              0
+            ],
+            [
+              260,
+              290,
+              0
+            ],
+            [
+              -100,
+              360,
+              0
+            ],
+            [
+              -360,
+              140,
+              0
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_region_alpine",
+      "category": "REGIONAL_TERRAIN",
+      "name": "Snowy Mountain Region",
+      "description": "High alpine relief with broad shoulders and colder biome conditions.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "region",
+        "alpine",
+        "mountains"
+      ],
+      "payload": {
+        "region_parameters": {
+          "enabled": true,
+          "region_profile": "SNOWY_MOUNTAINS",
+          "climate_profile": "ALPINE",
+          "biome": "ALPINE",
+          "feature_type": "MOUNTAIN_RANGE",
+          "feature_elevation_studs": 300,
+          "flatten_strength": 0.35,
+          "priority": 10,
+          "elevation_offset_studs": 120,
+          "transition_distance_studs": 640,
+          "noise_amplitude_studs": 250,
+          "noise_frequency": 3.8,
+          "macro_relief": 1.2,
+          "hill_relief": 1,
+          "mountain_relief": 1.6,
+          "ridge_frequency": 5.8,
+          "range_direction": 28,
+          "ridge_sharpness": 0.9,
+          "valley_strength": 0.68,
+          "seed_offset": 42
+        },
+        "geometry": {
+          "cyclic": true,
+          "points": [
+            [
+              -1000,
+              -640,
+              0
+            ],
+            [
+              -480,
+              -850,
+              0
+            ],
+            [
+              430,
+              -770,
+              0
+            ],
+            [
+              950,
+              -360,
+              0
+            ],
+            [
+              1080,
+              340,
+              0
+            ],
+            [
+              500,
+              800,
+              0
+            ],
+            [
+              -420,
+              840,
+              0
+            ],
+            [
+              -1050,
+              300,
+              0
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_region_river",
+      "category": "REGIONAL_TERRAIN",
+      "name": "River Valley Region",
+      "description": "A broad lowland basin with increased drainage and moist conditions.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "region",
+        "river basin",
+        "valley"
+      ],
+      "payload": {
+        "region_parameters": {
+          "enabled": true,
+          "region_profile": "RIVER_VALLEY",
+          "climate_profile": "TEMPERATE",
+          "biome": "WETLAND",
+          "feature_type": "GENERAL",
+          "feature_elevation_studs": 300,
+          "flatten_strength": 0.5,
+          "priority": 5,
+          "elevation_offset_studs": -70,
+          "transition_distance_studs": 500,
+          "noise_amplitude_studs": 70,
+          "noise_frequency": 2.5,
+          "macro_relief": 0.6,
+          "hill_relief": 0.72,
+          "mountain_relief": 0.45,
+          "ridge_frequency": 2.2,
+          "range_direction": 0,
+          "ridge_sharpness": 0.5,
+          "valley_strength": 0.9,
+          "seed_offset": 13
+        },
+        "geometry": {
+          "cyclic": true,
+          "points": [
+            [
+              -1200,
+              -360,
+              0
+            ],
+            [
+              -400,
+              -520,
+              0
+            ],
+            [
+              500,
+              -470,
+              0
+            ],
+            [
+              1250,
+              -220,
+              0
+            ],
+            [
+              1200,
+              420,
+              0
+            ],
+            [
+              300,
+              560,
+              0
+            ],
+            [
+              -650,
+              480,
+              0
+            ],
+            [
+              -1250,
+              140,
+              0
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_region_wetland",
+      "category": "REGIONAL_TERRAIN",
+      "name": "Swampland Region",
+      "description": "Very low relief, humid climate and broad feathered transitions.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "region",
+        "wetland",
+        "swamp"
+      ],
+      "payload": {
+        "region_parameters": {
+          "enabled": true,
+          "region_profile": "SWAMPLANDS",
+          "climate_profile": "TROPICAL",
+          "biome": "WETLAND",
+          "feature_type": "SWAMP",
+          "feature_elevation_studs": 100,
+          "flatten_strength": 0.82,
+          "priority": 12,
+          "elevation_offset_studs": -35,
+          "transition_distance_studs": 420,
+          "noise_amplitude_studs": 32,
+          "noise_frequency": 2.2,
+          "macro_relief": 0.25,
+          "hill_relief": 0.3,
+          "mountain_relief": 0.15,
+          "ridge_frequency": 1.4,
+          "range_direction": 0,
+          "ridge_sharpness": 0.45,
+          "valley_strength": 0.85,
+          "seed_offset": 9
+        },
+        "geometry": {
+          "cyclic": true,
+          "points": [
+            [
+              -900,
+              -560,
+              0
+            ],
+            [
+              -220,
+              -720,
+              0
+            ],
+            [
+              740,
+              -460,
+              0
+            ],
+            [
+              930,
+              100,
+              0
+            ],
+            [
+              440,
+              620,
+              0
+            ],
+            [
+              -540,
+              680,
+              0
+            ],
+            [
+              -960,
+              120,
+              0
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_region_coast",
+      "category": "REGIONAL_TERRAIN",
+      "name": "Southern Coast Region",
+      "description": "Coastal lowlands with softer relief and a long transition into inland terrain.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "region",
+        "coast",
+        "lowlands"
+      ],
+      "payload": {
+        "region_parameters": {
+          "enabled": true,
+          "region_profile": "SOUTHERN_COAST",
+          "climate_profile": "TEMPERATE",
+          "biome": "COASTAL",
+          "feature_type": "COASTLINE",
+          "feature_elevation_studs": 40,
+          "flatten_strength": 0.5,
+          "priority": 4,
+          "elevation_offset_studs": -20,
+          "transition_distance_studs": 720,
+          "noise_amplitude_studs": 54,
+          "noise_frequency": 3.1,
+          "macro_relief": 0.7,
+          "hill_relief": 0.7,
+          "mountain_relief": 0.4,
+          "ridge_frequency": 2.2,
+          "range_direction": 0,
+          "ridge_sharpness": 0.45,
+          "valley_strength": 0.45,
+          "seed_offset": 21
+        },
+        "geometry": {
+          "cyclic": true,
+          "points": [
+            [
+              -1400,
+              -360,
+              0
+            ],
+            [
+              -800,
+              -520,
+              0
+            ],
+            [
+              0,
+              -400,
+              0
+            ],
+            [
+              800,
+              -520,
+              0
+            ],
+            [
+              1400,
+              -260,
+              0
+            ],
+            [
+              1250,
+              480,
+              0
+            ],
+            [
+              420,
+              560,
+              0
+            ],
+            [
+              -500,
+              480,
+              0
+            ],
+            [
+              -1300,
+              320,
+              0
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_biome_temperate",
+      "category": "BIOME_CONFIGURATION",
+      "name": "Temperate Forest Climate",
+      "description": "Balanced temperature and moisture for mixed temperate woodland.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "biome",
+        "temperate",
+        "forest"
+      ],
+      "payload": {
+        "parameters": {
+          "climate_profile": "TEMPERATE",
+          "biome_temperature_offset": 0.02,
+          "biome_moisture_offset": 0.04
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_biome_alpine",
+      "category": "BIOME_CONFIGURATION",
+      "name": "Alpine Climate",
+      "description": "Colder climate suitable for snow, alpine forest and tundra transitions.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "biome",
+        "alpine",
+        "snow"
+      ],
+      "payload": {
+        "parameters": {
+          "climate_profile": "ALPINE",
+          "biome_temperature_offset": -0.12,
+          "biome_moisture_offset": 0.02
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_biome_arid",
+      "category": "BIOME_CONFIGURATION",
+      "name": "Arid Climate",
+      "description": "Warm, dry climate for deserts and sparse ground cover.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "biome",
+        "arid",
+        "desert"
+      ],
+      "payload": {
+        "parameters": {
+          "climate_profile": "ARID",
+          "biome_temperature_offset": 0.08,
+          "biome_moisture_offset": -0.16
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_biome_tropical",
+      "category": "BIOME_CONFIGURATION",
+      "name": "Tropical Climate",
+      "description": "Warm, wet climate for dense tropical forest and understory.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "biome",
+        "tropical",
+        "rainforest"
+      ],
+      "payload": {
+        "parameters": {
+          "climate_profile": "TROPICAL",
+          "biome_temperature_offset": 0.12,
+          "biome_moisture_offset": 0.18
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_biome_volcanic",
+      "category": "BIOME_CONFIGURATION",
+      "name": "Volcanic Climate",
+      "description": "Volcanic climate and reduced moisture for barren terrain.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "biome",
+        "volcanic",
+        "basalt"
+      ],
+      "payload": {
+        "parameters": {
+          "climate_profile": "VOLCANIC",
+          "biome_temperature_offset": 0.02,
+          "biome_moisture_offset": -0.08
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_environment_temperate",
+      "category": "ENVIRONMENT_COLLECTION",
+      "name": "Temperate Forest Asset Set",
+      "description": "Deciduous and conifer trees, boulders and forest understory.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "environment",
+        "temperate",
+        "forest"
+      ],
+      "payload": {
+        "asset_keys": [
+          "tree_deciduous",
+          "tree_pine",
+          "rock_boulder",
+          "rock_scree",
+          "vegetation_bush",
+          "vegetation_fern",
+          "vegetation_grass"
+        ],
+        "parameters": {
+          "environment_enabled": true,
+          "tree_density": 0.15,
+          "rock_density": 0.045,
+          "vegetation_density": 0.025,
+          "tree_spacing_studs": 84,
+          "rock_spacing_studs": 72,
+          "vegetation_spacing_studs": 24,
+          "environment_min_scale": 0.78,
+          "environment_max_scale": 1.28,
+          "environment_max_instances_per_tile": 12000
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_environment_alpine",
+      "category": "ENVIRONMENT_COLLECTION",
+      "name": "Alpine Asset Set",
+      "description": "Pine trees, scree, boulders and low alpine vegetation.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "environment",
+        "alpine",
+        "scree"
+      ],
+      "payload": {
+        "asset_keys": [
+          "tree_pine",
+          "rock_scree",
+          "rock_boulder",
+          "vegetation_alpine",
+          "vegetation_grass"
+        ],
+        "parameters": {
+          "environment_enabled": true,
+          "tree_density": 0.07,
+          "rock_density": 0.09,
+          "vegetation_density": 0.008,
+          "tree_spacing_studs": 112,
+          "rock_spacing_studs": 58,
+          "vegetation_spacing_studs": 32,
+          "environment_min_scale": 0.72,
+          "environment_max_scale": 1.35,
+          "environment_max_instances_per_tile": 10000
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_environment_wetland",
+      "category": "ENVIRONMENT_COLLECTION",
+      "name": "Wetland Asset Set",
+      "description": "Willows, reeds, ferns and boulders for wet lowlands.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "environment",
+        "wetland",
+        "reeds"
+      ],
+      "payload": {
+        "asset_keys": [
+          "tree_willow",
+          "tree_deciduous",
+          "rock_boulder",
+          "vegetation_reeds",
+          "vegetation_fern",
+          "vegetation_bush"
+        ],
+        "parameters": {
+          "environment_enabled": true,
+          "tree_density": 0.12,
+          "rock_density": 0.025,
+          "vegetation_density": 0.035,
+          "tree_spacing_studs": 92,
+          "rock_spacing_studs": 88,
+          "vegetation_spacing_studs": 18,
+          "environment_min_scale": 0.8,
+          "environment_max_scale": 1.25,
+          "environment_max_instances_per_tile": 12000
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_environment_arid",
+      "category": "ENVIRONMENT_COLLECTION",
+      "name": "Arid Asset Set",
+      "description": "Sandstone, boulders, cactus and sparse grass.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "environment",
+        "arid",
+        "desert"
+      ],
+      "payload": {
+        "asset_keys": [
+          "rock_sandstone",
+          "rock_boulder",
+          "vegetation_cactus",
+          "vegetation_grass"
+        ],
+        "parameters": {
+          "environment_enabled": true,
+          "tree_density": 0,
+          "rock_density": 0.08,
+          "vegetation_density": 0.009,
+          "tree_spacing_studs": 128,
+          "rock_spacing_studs": 72,
+          "vegetation_spacing_studs": 36,
+          "environment_min_scale": 0.72,
+          "environment_max_scale": 1.3,
+          "environment_max_instances_per_tile": 9000
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_environment_volcanic",
+      "category": "ENVIRONMENT_COLLECTION",
+      "name": "Volcanic Asset Set",
+      "description": "Basalt and scree formations with sparse volcanic scrub.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "environment",
+        "volcanic",
+        "basalt"
+      ],
+      "payload": {
+        "asset_keys": [
+          "tree_dead",
+          "rock_basalt",
+          "rock_scree",
+          "vegetation_volcanic"
+        ],
+        "parameters": {
+          "environment_enabled": true,
+          "tree_density": 0.01,
+          "rock_density": 0.1,
+          "vegetation_density": 0.006,
+          "tree_spacing_studs": 150,
+          "rock_spacing_studs": 60,
+          "vegetation_spacing_studs": 42,
+          "environment_min_scale": 0.85,
+          "environment_max_scale": 1.35,
+          "environment_max_instances_per_tile": 8000
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_cave_limestone",
+      "category": "CAVE_CONFIGURATION",
+      "name": "Limestone Cave Networks",
+      "description": "Moderate connected tunnels and chambers with minimal cliff shelving.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "caves",
+        "limestone",
+        "tunnels"
+      ],
+      "payload": {
+        "parameters": {
+          "cave_count": 3,
+          "cave_radius_studs": 14,
+          "overhang_density": 0.12,
+          "overhang_length_studs": 36,
+          "topsoil_depth_studs": 10,
+          "subsoil_depth_studs": 40
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_cave_extensive",
+      "category": "CAVE_CONFIGURATION",
+      "name": "Extensive Cave System",
+      "description": "More tunnel networks with wider openings and deeper subsurface strata.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "caves",
+        "large",
+        "chambers"
+      ],
+      "payload": {
+        "parameters": {
+          "cave_count": 6,
+          "cave_radius_studs": 20,
+          "overhang_density": 0.18,
+          "overhang_length_studs": 52,
+          "topsoil_depth_studs": 12,
+          "subsoil_depth_studs": 48
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_cave_cliffs",
+      "category": "CAVE_CONFIGURATION",
+      "name": "Cliff Shelves and Shallow Caves",
+      "description": "Fewer underground tunnels with denser cliff overhang descriptors.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "caves",
+        "cliffs",
+        "overhangs"
+      ],
+      "payload": {
+        "parameters": {
+          "cave_count": 1,
+          "cave_radius_studs": 9,
+          "overhang_density": 0.48,
+          "overhang_length_studs": 72,
+          "topsoil_depth_studs": 6,
+          "subsoil_depth_studs": 28
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_material_default",
+      "category": "MATERIAL_PROFILE",
+      "name": "Roblox Stock Terrain Palette",
+      "description": "The default exact RGB palette and standard terrain classification thresholds.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "materials",
+        "roblox",
+        "stock"
+      ],
+      "payload": {
+        "palette": {
+          "schema_version": 1,
+          "source": "Roblox Creator Hub terrain heightmap/colormap material color key",
+          "notes": "The default colors are the documented stock import key. With Expanded Terrain enabled, Roblox matches against the current terrain material slot colors instead.",
+          "rules": {
+            "water_below": 0.015,
+            "sand_below": 0.1,
+            "rock_slope_above": 0.56,
+            "rock_height_above": 0.7,
+            "snow_above": 0.84
+          },
+          "materials": [
+            {
+              "name": "Air",
+              "enum": "Air",
+              "rgb": [
+                255,
+                255,
+                255
+              ]
+            },
+            {
+              "name": "Asphalt",
+              "enum": "Asphalt",
+              "rgb": [
+                115,
+                123,
+                107
+              ]
+            },
+            {
+              "name": "Basalt",
+              "enum": "Basalt",
+              "rgb": [
+                30,
+                30,
+                37
+              ]
+            },
+            {
+              "name": "Brick",
+              "enum": "Brick",
+              "rgb": [
+                138,
+                86,
+                62
+              ]
+            },
+            {
+              "name": "Cobblestone",
+              "enum": "Cobblestone",
+              "rgb": [
+                132,
+                123,
+                90
+              ]
+            },
+            {
+              "name": "Concrete",
+              "enum": "Concrete",
+              "rgb": [
+                127,
+                102,
+                63
+              ]
+            },
+            {
+              "name": "CrackedLava",
+              "enum": "CrackedLava",
+              "rgb": [
+                232,
+                156,
+                74
+              ]
+            },
+            {
+              "name": "Glacier",
+              "enum": "Glacier",
+              "rgb": [
+                101,
+                176,
+                234
+              ]
+            },
+            {
+              "name": "Grass",
+              "enum": "Grass",
+              "rgb": [
+                106,
+                127,
+                63
+              ]
+            },
+            {
+              "name": "Ground",
+              "enum": "Ground",
+              "rgb": [
+                102,
+                92,
+                59
+              ]
+            },
+            {
+              "name": "Ice",
+              "enum": "Ice",
+              "rgb": [
+                129,
+                194,
+                224
+              ]
+            },
+            {
+              "name": "LeafyGrass",
+              "enum": "LeafyGrass",
+              "rgb": [
+                115,
+                132,
+                74
+              ]
+            },
+            {
+              "name": "Limestone",
+              "enum": "Limestone",
+              "rgb": [
+                206,
+                173,
+                148
+              ]
+            },
+            {
+              "name": "Mud",
+              "enum": "Mud",
+              "rgb": [
+                58,
+                46,
+                36
+              ]
+            },
+            {
+              "name": "Pavement",
+              "enum": "Pavement",
+              "rgb": [
+                148,
+                148,
+                140
+              ]
+            },
+            {
+              "name": "Rock",
+              "enum": "Rock",
+              "rgb": [
+                102,
+                108,
+                111
+              ]
+            },
+            {
+              "name": "Salt",
+              "enum": "Salt",
+              "rgb": [
+                198,
+                189,
+                181
+              ]
+            },
+            {
+              "name": "Sand",
+              "enum": "Sand",
+              "rgb": [
+                143,
+                126,
+                95
+              ]
+            },
+            {
+              "name": "Sandstone",
+              "enum": "Sandstone",
+              "rgb": [
+                137,
+                90,
+                71
+              ]
+            },
+            {
+              "name": "Slate",
+              "enum": "Slate",
+              "rgb": [
+                63,
+                127,
+                107
+              ]
+            },
+            {
+              "name": "Snow",
+              "enum": "Snow",
+              "rgb": [
+                195,
+                199,
+                218
+              ]
+            },
+            {
+              "name": "WoodPlanks",
+              "enum": "WoodPlanks",
+              "rgb": [
+                139,
+                109,
+                79
+              ]
+            },
+            {
+              "name": "Water",
+              "enum": "Water",
+              "rgb": [
+                12,
+                84,
+                92
+              ]
+            }
+          ],
+          "custom_materials": []
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_material_alpine",
+      "category": "MATERIAL_PROFILE",
+      "name": "Alpine Material Profile",
+      "description": "Higher snow threshold and stronger rock response for alpine terrain.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "materials",
+        "alpine",
+        "snow"
+      ],
+      "payload": {
+        "palette": {
+          "schema_version": 1,
+          "source": "Roblox Creator Hub terrain heightmap/colormap material color key",
+          "notes": "The default colors are the documented stock import key. With Expanded Terrain enabled, Roblox matches against the current terrain material slot colors instead.",
+          "rules": {
+            "water_below": 0.015,
+            "sand_below": 0.1,
+            "rock_slope_above": 0.48,
+            "rock_height_above": 0.62,
+            "snow_above": 0.68
+          },
+          "materials": [
+            {
+              "name": "Air",
+              "enum": "Air",
+              "rgb": [
+                255,
+                255,
+                255
+              ]
+            },
+            {
+              "name": "Asphalt",
+              "enum": "Asphalt",
+              "rgb": [
+                115,
+                123,
+                107
+              ]
+            },
+            {
+              "name": "Basalt",
+              "enum": "Basalt",
+              "rgb": [
+                30,
+                30,
+                37
+              ]
+            },
+            {
+              "name": "Brick",
+              "enum": "Brick",
+              "rgb": [
+                138,
+                86,
+                62
+              ]
+            },
+            {
+              "name": "Cobblestone",
+              "enum": "Cobblestone",
+              "rgb": [
+                132,
+                123,
+                90
+              ]
+            },
+            {
+              "name": "Concrete",
+              "enum": "Concrete",
+              "rgb": [
+                127,
+                102,
+                63
+              ]
+            },
+            {
+              "name": "CrackedLava",
+              "enum": "CrackedLava",
+              "rgb": [
+                232,
+                156,
+                74
+              ]
+            },
+            {
+              "name": "Glacier",
+              "enum": "Glacier",
+              "rgb": [
+                101,
+                176,
+                234
+              ]
+            },
+            {
+              "name": "Grass",
+              "enum": "Grass",
+              "rgb": [
+                106,
+                127,
+                63
+              ]
+            },
+            {
+              "name": "Ground",
+              "enum": "Ground",
+              "rgb": [
+                102,
+                92,
+                59
+              ]
+            },
+            {
+              "name": "Ice",
+              "enum": "Ice",
+              "rgb": [
+                129,
+                194,
+                224
+              ]
+            },
+            {
+              "name": "LeafyGrass",
+              "enum": "LeafyGrass",
+              "rgb": [
+                115,
+                132,
+                74
+              ]
+            },
+            {
+              "name": "Limestone",
+              "enum": "Limestone",
+              "rgb": [
+                206,
+                173,
+                148
+              ]
+            },
+            {
+              "name": "Mud",
+              "enum": "Mud",
+              "rgb": [
+                58,
+                46,
+                36
+              ]
+            },
+            {
+              "name": "Pavement",
+              "enum": "Pavement",
+              "rgb": [
+                148,
+                148,
+                140
+              ]
+            },
+            {
+              "name": "Rock",
+              "enum": "Rock",
+              "rgb": [
+                102,
+                108,
+                111
+              ]
+            },
+            {
+              "name": "Salt",
+              "enum": "Salt",
+              "rgb": [
+                198,
+                189,
+                181
+              ]
+            },
+            {
+              "name": "Sand",
+              "enum": "Sand",
+              "rgb": [
+                143,
+                126,
+                95
+              ]
+            },
+            {
+              "name": "Sandstone",
+              "enum": "Sandstone",
+              "rgb": [
+                137,
+                90,
+                71
+              ]
+            },
+            {
+              "name": "Slate",
+              "enum": "Slate",
+              "rgb": [
+                63,
+                127,
+                107
+              ]
+            },
+            {
+              "name": "Snow",
+              "enum": "Snow",
+              "rgb": [
+                195,
+                199,
+                218
+              ]
+            },
+            {
+              "name": "WoodPlanks",
+              "enum": "WoodPlanks",
+              "rgb": [
+                139,
+                109,
+                79
+              ]
+            },
+            {
+              "name": "Water",
+              "enum": "Water",
+              "rgb": [
+                12,
+                84,
+                92
+              ]
+            }
+          ],
+          "custom_materials": []
+        }
+      }
+    },
+    {
+      "format": "RBLX Terrain Studio Preset",
+      "schema_version": 1,
+      "id": "builtin_material_volcanic",
+      "category": "MATERIAL_PROFILE",
+      "name": "Volcanic Material Profile",
+      "description": "Prioritize basalt on elevated volcanic terrain and expose more rock.",
+      "author": "RBLX Terrain Studio",
+      "tags": [
+        "materials",
+        "volcanic",
+        "basalt"
+      ],
+      "payload": {
+        "palette": {
+          "schema_version": 1,
+          "source": "Roblox Creator Hub terrain heightmap/colormap material color key",
+          "notes": "The default colors are the documented stock import key. With Expanded Terrain enabled, Roblox matches against the current terrain material slot colors instead.",
+          "rules": {
+            "water_below": 0.015,
+            "sand_below": 0.06,
+            "rock_slope_above": 0.43,
+            "rock_height_above": 0.56,
+            "snow_above": 0.94
+          },
+          "materials": [
+            {
+              "name": "Air",
+              "enum": "Air",
+              "rgb": [
+                255,
+                255,
+                255
+              ]
+            },
+            {
+              "name": "Asphalt",
+              "enum": "Asphalt",
+              "rgb": [
+                115,
+                123,
+                107
+              ]
+            },
+            {
+              "name": "Basalt",
+              "enum": "Basalt",
+              "rgb": [
+                30,
+                30,
+                37
+              ]
+            },
+            {
+              "name": "Brick",
+              "enum": "Brick",
+              "rgb": [
+                138,
+                86,
+                62
+              ]
+            },
+            {
+              "name": "Cobblestone",
+              "enum": "Cobblestone",
+              "rgb": [
+                132,
+                123,
+                90
+              ]
+            },
+            {
+              "name": "Concrete",
+              "enum": "Concrete",
+              "rgb": [
+                127,
+                102,
+                63
+              ]
+            },
+            {
+              "name": "CrackedLava",
+              "enum": "CrackedLava",
+              "rgb": [
+                232,
+                156,
+                74
+              ]
+            },
+            {
+              "name": "Glacier",
+              "enum": "Glacier",
+              "rgb": [
+                101,
+                176,
+                234
+              ]
+            },
+            {
+              "name": "Grass",
+              "enum": "Grass",
+              "rgb": [
+                106,
+                127,
+                63
+              ]
+            },
+            {
+              "name": "Ground",
+              "enum": "Ground",
+              "rgb": [
+                102,
+                92,
+                59
+              ]
+            },
+            {
+              "name": "Ice",
+              "enum": "Ice",
+              "rgb": [
+                129,
+                194,
+                224
+              ]
+            },
+            {
+              "name": "LeafyGrass",
+              "enum": "LeafyGrass",
+              "rgb": [
+                115,
+                132,
+                74
+              ]
+            },
+            {
+              "name": "Limestone",
+              "enum": "Limestone",
+              "rgb": [
+                206,
+                173,
+                148
+              ]
+            },
+            {
+              "name": "Mud",
+              "enum": "Mud",
+              "rgb": [
+                58,
+                46,
+                36
+              ]
+            },
+            {
+              "name": "Pavement",
+              "enum": "Pavement",
+              "rgb": [
+                148,
+                148,
+                140
+              ]
+            },
+            {
+              "name": "Rock",
+              "enum": "Rock",
+              "rgb": [
+                102,
+                108,
+                111
+              ]
+            },
+            {
+              "name": "Salt",
+              "enum": "Salt",
+              "rgb": [
+                198,
+                189,
+                181
+              ]
+            },
+            {
+              "name": "Sand",
+              "enum": "Sand",
+              "rgb": [
+                143,
+                126,
+                95
+              ]
+            },
+            {
+              "name": "Sandstone",
+              "enum": "Sandstone",
+              "rgb": [
+                137,
+                90,
+                71
+              ]
+            },
+            {
+              "name": "Slate",
+              "enum": "Slate",
+              "rgb": [
+                63,
+                127,
+                107
+              ]
+            },
+            {
+              "name": "Snow",
+              "enum": "Snow",
+              "rgb": [
+                195,
+                199,
+                218
+              ]
+            },
+            {
+              "name": "WoodPlanks",
+              "enum": "WoodPlanks",
+              "rgb": [
+                139,
+                109,
+                79
+              ]
+            },
+            {
+              "name": "Water",
+              "enum": "Water",
+              "rgb": [
+                12,
+                84,
+                92
+              ]
+            }
+          ],
+          "custom_materials": []
+        }
+      }
+    }
+  ]
+}

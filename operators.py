@@ -259,6 +259,11 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     overhang_density: FloatProperty(name="Overhang Density", default=0.22, min=0.0, max=1.0)
     overhang_length_studs: FloatProperty(name="Overhang Length (studs)", default=48.0, min=8.0, max=128.0)
     environment_enabled: BoolProperty(name="Generate Environmental Instances", default=True)
+    environment_asset_keys: StringProperty(
+        name="Environmental Asset Keys",
+        description="Comma-separated preset keys selected by an Environmental Asset Collection; leave empty for biome defaults",
+        default="",
+    )
     tree_density: FloatProperty(name="Tree Density", default=0.12, min=0.0, max=0.45)
     rock_density: FloatProperty(name="Rock Density", default=0.055, min=0.0, max=0.45)
     vegetation_density: FloatProperty(name="Ground Vegetation Density", default=0.012, min=0.0, max=0.25)
@@ -1529,6 +1534,10 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     environment_lod_medium_distance=s.environment_lod_medium_distance,
                     environment_lod_low_distance=s.environment_lod_low_distance,
                     environment_lod_hysteresis=s.environment_lod_hysteresis,
+                    environment_asset_keys=(
+                        [key.strip() for key in s.environment_asset_keys.split(",") if key.strip()]
+                        if s.environment_asset_keys.strip() else None
+                    ),
                 )
                 s.package_directory = self.directory
                 self.report({"INFO"}, "Exported %s Roblox terrain tiles to %s" % (

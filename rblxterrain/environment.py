@@ -693,6 +693,7 @@ def build_environment_manifest(
     lod_medium_distance_studs=320.0,
     lod_low_distance_studs=900.0,
     lod_hysteresis_studs=40.0,
+    allowed_asset_keys=None,
 ):
     """Build a tile manifest after resolving interactions in a world-space halo.
 
@@ -788,6 +789,22 @@ def build_environment_manifest(
     work_min_z, work_max_z = min_z - buffer_studs, max_z + buffer_studs
     emitted = []
     asset_tables = {"tree": _TREE_ASSETS, "rock": _ROCK_ASSETS, "vegetation": _VEGETATION_ASSETS}
+    if allowed_asset_keys is None:
+        selected_asset_keys = set(ASSET_CATALOG)
+    else:
+        if (not isinstance(allowed_asset_keys, (list, tuple, set))
+                or not allowed_asset_keys
+                or any(not isinstance(key, str) or key not in ASSET_CATALOG for key in allowed_asset_keys)
+                or len(set(allowed_asset_keys)) != len(allowed_asset_keys)):
+            raise ValueError("Environmental asset collection must contain unique supported asset keys")
+        selected_asset_keys = set(allowed_asset_keys)
+    asset_tables = {
+        category: {
+            biome_id: tuple((key, weight) for key, weight in options if key in selected_asset_keys)
+            for biome_id, options in table.items()
+        }
+        for category, table in asset_tables.items()
+    }
 
     for category in ("tree", "rock", "vegetation"):
         category_settings = settings[category]
@@ -1018,6 +1035,7 @@ def build_environment_manifest(
             "max_interaction_buffer_studs": buffer_studs,
             "candidate_count_before_budget": before_budget, "counts": counts,
             "categories": settings,
+            "asset_keys": sorted(selected_asset_keys),
         },
         "tile": {"origin_x_studs": origin_x, "origin_z_studs": origin_z,
                  "width_studs": width, "depth_studs": depth},

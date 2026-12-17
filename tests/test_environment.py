@@ -450,6 +450,31 @@ class EnvironmentalGenerationTests(unittest.TestCase):
             if asset["category"] == "vegetation":
                 self.assertGreaterEqual(asset["shade_tolerance"], 0)
 
+    def test_environment_collection_filters_actual_scatter_asset_keys(self):
+        height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
+        manifest = scatter(
+            height, slope, biome, 32, 32, 0, 0, 192, 192,
+            allowed_asset_keys=["tree_pine"],
+            tree_density=1.0, rock_density=0.8, vegetation_density=0.5,
+            collision_enabled=False, ecology_enabled=False,
+        )
+        self.assertTrue(manifest["instances"])
+        self.assertEqual(manifest["generation"]["asset_keys"], ["tree_pine"])
+        self.assertEqual(
+            {item["asset_key"] for item in manifest["instances"]},
+            {"tree_pine"},
+        )
+
+    def test_environment_collection_rejects_empty_duplicate_and_unknown_keys(self):
+        height, slope, biome = sample_fields(0, 0, 320, 320, 36, 36)
+        for keys in ([], ["tree_pine", "tree_pine"], ["not_a_real_asset"]):
+            with self.subTest(keys=keys):
+                with self.assertRaisesRegex(ValueError, "unique supported"):
+                    scatter(
+                        height, slope, biome, 16, 16, 0, 0, 320, 320,
+                        allowed_asset_keys=keys,
+                    )
+
     def test_invalid_environment_grids_and_scatter_controls_are_rejected(self):
         height = [[0.5, 0.5], [0.5, 0.5]]
         slope = [[0.0, 0.0], [0.0, 0.0]]

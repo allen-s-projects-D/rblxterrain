@@ -25,6 +25,8 @@ RBLX Terrain Studio separates the procedural field, Blender authoring, Roblox pa
 - `rblxterrain/landforms.py`: Blender-independent, deterministic ridge, massif, valley, plateau, cliff, glacier, volcano and barrier elevation-delta generators.
 - `landform_ops.py`: editable Blender landform guide curves, per-guide settings and replaceable point-attribute edit layers.
 - `layer_ops.py`: persistent Blender layer PropertyGroups, stack editing operators and project-local JSON version snapshots stored as Text datablocks.
+- `rblxterrain/presets.py`: versioned JSON preset schema, category-specific allowlists, validation, user-library storage and portable import/export.
+- `preset_ops.py`: Blender preset capture/application, Asset Browser proxy generation, local asset catalog registration and preset management operators.
 - `blender_compat.py`: the only location for Blender version checks and small API adapters.
 
 The procedural engine does not require `bpy`. NumPy is used by the fast Blender path when available; the pure-Python generator remains available for standalone tests and portability.
@@ -36,6 +38,7 @@ Generated mesh vertices store the procedural baseline in `RBLX_BaseElevation`. T
 Procedural generation itself runs through the ordered scene layer stack. Each layer handler starts from the accumulated field and returns a candidate heightfield; opacity, blend mode and an optional world-space World Designer region mask are applied before the next layer. The Base Landmass is required and must remain first. The default stack separates mountain relief from the base continent, hydraulic erosion, river carving, lake and non-lake regional shaping, thermal relaxation and biome classification. World Designer region updates trigger the full ordered evaluator so downstream layers are not bypassed.
 
 The procedural stack is separate from mesh edits. After all procedural layers evaluate, the existing sculpt-delta field is reapplied. Material paint and manual biome overrides are likewise captured and restored independently. Named versions serialize the ordered layer properties plus generation controls to JSON in Blender Text datablocks, so snapshots persist inside the .blend project.
+Terrain presets use a separate, versioned JSON schema stored in Blender's per-user configuration directory. They are portable between projects and machines. A local Asset Browser folder contains marked .blend proxy objects whose custom properties point back to JSON preset IDs; the JSON remains canonical. Preset application creates guides/boundaries or updates generation/export settings through the same operators and property groups already used by the authoring workflow.
 
 Material painting is stored in the point-domain color attribute `RBLX_MaterialPaint`. It is captured before regeneration, resampled to the new grid and copied into mesh chunks. During export, the linear paint color is converted to sRGB bytes and quantized to the nearest configured palette key. NumPy and scalar conversion paths use the same sRGB-byte distance metric. Paint data with missing chunk coverage is rejected rather than silently filled with a default color. Dyntopo and remeshing change the regular grid topology and therefore are not supported by this preservation workflow.
 

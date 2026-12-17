@@ -98,6 +98,10 @@ The Material Palette JSON points to the editable Roblox stock/custom palette. Th
 
 During Roblox export, painted colors are quantized back to exact palette RGB keys. Keep the palette file with the tile package.
 
+## Preset asset collection
+
+**Environmental Asset Keys** is populated when an Environmental Asset Collection preset is applied. It stores a comma-separated allowlist from the extension's supported asset catalog. Exported `Instances.json` contains only placements using those selected keys. Leave the field empty to use all built-in biome-to-asset mappings. The Studio companion still resolves actual Models/BaseParts from `ServerStorage/RBLXTerrainAssets`; a preset only chooses supported keys and placement parameters.
+
 ## Environmental generation
 
 **Generate Environmental Instances** enables the per-tile `Instances.json` exporter and root `EnvironmentAssets.json` catalog.
@@ -105,6 +109,7 @@ During Roblox export, painted colors are quantized back to exact palette RGB key
 | Setting | Default | Meaning |
 |---|---:|---|
 | Tree Density | 0.12 | Tree candidate probability multiplier before biome/slope weighting. |
+| Environmental Asset Keys | Empty | Optional comma-separated supported asset-key allowlist. Empty uses all built-in biome choices. |
 | Tree Scatter Spacing | 88 studs | World-anchored tree candidate cell size. |
 | Rock Density | 0.055 | Rock candidate probability multiplier before biome/slope weighting. |
 | Rock Scatter Spacing | 64 studs | World-anchored rock candidate cell size. |

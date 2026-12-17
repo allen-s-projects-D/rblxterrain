@@ -69,3 +69,9 @@ The placement stage can run separately from voxel Terrain writing. The native He
 ## Remaining limitations
 
 This is a surface-based static-world scatter workflow. Collision avoidance uses yaw-aware estimated rectangular footprints, not exact 3D model or Roblox physics queries; vertical intersections, overhangs and underground geometry are not tested. Ecological growth, climate stress, bounded fire spread and multi-generation seed dispersal are offline approximations rather than a live ecological simulation. Custom environmental LOD toggles supplied LOD groups but retains them in memory; reference templates are replaceable parametric geometry rather than final studio art. Roblox SLIM/Automatic remains the fallback for templates without custom LOD. Real-time ecosystem behavior and 3D model/physics collision are outside the package-generation model.
+ 
+## Preset asset collections
+
+The Terrain Presets & Asset Library can apply an **Environmental Asset Collection** preset. Its asset-key allowlist is written into the `Instances.json` generation metadata and limits candidate selection to those keys. Selection is applied before biome suitability, density, scale, collision and ecology filters, so a collection does not force unsuitable assets onto a biome or slope. Leave the scene's **Environmental Asset Keys** field empty to use the complete built-in biome mapping.
+
+A preset collection uses logical keys from `rblxterrain/environment.py`, not arbitrary Roblox asset IDs. The companion continues to resolve those keys against the replaceable Models/BaseParts in `ServerStorage/RBLXTerrainAssets`. A custom production model can replace a supported key without changing the preset JSON.
