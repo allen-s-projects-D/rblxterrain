@@ -8,12 +8,12 @@ without accumulating deformation.
 import math
 import random
 
-LANDform_KINDS = (
+LANDFORM_KINDS = (
     "RIDGE", "MASSIF", "VALLEY", "PLATEAU",
     "CLIFF", "GLACIER", "VOLCANO", "BARRIER",
 )
 AREA_KINDS = {"MASSIF", "PLATEAU", "VOLCANO"}
-LINE_KINDS = set(LANDform_KINDS) - AREA_KINDS
+LINE_KINDS = set(LANDFORM_KINDS) - AREA_KINDS
 
 DEFAULTS = {
     "width_studs": 320.0,
@@ -209,7 +209,7 @@ def build_landform_delta(
             _finite(value, "Terrain elevation[%d][%d]" % (row_index, column_index))
 
     kind = str(kind).upper()
-    if kind not in LANDform_KINDS:
+    if kind not in LANDFORM_KINDS:
         raise ValueError("Unsupported landform kind: " + kind)
     params = dict(DEFAULTS)
     params.update(parameters or {})
@@ -229,6 +229,8 @@ def build_landform_delta(
         bounds = _area_layout(guide)
         min_px, max_px, min_py, max_py = bounds[:4]
         margin = max(transition, shoulder, width * 0.05, 1.0)
+        if kind == "VOLCANO":
+            margin = max(margin, bounds[6] * 0.4)
         x0 = max(0, int(math.floor((min_px - margin - min_x) / spacing_x)))
         x1 = min(columns - 1, int(math.ceil((max_px + margin - min_x) / spacing_x)))
         y0 = max(0, int(math.floor((min_py - margin - min_y) / spacing_y)))
@@ -263,9 +265,9 @@ def build_landform_delta(
             px = rng.uniform(min_px, max_px)
             py = rng.uniform(min_py, max_py)
             if _point_in_polygon(px, py, guide):
-                massif_peaks.append((px, py, rng.uniform(0.55, 1.0)))
+                massif_peaks.append((px, py, rng.uniform(0.55, 1.0), rng.uniform(0.24, 0.42) * radius))
         if not massif_peaks:
-            massif_peaks.append((cx, cy, 1.0))
+            massif_peaks.append((cx, cy, 1.0, radius * 0.32))
     if kind == "VOLCANO":
         min_px, max_px, min_py, max_py, cx, cy, radius = bounds
         volcano_layout = (cx, cy, radius, max(0.05, min(0.65, float(params["crater_radius"]))))
@@ -289,9 +291,9 @@ def build_landform_delta(
                         continue
                     edge_weight = _smoothstep(0.0, max(transition, width * 0.12), edge)
                     peak_value = 0.0
-                    for px, py, peak_scale in massif_peaks:
+                    for px, py, peak_scale, peak_radius in massif_peaks:
                         distance = math.hypot(world_x - px, world_y - py)
-                        peak_radius = max(width * 0.10, radius * rng.uniform(0.24, 0.42))
+                        peak_radius = max(width * 0.10, peak_radius)
                         peak_value = max(
                             peak_value,
                             peak_scale * math.exp(-((distance / peak_radius) ** 2) * 1.4),
