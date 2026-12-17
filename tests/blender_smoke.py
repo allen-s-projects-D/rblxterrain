@@ -145,7 +145,10 @@ try:
     assert settings.layer_active_index == thermal_index
     version_text = bpy.data.texts.get("RBLX_TerrainLayerVersion_baseline-smoke-test")
     assert version_text is not None
-    assert json.loads(version_text.as_string())["schema_version"] == 1
+    version_snapshot = json.loads(version_text.as_string())
+    assert version_snapshot["schema_version"] == 1
+    assert version_snapshot["layers"][0]["layer_id"] == settings.layers[0].layer_id
+    assert version_snapshot["active_index"] == thermal_index
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
     obj = bpy.data.objects.get(settings.output_name)
