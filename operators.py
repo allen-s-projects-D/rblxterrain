@@ -9,7 +9,7 @@ from dataclasses import replace
 import bpy
 from bpy.props import IntProperty, FloatProperty, EnumProperty, StringProperty, BoolProperty, CollectionProperty
 from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion, apply_river_carving
-from .rblxterrain.engine import apply_continental_mountains
+from .rblxterrain.engine import apply_continental_mountains, generate_heightfield_steps
 from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
@@ -24,7 +24,8 @@ from .rblxterrain.caves import build_geology_features, clip_manual_cave_features
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MAX_MESH_CHUNKS
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute, create_point_color_attribute, copy_point_attribute
 from .layer_ops import RBLX_PG_TerrainLayer, ensure_default_layer_stack, serialize_layer_stack
-from .rblxterrain.layers import evaluate_layer_stack, build_region_mask_grid, clone_grid
+from .rblxterrain.layers import evaluate_layer_stack_steps, build_region_mask_grid, clone_grid
+from .rblxterrain.performance import resolve_resolution, estimate_generation_memory
 from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid, resample_delta_grid
 from .rblxterrain.materials import load_palette, classify_material_name, palette_color_linear, paint_color_grid_to_material_names
 from .rblxterrain.biomes import build_biome_fields, paint_colors_from_material_grid, BIOME_IDS
@@ -223,6 +224,22 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     deform_strength_studs: FloatProperty(name="Brush Strength", default=12, min=0.01, max=512)
     deform_falloff: FloatProperty(name="Brush Falloff", default=0.25, min=0, max=0.95)
     deform_smooth_factor: FloatProperty(name="Smooth Amount", default=0.35, min=0, max=1)
+    resolution_mode: EnumProperty(
+        name="Resolution Strategy",
+        description="Automatic sample spacing for previews and editing, or use the manual grid value",
+        items=[
+            ("MANUAL", "Manual", "Use the Grid Resolution value"),
+            ("PREVIEW", "Large World Preview", "Adapt to approximately 256-stud sample spacing"),
+            ("AUTHORING", "World Authoring", "Adapt to approximately 64-stud sample spacing"),
+            ("DETAIL", "High Detail", "Adapt to approximately 16-stud sample spacing"),
+        ],
+        default="MANUAL",
+    )
+    generation_memory_limit_mb: IntProperty(
+        name="Generation RAM Limit (MiB)",
+        description="Refuse generation when the conservative estimated peak exceeds this limit",
+        default=4096, min=256, max=65536,
+    )
     resolution: IntProperty(name="Grid Resolution", default=257, min=17, max=1025)
     seed: IntProperty(name="Random Seed", default=42, min=0, max=2147483647)
     landmass: FloatProperty(name="Land Coverage", default=0.48, min=0.05, max=1.0)
@@ -343,6 +360,13 @@ def _region_river_scale(s):
     return {"CUSTOM":1,"SNOWY_MOUNTAINS":0.8,"HIGHLANDS":0.9,"RIVER_VALLEY":1.8,
             "PLAINS":0.8,"SWAMPLANDS":1.4,"SOUTHERN_COAST":1.3,"VOLCANIC_RANGES":1.1}[s.region_profile]
 
+def _resolved_generation_resolution(settings):
+    return resolve_resolution(
+        settings.width, settings.depth, settings.resolution,
+        getattr(settings, "resolution_mode", "MANUAL"),
+    )
+
+
 def _config(s):
     climate = {"TEMPERATE":(1,1,1),"ALPINE":(1.22,1.15,1.0),"ARID":(0.62,0.8,0.65),
                "TROPICAL":(0.78,1.0,1.25),"VOLCANIC":(1.35,1.2,0.8)}[s.biome]
@@ -356,7 +380,7 @@ def _config(s):
         "SOUTHERN_COAST":(0.8,0.85,0.7,0.7,1.3),
         "VOLCANIC_RANGES":(1.15,0.8,0.9,1.7,1.1)
     }[s.region_profile]
-    return TerrainConfig(width=s.width, depth=s.depth, world_span=s.world_span, origin_x=s.origin_x, origin_y=s.origin_y, height=s.height, resolution=s.resolution,
+    return TerrainConfig(width=s.width, depth=s.depth, world_span=s.world_span, origin_x=s.origin_x, origin_y=s.origin_y, height=s.height, resolution=_resolved_generation_resolution(s),
         seed=s.seed, landmass=s.landmass, continent_scale=s.continent_scale,
         continent_power=s.continent_power, warp_strength=s.warp_strength,
         macro_amplitude=s.macro_amplitude*climate[0]*region[0], hills_amplitude=s.hills_amplitude*climate[1]*region[1],
@@ -775,7 +799,7 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
     """Evaluate the ordered procedural stack; sculpt offsets are applied later."""
     ensure_default_layer_stack(settings)
     specifications = serialize_layer_stack(settings)
-    rows = settings.resolution + (1 if settings.resolution % 2 == 0 else 0)
+    rows = int(cfg.resolution)
     neutral_region_fields = {
         "biome_ids": [[0 for _ in range(rows)] for _ in range(rows)],
         "biome_strengths": [[0.0 for _ in range(rows)] for _ in range(rows)],
@@ -863,7 +887,7 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
                 hills_amplitude=float(layer.get("hills_amplitude", base_config.hills_amplitude)),
                 detail_amplitude=float(layer.get("detail_amplitude", base_config.detail_amplitude)),
             )
-        return generate_heightfield(base_config)
+        return generate_heightfield_steps(base_config)
 
     def continental_mountains(current, layer):
         candidate = clone_grid(current)
@@ -932,7 +956,7 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
         "THERMAL_EROSION": thermal_erosion,
         "BIOME_DISTRIBUTION": biome_distribution,
     }
-    grid, applied_layer_ids = evaluate_layer_stack(
+    grid, applied_layer_ids = yield from evaluate_layer_stack_steps(
         specifications, handlers, mask_builder=layer_mask
     )
     if world_base_grid[0] is None:
@@ -945,9 +969,92 @@ class RBLX_OT_generate(bpy.types.Operator):
     bl_label = "Generate Terrain"
     bl_description = "Generate a deterministic terrain mesh from the current settings"
     bl_options = {"REGISTER", "UNDO"}
+    def invoke(self, context, event):
+        self._generation_steps = self._generate_steps(context)
+        self._generation_timer = context.window_manager.event_timer_add(0.02, window=context.window)
+        self._generation_progress_started = True
+        context.window_manager.progress_begin(0.0, 1000.0)
+        context.window_manager.progress_update(0.0)
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def _finish_modal(self, context):
+        timer = getattr(self, "_generation_timer", None)
+        if timer is not None:
+            context.window_manager.event_timer_remove(timer)
+            self._generation_timer = None
+        if getattr(self, "_generation_progress_started", False):
+            context.window_manager.progress_end()
+            self._generation_progress_started = False
+        if context.workspace is not None:
+            context.workspace.status_text_set(None)
+
+    def modal(self, context, event):
+        if event.type == "ESC":
+            steps = getattr(self, "_generation_steps", None)
+            if steps is not None:
+                steps.close()
+            self._finish_modal(context)
+            self.report({"INFO"}, "Terrain generation cancelled; the previous terrain was left unchanged")
+            return {"CANCELLED"}
+        if event.type != "TIMER":
+            return {"PASS_THROUGH"}
+        try:
+            update = next(self._generation_steps)
+        except StopIteration:
+            self._finish_modal(context)
+            return {"FINISHED"}
+        except Exception as exc:
+            self._finish_modal(context)
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        if isinstance(update, dict):
+            stage = update.get("stage", "generation")
+            fraction = max(0.0, min(1.0, float(update.get("progress", 0.0))))
+            if stage == "heightfield":
+                overall = 0.03 + 0.40 * fraction
+            elif stage == "layer":
+                overall = 0.43 + 0.20 * fraction
+            elif stage == "mesh":
+                overall = 0.63 + 0.13 * fraction
+            elif stage == "attributes":
+                overall = 0.76 + 0.20 * fraction
+            else:
+                overall = fraction
+            context.window_manager.progress_update(overall * 1000.0)
+            if context.workspace is not None:
+                context.workspace.status_text_set(str(update.get("message", "Generating terrain")))
+        return {"RUNNING_MODAL"}
+
     def execute(self, context):
+        # Preserve deterministic synchronous execution for scripts, background Blender and tests.
+        for _update in self._generate_steps(context):
+            pass
+        return {"FINISHED"}
+
+    def _generate_steps(self, context):
         s = context.scene.rblx_terrain
-        n = s.resolution + (1 if s.resolution % 2 == 0 else 0)
+        n = _resolved_generation_resolution(s)
+        try:
+            import numpy  # noqa: F401
+            numpy_available = True
+        except ImportError:
+            numpy_available = False
+        estimate = estimate_generation_memory(n, n, numpy_available=numpy_available)
+        if estimate["vertices"] > 1100000:
+            self.report({"ERROR"}, "Resolution exceeds the safe 1.1-million-vertex mesh budget")
+            return
+        if estimate["estimated_peak_mb"] > float(s.generation_memory_limit_mb):
+            self.report(
+                {"ERROR"},
+                "Estimated peak memory is %.0f MiB, above the %.0f MiB generation limit. Reduce resolution or choose a coarser adaptive strategy."
+                % (estimate["estimated_peak_mb"], s.generation_memory_limit_mb),
+            )
+            return
+        yield {
+            "stage": "prepare", "progress": 0.01,
+            "message": "Preparing terrain generation (estimated peak %.0f MiB)" % estimate["estimated_peak_mb"],
+        }
         if n*n > 1100000:
             self.report({"ERROR"}, "Resolution exceeds the safe 1.1-million-vertex mesh budget")
             return {"CANCELLED"}
@@ -1043,9 +1150,10 @@ class RBLX_OT_generate(bpy.types.Operator):
         cfg = _config(s)
         ensure_default_layer_stack(s)
         region_specs = collect_world_region_specs(context.scene)
-        grid, world_base_grid, region_fields, applied_layer_ids = _evaluate_procedural_layer_stack(
+        grid, world_base_grid, region_fields, applied_layer_ids = yield from _evaluate_procedural_layer_stack(
             s, cfg, region_specs
         )
+        yield {"stage": "mesh", "progress": 0.05, "message": "Building terrain mesh vertices"}
         world_base_elevations = [
             s.sea_level_y + float(value) * s.height
             for row in world_base_grid for value in row
@@ -1064,14 +1172,25 @@ class RBLX_OT_generate(bpy.types.Operator):
             for x,value in enumerate(row):
                 px = (x/(n-1)-0.5)*s.width
                 verts.append((px, py, s.sea_level_y + float(value)*s.height))
+            if (y + 1) % 16 == 0 or y == n - 1:
+                yield {
+                    "stage": "mesh", "progress": 0.50 * (y + 1) / float(n),
+                    "message": "Building terrain vertices (%d/%d rows)" % (y + 1, n),
+                }
         for y in range(n-1):
             base = y*n
             for x in range(n-1):
                 a=base+x
                 faces.append((a,a+1,a+n+1,a+n))
+            if (y + 1) % 16 == 0 or y == n - 2:
+                yield {
+                    "stage": "mesh", "progress": 0.50 + 0.50 * (y + 1) / float(n - 1),
+                    "message": "Building terrain faces (%d/%d rows)" % (y + 1, n - 1),
+                }
         mesh = bpy.data.meshes.new(s.output_name+"_Mesh")
         mesh.from_pydata(verts, [], faces)
         mesh.update()
+        yield {"stage": "attributes", "progress": 0.02, "message": "Created terrain mesh; calculating surface attributes"}
 
         if existing and existing.type == "MESH":
             obj = existing
@@ -1152,6 +1271,7 @@ class RBLX_OT_generate(bpy.types.Operator):
                 gy = (up-down) / (dy * (2 if 0 < y < n-1 else 1))
                 slopes.append(min(1.0, math.atan(math.sqrt(gx*gx+gy*gy)) / (math.pi*0.5)))
         slope_grid = [slopes[row * n:(row + 1) * n] for row in range(n)]
+        yield {"stage": "attributes", "progress": 0.20, "message": "Calculated terrain slopes"}
         palette = _palette_for_settings(s)
         manual_ids = _resample_biome_grid_nearest(previous_biome_override_grid, n, n)
         manual_strengths = _resample_biome_grid_nearest(previous_biome_override_strength_grid, n, n)
@@ -1227,6 +1347,7 @@ class RBLX_OT_generate(bpy.types.Operator):
             moisture_bias_grid=biome_region_fields["moisture_bias"],
         )
         automatic_paint = paint_colors_from_material_grid(biome_fields["materials"], palette)
+        yield {"stage": "attributes", "progress": 0.58, "message": "Calculated biome and material fields"}
         if previous_paint_grid is not None:
             paint_colors = resample_color_grid(previous_paint_grid, n, n)
         else:
@@ -1255,6 +1376,7 @@ class RBLX_OT_generate(bpy.types.Operator):
                 mesh, attribute_name, _flat_numeric(restored_grid)
             )
         stamp_region_bounds(context.scene)
+        yield {"stage": "attributes", "progress": 0.94, "message": "Writing terrain attributes and edit-preservation data"}
         obj["rblxterrain_world_region_count"] = len(region_specs)
         bpy.ops.object.select_all(action="DESELECT")
         obj.select_set(True)
