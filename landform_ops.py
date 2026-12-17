@@ -33,6 +33,7 @@ class RBLX_PG_LandformGuide(bpy.types.PropertyGroup):
     width_studs: FloatProperty(name="Feature Width", default=320.0, min=8.0, max=8192.0)
     height_studs: FloatProperty(name="Feature Height", default=96.0, min=-2048.0, max=4096.0)
     depth_studs: FloatProperty(name="Cut / Depression Depth", default=48.0, min=0.0, max=2048.0)
+    valley_bank_lift_studs: FloatProperty(name="Valley Bank Lift", default=12.0, min=0.0, max=512.0)
     shoulder_studs: FloatProperty(name="Shoulder Width", default=96.0, min=0.0, max=4096.0)
     transition_studs: FloatProperty(name="Edge Transition", default=48.0, min=0.0, max=2048.0)
     peak_count: IntProperty(name="Peak Count", default=5, min=1, max=24)
@@ -141,6 +142,7 @@ def _guide_parameters(props):
         "width_studs": props.width_studs,
         "height_studs": props.height_studs,
         "depth_studs": props.depth_studs,
+        "valley_bank_lift_studs": props.valley_bank_lift_studs,
         "shoulder_studs": props.shoulder_studs,
         "transition_studs": props.transition_studs,
         "peak_count": props.peak_count,
