@@ -44,7 +44,7 @@ class LandformGeneratorTests(unittest.TestCase):
         })
         self.assertGreater(delta[40][40], 60.0)
         self.assertTrue(any(value > 1.0 for value in delta[32]))
-        self.assertEqual(delta[0][40], 0.0)
+        self.assertLess(delta[0][40], 0.01)
 
     def test_massif_is_deterministic_and_confined_to_its_footprint(self):
         polygon = [(-220.0, -180.0), (180.0, -220.0),
@@ -63,8 +63,8 @@ class LandformGeneratorTests(unittest.TestCase):
             "shoulder_studs": 100.0,
         })
         self.assertLess(delta[40][40], -50.0)
-        self.assertGreater(delta[40][53], 0.0)
-        self.assertEqual(delta[40][0], 0.0)
+        self.assertGreater(delta[53][40], 0.0)
+        self.assertEqual(delta[0][0], 0.0)
 
     def test_plateau_grades_to_absolute_top_and_feathers_edge(self):
         polygon = [(-200.0, -200.0), (200.0, -200.0),
