@@ -89,7 +89,7 @@ _SECTIONS = (
         "keywords": (
             "landform", "large scale sculpt", "ridge generator", "mountain ridge",
             "branching spurs", "mountain massif", "peaks", "saddles", "valley generator",
-            "plateau generator", "cliff generator", "escarpment", "glacier", "cirque",
+            "plateau generator", "cliff generator", "escarpment", "glacier", "ice field", "ice-field", "cirque",
             "moraine", "volcano", "crater", "lava field", "barrier", "mountain wall",
             "editable guide", "landform guide",
         ),
@@ -628,7 +628,10 @@ def _draw_landform_section(layout, context, actions=None, show_notes=True):
     column.use_property_decorate = False
     column.prop(props, "kind")
     column.prop(props, "width_studs")
-    column.prop(props, "height_studs")
+    column.prop(
+        props, "height_studs",
+        text="Target Elevation" if props.kind == "PLATEAU" else "Feature Height",
+    )
     column.prop(props, "depth_studs")
     column.prop(props, "shoulder_studs")
     column.prop(props, "transition_studs")
