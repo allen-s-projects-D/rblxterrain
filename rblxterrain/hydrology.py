@@ -110,6 +110,16 @@ def _multiple_flow_accumulation(grid, filled, receiver):
     ]
 
 
+
+def _cached_drainage_fields(grid):
+    """Reuse deterministic Priority-Flood and MFD outputs for an unchanged field."""
+    def compute():
+        filled, receiver = _priority_flood(grid)
+        accumulation = _multiple_flow_accumulation(grid, filled, receiver)
+        return filled, receiver, accumulation
+    return get_or_compute("priority-flood-mfd-v1", grid, compute)
+
+
 def apply_river_carving(grid, strength=0.035, threshold_ratio=0.002, bank_width=1.6):
     """Carve a deterministic drainage network using priority-flood MFD routing.
 
