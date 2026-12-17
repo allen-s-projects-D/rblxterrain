@@ -8,7 +8,7 @@ import zlib
 from unittest.mock import patch
 
 from rblxterrain.engine import TerrainConfig, generate_heightfield
-from rblxterrain.export import (write_heightmap_png, write_heightmap_png_8bit, write_colormap_png,
+from rblxterrain.export import (write_heightmap_png, write_heightmap_png_8bit, write_colormap_png, write_heightmap_metadata,
                                 write_heightmap_raw16, write_material_colormap_from_fields,
                                 write_material_raw24_from_fields, write_biome_raw8)
 from rblxterrain.materials import (load_palette, validate_palette, classify_material_grid,
@@ -47,6 +47,32 @@ class RobloxExportTests(unittest.TestCase):
             self.assertEqual(pixels[0], 0)
             self.assertEqual(struct.unpack(">HH", pixels[1:5]), (49151, 65535))
             self.assertEqual(struct.unpack(">HH", pixels[6:10]), (0, 32768))
+
+    def test_numpy_heightmap_raw16_and_metadata_writers(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("NumPy is not installed; the package will use the scalar path")
+        grid = np.asarray([[0.0, 0.5], [0.75, 1.0]], dtype=np.float64)
+        with tempfile.TemporaryDirectory() as directory:
+            raw_path = os.path.join(directory, "Height.raw16")
+            with open(raw_path, "wb") as stream:
+                write_heightmap_raw16(stream.name, grid, minimum=0.0, maximum=1.0)
+            with open(raw_path, "rb") as stream:
+                raw = stream.read()
+            self.assertEqual(len(raw), 8)
+            self.assertEqual(struct.unpack(">HHHH", raw), (49151, 65535, 0, 32768))
+
+            image_path = os.path.join(directory, "Height.png")
+            metadata_path = write_heightmap_metadata(
+                image_path, grid, width_studs=4.0, depth_studs=4.0,
+                vertical_scale_studs=100.0, seed=42,
+                sample_spacing_x_studs=4.0, sample_spacing_z_studs=4.0,
+            )
+            with open(metadata_path, encoding="utf-8") as stream:
+                metadata = json.load(stream)
+            self.assertEqual(metadata["width_samples"], 2)
+            self.assertEqual(metadata["height_samples"], 2)
 
     def test_8bit_heightmap_fallback_uses_same_fixed_elevation_bounds(self):
         with tempfile.TemporaryDirectory() as directory:
