@@ -888,7 +888,7 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
     def river_valleys(current, layer):
         candidate = clone_grid(current)
         use_scene = bool(layer.get("use_scene_settings", True))
-        strength = cfg.river_strength if use_scene else float(layer.get("strength", 0.025))
+        strength = cfg.river_strength if use_scene else float(layer.get("river_strength", 0.025))
         threshold = settings.river_threshold if use_scene else float(layer.get("threshold", 0.002))
         if strength:
             apply_river_carving(candidate, strength, threshold)
@@ -903,7 +903,7 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
     def thermal_erosion(current, layer):
         candidate = clone_grid(current)
         use_scene = bool(layer.get("use_scene_settings", True))
-        iterations = settings.thermal_iterations if use_scene else int(layer.get("iterations", 2))
+        iterations = settings.thermal_iterations if use_scene else int(layer.get("thermal_iterations", 2))
         if iterations:
             apply_thermal_erosion(
                 candidate, iterations,
