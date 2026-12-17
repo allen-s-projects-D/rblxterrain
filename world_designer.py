@@ -655,7 +655,6 @@ def _rebuild_region_area(context, source, region_object=None, bounds_override=No
         origin_x=origin_x, origin_y=origin_y, world_span=float(source.get("rblxterrain_world_span_studs", settings.world_span)),
         vertical_range=height, seed=int(source.get("rblxterrain_seed", settings.seed)),
         global_climate=str(source.get("rblxterrain_climate_profile", settings.biome)),
-        window=index_window,
     )
     revised_grid = region_fields["height_grid"]
     x0, x1, y0, y1 = index_window
