@@ -765,7 +765,12 @@ def carve_river_network(
     *, channel_width_studs=10.0, channel_depth_studs=5.0,
     valley_width_studs=96.0, valley_depth_studs=12.0,
 ):
-    """Carve channel beds and broad valleys around extracted D8 reaches."""
+    """Carve channel beds and broad valleys around extracted D8 reaches.
+
+    Overlapping tributaries/confluences are combined into a maximum cut field
+    and applied once per terrain sample, preventing repeated depth subtraction
+    where several channel shoulders overlap.
+    """
     rows, columns = len(grid), len(grid[0]) if grid else 0
     if rows < 2 or columns < 2 or any(len(row) != columns for row in grid):
         raise ValueError("River-network carving needs a rectangular heightfield")
@@ -779,12 +784,15 @@ def carve_river_network(
     if min(width, depth, valley_width, valley_depth) < 0 or width <= 0 or valley_width < width:
         raise ValueError("River channel/valley widths and depths are invalid")
     maximum_order = max((int(reach.get("stream_order", 1)) for reach in reaches), default=1)
-    changed, total_carve = set(), 0.0
+    removal_grid = [[0.0 for _ in range(columns)] for _ in range(rows)]
     for reach in reaches:
         cells = reach.get("cells", ())
         if len(cells) < 2:
             continue
-        order_scale = min(2.5, 1.0 + 0.22 * (max(1, int(reach.get("stream_order", 1))) - 1))
+        order_scale = min(
+            2.5,
+            1.0 + 0.22 * (max(1, int(reach.get("stream_order", 1))) - 1),
+        )
         reach_width, reach_depth = width * order_scale, depth * order_scale
         reach_valley_width = valley_width * order_scale
         reach_valley_depth = valley_depth * min(1.8, order_scale)
@@ -804,7 +812,10 @@ def carve_river_network(
                 pz = y * sy
                 for x in range(x0, x1 + 1):
                     px = x * sx
-                    amount = max(0.0, min(1.0, ((px-ax)*dx + (pz-ay)*dy) / length_sq))
+                    amount = max(
+                        0.0,
+                        min(1.0, ((px-ax)*dx + (pz-ay)*dy) / length_sq),
+                    )
                     distance = math.hypot(px-(ax+amount*dx), pz-(ay+amount*dy))
                     if distance > radius:
                         continue
@@ -818,13 +829,23 @@ def carve_river_network(
                         reach_depth * channel_factor
                         + reach_valley_depth * valley_factor
                     )
-                    if removal > 0.0:
-                        grid[y][x] = float(grid[y][x]) - removal
-                        changed.add((x, y))
-                        total_carve += removal * vertical
+                    if removal > removal_grid[y][x]:
+                        removal_grid[y][x] = removal
+    changed_cells = 0
+    total_carve = 0.0
+    for y in range(rows):
+        for x in range(columns):
+            removal = removal_grid[y][x]
+            if removal <= 0.0:
+                continue
+            grid[y][x] = float(grid[y][x]) - removal
+            changed_cells += 1
+            total_carve += removal
     return {
-        "changed_cells": len(changed), "total_carve_studs_sample": total_carve,
-        "maximum_order": maximum_order, "river_reach_count": len(reaches),
+        "changed_cells": changed_cells,
+        "total_carve_studs_sample": total_carve,
+        "maximum_order": maximum_order,
+        "river_reach_count": len(reaches),
     }
 
 
