@@ -123,6 +123,7 @@ The **Advanced Landform Sculpting** sidebar section creates editable guide curve
 | Feature Width | 320 studs | Primary ridge/channel width for line generators; influences massif peak scale. The closed guide footprint defines area-feature boundaries. |
 | Feature Height / Target Elevation | 96 studs | Elevation added by raised forms; for a plateau, the target is an absolute world-space elevation in studs. |
 | Cut / Depression Depth | 48 studs | Valley, cliff or glacial excavation depth; also controls volcano lava-channel relief. |
+| Valley Bank Lift | 12 studs | Direct vertical height of the raised shoulders flanking a generated valley. |
 | Shoulder Width | 96 studs | Width of surrounding mountain/valley shoulder transitions. |
 | Edge Transition | 48 studs | Feather distance around supported area-generator footprints. |
 | Peak Count | 5 | Number of seeded peak centers in a mountain massif (1–24). |
