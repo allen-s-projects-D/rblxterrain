@@ -98,6 +98,20 @@ The cave/overhang/strata path is Studio-validated only after the six-file import
 11. Cancel during a multi-chunk import and verify one Studio Undo removes all partial MeshParts and the generated controller/collection changes. Confirm an unmarked same-name Workspace package folder or StarterPlayer script is never replaced.
 12. Import legacy version-1 and version-2 packages and confirm their package-wide LOD selector and original collision behavior remain supported. Version-3 UV/texture fields must not be required for earlier formats.
 
+
+## Unified world export and package diagnostics
+
+1. In Blender, click **Preview Roblox World Export** with a world whose width, depth, origin and tile size align to the 4-stud Terrain grid. Confirm the number and world-space placement of every wireframe tile against the source map.
+2. Deselect one or more tile checkboxes and export. Confirm package.json lists every expected tile and identifies the omitted tile names; StudioHandoff.json and ExportReport.json must mark the export PARTIAL. Re-export all tiles and confirm the status changes to PASS.
+3. Change world dimensions, origin, tile size or the global environment setting after preview. The exporter must refuse the stale tile selection until the preview is rebuilt.
+4. Remove or truncate a selected tile's Height.raw16, Colormap.raw24 or Biome.raw8; alter a Height.png IHDR dimension; or change the tile's Height.json origin. Run **Validate Existing Export Package**. Confirm each problem is reported with its tile/file identity and export is not marked valid.
+5. Duplicate a tile's row/column identity, change a tile's dimensions or insert an unplanned tile entry. Confirm the audit detects duplicate or mismatched grid metadata rather than only counting manifest records.
+6. Use a custom palette with a stock material RGB mismatch. Confirm material compatibility preflight rejects the package. Use a custom Expanded Terrain palette and verify the report warns that the destination place must have Expanded Terrain enabled.
+7. Export a region with cave/environment/water switches disabled, then overlap it with a higher-priority region using the opposite switches. Confirm the highest-priority region controls intersecting tile/object export. Inspect the report's region_export_settings and each tile's region policy metadata.
+8. Generate a river, waterfall, lake, lake island and runoff sheet, then use **Export Complete Roblox World Package**. Confirm the root handoff references Hydrology/MeshPackage.json, the binary files exist, feature kinds are recorded, and actual mesh bytes are included in the export estimate. Confirm the standalone **Export Hydrology Water Package** action still works.
+9. Run the package audit with a malformed render LOD binary, missing RGBA texture, collision piece count mismatch and truncated collision binary in a test MeshChunks package. Confirm each condition is detected before Studio import.
+10. Open StudioHandoff.json and follow its native tile, optional water, environment and optional MeshPart package entries. Confirm every listed file exists and each Studio import can be individually undone. This manifest is an assisted handoff; it does not promise a single atomic Studio transaction across Terrain and MeshPart APIs.
+
 ## Persistent mesh asset publishing
 
 1. Select a complete version-3 package and click **Publish/update persistent mesh assets** with a User creator and blank Creator ID. Confirm the plugin reports newly published mesh and image assets and writes one registry StringValue per render tier, color/normal/roughness/metalness map and collision piece under ReplicatedStorage/RBLXTerrainMeshAssets/<package>.

@@ -11,7 +11,7 @@ Do not generate a very large region as one dense Blender mesh. Generate low-reso
 3. Select each region boundary from the World Designer region list and set its regional feature, terrain profile, climate, biome, priority, elevation, transition and noise values.
 4. Update a selected region to rebuild the ordered procedural layer stack with the changed boundary/parameters. This ensures downstream erosion and biome layers are reevaluated, while the separate manual sculpt and paint layers are preserved.
 5. Use priority values to control overlapping features. Higher-priority regions blend over lower-priority relief and biome choices in their active cores.
-6. Use Lake regions for basin shaping and a separate Blender water-surface preview; use the existing path and hydrology tools for connected rivers. Lake water surfaces still require separate Roblox placement and are not yet part of the terrain package manifest.
+6. Use Lake regions for basin shaping and the existing path/hydrology tools for connected rivers. The unified Roblox export packages supported lake, river, waterfall, runoff and island meshes alongside native terrain tiles, geology and optional environment manifests; Studio still imports those package types through their corresponding companion actions.
 
 See [WORLD_DESIGNER.md](WORLD_DESIGNER.md) for feature details, settings and current export boundaries.
 
@@ -191,6 +191,18 @@ For a custom MeshPart world rather than native Terrain, generate the terrain mes
 
 To create reusable inventory assets, select the same package and click Publish/update persistent mesh assets before or after placement. The plugin publishes render meshes, collision meshes and texture images, then writes their asset IDs and version updates to ReplicatedStorage/RBLXTerrainMeshAssets; save the place to retain the mapping. Publishing is an explicit upload action and may require a locally loaded Studio plugin plus the applicable Studio asset-publishing feature and permissions. Keep the native Terrain workflow when you need Roblox voxel behavior or manually authored caves not represented by the mesh package's generated geology descriptors. Full details and limits are in docs/MESH_EXPORT.md.
 
+
+
+## Unified Roblox world export
+
+1. Open **Output & Roblox Export** and click **Preview Roblox World Export**. Inspect the wireframe tile grid and the tile count, coverage, estimated package size and peak active-tile working memory.
+2. Include all tiles for a complete world, or use the per-tile checkboxes and All / None / Invert controls for an intentional partial export. A partial export is marked in the handoff manifest and must not be mistaken for a complete world.
+3. For each World Designer region, configure **Export Caves & Overhangs**, **Export Environment** and **Export Water Features**. When regions overlap, the highest-priority intersecting region determines the tile-level cave/environment policy. This is deliberately conservative at polygon bounding-box boundaries.
+4. Click **Export Complete Roblox World Package**. The operation writes the native Terrain tile files, geology/cave sidecars, optional environment instances and any eligible hydrology mesh package under the selected export root. It runs a package audit and writes ExportReport.json, ExportReport.txt and StudioHandoff.json.
+5. Inspect the report for missing/mismatched tiles, material warnings, file-integrity errors, mesh LOD/texture/collision diagnostics and estimated payload/memory. Fix errors before importing.
+6. In Studio, follow StudioHandoff.json: import each listed native tile with the companion voxel importer or Terrain Editor; place the optional hydrology MeshPackage; then place tile environment instances. Each import remains an independent Undo unit. The handoff is a manifest, not an automatic remote Studio transaction.
+
+**Validate Existing Export Package** can re-audit the configured output directory after files have been copied or modified. It updates the report and handoff status without regenerating terrain.
 
 ## Large-world generation workflow
 

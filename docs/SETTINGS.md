@@ -257,3 +257,21 @@ The interactive Generate Terrain operator reports progress and handles Esc betwe
 **Create Adaptive World Preview** samples the existing source mesh to at most 256 vertices per axis. It is a separate inspection proxy; it does not change the source. The existing 4-stud voxel preview retains its small-region sample budget.
 
 Noise lattice hashes and drainage analysis fields use bounded process-local caches. Connected multi-tile mosaic assembly reports mismatched shared-edge elevations before connected edits are written back. See [PERFORMANCE.md](PERFORMANCE.md) for cache limits, the tile boundary report and implementation details.
+
+
+## Roblox world export controls
+
+| Control | Meaning |
+|---|---|
+| Preview Roblox World Export | Builds the full balanced 4-stud tile grid, viewport wireframe footprints, tile selection list and pre-export size/memory estimate. |
+| Export Tile Selection | Per-tile inclusion checkbox. The All / None / Invert actions apply to the current preview grid. |
+| Include Caves & Overhangs | Master switch for cave, chamber and overhang data in Geology.json. Region-specific export switches can disable these features for selected tiles. |
+| Include Water & Waterfalls | Master switch for water geometry packaging. Region-specific Export Water Features policy can exclude associated objects. |
+| Export Caves & Overhangs (region) | Includes or omits cave/overhang geology sidecars for tiles overlapping the region. |
+| Export Environment (region) | Includes or omits Instances.json generation for tiles overlapping the region. |
+| Export Water Features (region) | Includes or omits associated hydrology meshes. Unassigned water objects use a conservative world-bounds overlap against regions. |
+| Validate Existing Export Package | Audits an existing terrain package, tile payloads, hydrology meshes and any in-root MeshChunks package, then refreshes the report and handoff files. |
+
+Region export policies are resolved at tile/object granularity. If multiple regions overlap, the highest priority wins; ties are resolved by region name. Polygon bounding boxes are used conservatively for tile/object overlap. Export-only settings do not affect the generated terrain field signature.
+
+The export estimate reports uncompressed payload and peak active-tile working-memory estimates; PNG compression and water mesh geometry remain variable. The final report includes actual water binary payload sizes after those meshes have been written.

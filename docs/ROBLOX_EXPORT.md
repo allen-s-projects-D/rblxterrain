@@ -84,3 +84,42 @@ This is a sampled heightfield volume. Horizontal sculpting is supported when the
 Studio imports the mesh package by selecting MeshPackage.json, every referenced .meshbin file and every referenced .rgba texture sidecar. It creates objects beneath Workspace/RBLX_TerrainMeshes/<source name>. The package replacement is protected by a generated-folder marker, creation is batched and cancellable, and one Studio Undo reverts the package placement. MeshPart generation uses AssetService EditableMesh APIs. Standard Studio plugin edit mode can normally use them; Team Create or in-experience use may require Mesh & Image API permissions.
 
 For persistent reuse, click **Publish/update persistent mesh assets** after loading a package. The Studio companion publishes each render LOD and collision piece as a Mesh asset, creates new assets or versions already registered assets, and saves asset IDs as StringValues under ReplicatedStorage/RBLXTerrainMeshAssets/<package>. Save the place to retain this registry. Publishing is separate from placement and is never automatic. The implementation uses AssetService:CreateAssetAsync() and CreateAssetVersionAsync(), which currently require the applicable asset-creation capability/permissions and a locally loaded Studio plugin. A failed or partial operation reports its state; successfully uploaded inventory assets cannot be deleted through place Undo. When the registered asset is inaccessible to the experience owner or fails to load, placement falls back to the package's local binary payload.
+
+
+## Unified world export, diagnostics and handoff
+
+Use **Output & Roblox Export → Preview Roblox World Export** before producing a package. The preview computes the same balanced 4-stud tile layout used by the exporter, creates a wireframe footprint for every tile in the viewport, and lists each tile's dimensions and world-space center. The All / None / Invert controls and individual checkboxes determine which tiles are written. Rebuilding the preview preserves tile choices when tile identities remain unchanged. Changing world width/depth, origin, tile size or the global environment-halo setting invalidates the selection so it cannot silently apply to a different grid.
+
+Choose **Export Complete Roblox World Package** to write the selected tiles. A partial tile selection is supported for incremental work, but the package is explicitly marked partial_export, lists every expected and intentionally unselected tile, and reports a PARTIAL status. Do not treat a partial package as a complete world replacement in Studio.
+
+### Region-specific export policy
+
+Each enabled World Designer region now has three export controls:
+
+- **Export Caves & Overhangs** includes or excludes generated cave networks, chambers and cliff shelves for tiles intersecting that region.
+- **Export Environment** includes or excludes per-tile Instances.json placements in those tiles.
+- **Export Water Features** includes or excludes region-associated water meshes.
+
+Tile-level cave and environment policy is selected from the highest-priority overlapping region. Region overlap uses the polygon's conservative world-space bounding box, so a tile that touches a region's bounding box receives that region's policy even when the tile only clips a corner of the actual polygon. Water objects use their assigned region when one exists; otherwise their world-space bounds are matched against the region bounds and the highest-priority overlap supplies the policy. Global export toggles still apply. Export-only flags do not invalidate or regenerate the procedural terrain field.
+
+### Automated package checks
+
+The exporter validates the generated package before reporting success. It identifies missing expected tiles, duplicate names or row/column positions, unexpected tiles, changed tile dimensions or origins, absent files, incorrect raw stream lengths, incorrect PNG dimensions/bit depth/color encoding, inconsistent Height.json metadata, malformed Geology.json and tile-mismatched Instances.json. It also validates referenced hydrology mesh headers and byte lengths.
+
+When a MeshChunks/MeshPackage.json is present under the export root, validation checks render LOD binaries, RGBA color/PBR textures, collision piece counts, binary versions and byte lengths, per-mesh triangle/vertex limits and aggregate mesh/texture budgets. Collision volume extraction itself validates the generated watertight pieces before writing. The separate mesh route remains an authored MeshPart workflow; the unified native Terrain operation does not regenerate MeshChunks from the source heightfield.
+
+The material preflight compares configured stock material RGB values with the project's Roblox material palette and validates custom slots in the Expanded Terrain range (23–63). A custom slot palette produces a warning that Expanded Terrain must be enabled in the destination Studio place. The material report distinguishes errors from configuration warnings; resolve errors before exporting.
+
+### Estimates and generated files
+
+The preview reports a planning estimate for uncompressed terrain raster streams, PNG working data, per-tile sidecar allowance and peak active-tile working memory. It accounts for the selected NumPy or pure-Python calculation path and the terrain/environment halo. This is a conservative planning estimate, not an exact Blender allocator measurement or a prediction of compressed PNG size. Water mesh payload bytes are added after the actual water geometry has been written.
+
+A successful complete export writes:
+
+- **package.json** — terrain tile manifest, expected/selected grid, feature settings and estimate.
+- **ExportReport.json** and **ExportReport.txt** — validation status, diagnostics, checked files, feature summary and export estimates.
+- **StudioHandoff.json** — expected/exported tile coverage, tile file selections, native terrain import order, environment placement information, and optional paths for water and existing MeshPart packages.
+- **Hydrology/MeshPackage.json** and its referenced Water mesh files, when supported water geometry is present.
+- Per-tile **Geology.json** (caves/chambers/overhangs/strata) and optional **Instances.json** (environment placement).
+
+The handoff manifest describes the order and files needed by the Studio companion. It does not bypass Studio's import permissions or turn multiple Terrain/mesh placement operations into one atomic Roblox Studio transaction. Native terrain, water meshes and environment instances remain distinct import actions in Studio so each can be validated and undone safely.

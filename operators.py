@@ -1720,7 +1720,7 @@ def _clear_roblox_export_preview(scene):
         bpy.data.objects.remove(obj, do_unlink=True)
         if mesh is not None and mesh.users == 0:
             bpy.data.meshes.remove(mesh)
-    bpy.data.collections.remove(collection)
+    bpy.data.collections.remove(collection, do_unlink=True)
 
 
 class RBLX_OT_preview_roblox_export(bpy.types.Operator):
@@ -1979,6 +1979,29 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     source, samples_x, samples_z
                 )
 
+            material_compatibility = validate_roblox_material_compatibility(palette)
+            if not material_compatibility["valid"]:
+                raise ValueError(
+                    "Roblox material compatibility failed: "
+                    + "; ".join(material_compatibility["errors"])
+                )
+            for warning in material_compatibility["warnings"]:
+                self.report({"WARNING"}, warning)
+
+            region_specs = collect_world_export_specs(context.scene)
+            selected_tile_names = None
+            if s.export_preview_ready and len(s.export_tiles):
+                current_signature = _roblox_export_preview_signature(s)
+                if current_signature != s.export_preview_signature:
+                    raise ValueError(
+                        "World dimensions, tile size or environment setting changed after preview; rebuild the Roblox export preview."
+                    )
+                selected_tile_names = [
+                    item.tile_name for item in s.export_tiles if item.include
+                ]
+                if not selected_tile_names:
+                    raise ValueError("Select at least one tile in the Roblox export preview")
+
             wm.progress_begin(0.0, 1.0)
             try:
                 def update_progress(value, message):
@@ -1997,6 +2020,9 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     cave_radius_studs=s.cave_radius_studs,
                     manual_cave_segments=manual_cave_segments,
                     manual_cave_chambers=manual_cave_chambers,
+                    include_caves=s.export_include_caves,
+                    selected_tile_names=selected_tile_names,
+                    region_specs=region_specs,
                     overhang_density=s.overhang_density,
                     overhang_length_studs=s.overhang_length_studs,
                     topsoil_depth_studs=s.topsoil_depth_studs,
@@ -2032,10 +2058,92 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                         if s.environment_asset_keys.strip() else None
                     ),
                 )
+
+                water_result = None
+                if s.export_include_water:
+                    from .hydrology_ops import export_hydrology_package
+                    water_result = export_hydrology_package(
+                        context.scene,
+                        os.path.join(bpy.path.abspath(self.directory), "Hydrology"),
+                        region_specs=region_specs,
+                        fail_if_empty=False,
+                    )
+                output_directory = bpy.path.abspath(self.directory)
+                water_manifest_path = None
+                if water_result is not None:
+                    water_manifest_path = os.path.relpath(
+                        water_result["manifest_path"], output_directory
+                    ).replace("\\", "/")
+                    manifest["hydrology_package"] = water_manifest_path
+                    manifest["water_chunk_count"] = water_result["chunk_count"]
+                    manifest["water_feature_kinds"] = water_result["feature_kinds"]
+                    estimate = manifest.get("export_estimate", {})
+                    estimate["water_mesh_bytes"] = water_result["mesh_payload_bytes"]
+                    estimate["estimated_package_bytes"] = (
+                        int(estimate.get("estimated_package_bytes", 0))
+                        + int(water_result["mesh_payload_bytes"])
+                    )
+                    estimate["estimated_package_mib"] = (
+                        estimate["estimated_package_bytes"] / (1024.0 * 1024.0)
+                    )
+                    estimate["water_geometry"] = "%d mesh chunks; %d binary bytes" % (
+                        water_result["chunk_count"], water_result["mesh_payload_bytes"]
+                    )
+                    manifest["export_estimate"] = estimate
+
+                audit = audit_export_package(output_directory, manifest)
+                artifact_paths = write_export_artifacts(
+                    output_directory, manifest, audit,
+                    manifest.get("export_estimate", {}),
+                    region_specs=region_specs,
+                    water_manifest_path=water_manifest_path,
+                )
+                manifest.update(artifact_paths)
+                package_manifest_path = os.path.join(output_directory, "package.json")
+                with open(package_manifest_path, "w", encoding="utf-8") as stream:
+                    json.dump(manifest, stream, indent=2, allow_nan=False)
+                    stream.write("\n")
+                readme_path = os.path.join(output_directory, "IMPORT_README.txt")
+                with open(readme_path, "a", encoding="utf-8") as stream:
+                    stream.write(
+                        "\nStudio handoff: StudioHandoff.json\n"
+                        "Integrity and size report: ExportReport.json (also ExportReport.txt)\n"
+                        + (
+                            "Water, waterfalls, lake islands and runoff: "
+                            "Hydrology/MeshPackage.json plus its referenced Water_*.meshbin files.\n"
+                            if water_manifest_path else ""
+                        )
+                        + (
+                            "A separate MeshChunks/MeshPackage.json is also listed in StudioHandoff.json when present.\n"
+                            if os.path.isfile(os.path.join(output_directory, "MeshChunks", "MeshPackage.json")) else ""
+                        )
+                        + (
+                            "This is a partial tile export. Missing tile names are recorded in StudioHandoff.json.\n"
+                            if manifest.get("partial_export") else ""
+                        )
+                    )
                 s.package_directory = self.directory
-                self.report({"INFO"}, "Exported %s Roblox terrain tiles to %s" % (
-                    manifest["tile_count"], bpy.path.abspath(self.directory)
-                ))
+                if not audit["valid"]:
+                    raise ValueError(
+                        "Export was written but validation found %d error(s); inspect ExportReport.json"
+                        % len(audit["errors"])
+                    )
+                if manifest.get("partial_export"):
+                    self.report(
+                        {"WARNING"},
+                        "Exported %d/%d world tiles; package is intentionally partial. See StudioHandoff.json."
+                        % (manifest["tile_count"], manifest["expected_tile_count"]),
+                    )
+                else:
+                    self.report(
+                        {"INFO"},
+                        "Exported %d terrain tiles and %d water chunk(s); validation %s. See StudioHandoff.json."
+                        % (
+                            manifest["tile_count"],
+                            manifest.get("water_chunk_count", 0),
+                            audit["status"],
+                        ),
+                    )
                 return {"FINISHED"}
             finally:
                 wm.progress_end()

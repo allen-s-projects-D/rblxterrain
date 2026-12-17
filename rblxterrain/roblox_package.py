@@ -690,6 +690,7 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         "tile_count": len(tiles),
         "expected_tile_count": export_plan["expected_tile_count"],
         "expected_tile_names": [tile["name"] for tile in export_plan["tiles"]],
+        "expected_tiles": export_plan["tiles"],
         "selected_tile_names": list(export_plan["selected_tile_names"]),
         "missing_tile_names": list(export_plan["missing_tile_names"]),
         "partial_export": bool(export_plan["partial_selection"]),

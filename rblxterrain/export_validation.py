@@ -345,8 +345,13 @@ def audit_mesh_chunk_package(package_directory):
             size = os.path.getsize(path)
             actual_record_size = 23 if record_size == 23 else 15
             expected_size = 20 + vertices * actual_record_size + triangles * 12
-            if magic != b"RBLXMESH" or version != 2:
+            if magic != b"RBLXMESH" or version not in (1, 2):
                 raise ValueError("unsupported mesh binary magic/version: " + str(relative))
+            if record_size == 23 and version != 2:
+                raise ValueError("render LOD payload must use UV-capable mesh binary version 2: " + str(relative))
+            if record_size == 15 and version != 1:
+                raise ValueError("collision payload must use no-UV mesh binary version 1: " + str(relative))
+            actual_record_size = 23 if version == 2 else 15
             if vertices != int(expected_vertices) or triangles != int(expected_triangles):
                 raise ValueError("manifest vertex/triangle counts do not match binary header: " + str(relative))
             if size != expected_size:
@@ -389,6 +394,8 @@ def audit_mesh_chunk_package(package_directory):
         except (OSError, ValueError, TypeError, KeyError) as exc:
             errors.append("%s: %s" % (label, exc))
 
+    package_version = int(package.get("format_version", 1))
+    render_record_size = 23 if package_version >= 3 else 15
     for chunk in chunks:
         chunk_id = chunk.get("id")
         if chunk_id in seen_ids:
@@ -399,7 +406,7 @@ def audit_mesh_chunk_package(package_directory):
             errors.append("Mesh chunk %s has no LOD payloads" % chunk_id)
         for lod_id, lod in (lods.items() if isinstance(lods, dict) else []):
             check_binary(
-                lod.get("file"), 23, lod.get("vertex_count", 0),
+                lod.get("file"), render_record_size, lod.get("vertex_count", 0),
                 lod.get("triangle_count", 0), "render LOD%s" % lod_id,
             )
         texture = chunk.get("texture")
@@ -481,6 +488,10 @@ def audit_export_package(output_dir, manifest=None):
         errors.append("package.json tile_count does not match its tile entries")
 
     expected_names = list(manifest.get("expected_tile_names") or [])
+    expected_tiles = {
+        str(tile.get("name", "")): tile
+        for tile in (manifest.get("expected_tiles") or [])
+    }
     selected_names = list(manifest.get("selected_tile_names") or [])
     exported_names = [str(tile.get("name", "")) for tile in tiles]
     duplicate_names = sorted({name for name in exported_names if exported_names.count(name) > 1})
@@ -513,6 +524,15 @@ def audit_export_package(output_dir, manifest=None):
         if position in seen_positions:
             tile_errors.append("duplicate row/column coordinate")
         seen_positions.add(position)
+        expected = expected_tiles.get(name)
+        if expected is not None:
+            for key in ("row", "column", "width_studs", "depth_studs", "width_pixels", "height_pixels"):
+                if key in expected and tile.get(key) != expected[key]:
+                    tile_errors.append("tile %s does not match planned value %s" % (key, expected[key]))
+            for key in ("origin_x_studs", "origin_z_studs"):
+                if key in expected and key in tile:
+                    if abs(float(tile[key]) - float(expected[key])) > 1e-4:
+                        tile_errors.append("tile %s does not match planned world placement" % key)
         try:
             width = int(tile["width_pixels"])
             height = int(tile["height_pixels"])
@@ -688,6 +708,7 @@ def audit_export_package(output_dir, manifest=None):
         "warnings": warnings,
         "expected_tile_count": len(expected_names) if expected_names else len(tiles),
         "exported_tile_count": len(tiles),
+        "expected_tiles_with_metadata": len(expected_tiles),
         "missing_tile_names": missing_entries,
         "intentionally_unselected_tile_names": intentionally_unselected,
         "checked_file_count": len(checked_files),
@@ -733,6 +754,15 @@ def write_export_artifacts(output_dir, manifest, audit, estimate,
             "region_settings": manifest.get("region_export_settings", []),
         },
         "material_compatibility": manifest.get("material_compatibility", {}),
+        "mesh_package_payload": (
+            {
+                "mesh_bytes": audit["mesh_package"].get("mesh_payload_bytes", 0),
+                "texture_bytes": audit["mesh_package"].get("texture_payload_bytes", 0),
+                "total_bytes": audit["mesh_package"].get("total_payload_bytes", 0),
+                "chunk_count": audit["mesh_package"].get("chunk_count", 0),
+            }
+            if audit.get("mesh_package") else None
+        ),
         "estimate": estimate,
         "integrity": audit,
         "errors": audit.get("errors", []),
@@ -749,8 +779,6 @@ def write_export_artifacts(output_dir, manifest, audit, estimate,
             "Height.raw16", "Colormap.raw24", "Height.json",
             "palette.json", "Biome.raw8", "Geology.json",
         ]
-        if tile.get("instances_manifest"):
-            files.append("Instances.json")
         handoff_tiles.append({
             "name": tile["name"],
             "row": tile["row"],
@@ -766,6 +794,7 @@ def write_export_artifacts(output_dir, manifest, audit, estimate,
             },
             "files": files,
             "studio_instructions": tile["studio_instructions"],
+            "instances_manifest": tile.get("instances_manifest"),
             "environment_instance_count": tile.get("environment_instance_count", 0),
         })
 
@@ -806,7 +835,7 @@ def write_export_artifacts(output_dir, manifest, audit, estimate,
                 "action": "Place environment instances",
                 "asset_catalog": manifest.get("environment_asset_catalog"),
                 "asset_folder": manifest.get("environment_asset_folder"),
-                "note": "For tiles with Instances.json, create or supply the referenced templates under ServerStorage/RBLXTerrainAssets.",
+                "note": "For each tile with an instances_manifest, select that Instances.json and provide the referenced templates under ServerStorage/RBLXTerrainAssets.",
             },
         ],
         "mesh_package": mesh_package_relative,
@@ -822,6 +851,20 @@ def write_export_artifacts(output_dir, manifest, audit, estimate,
         ),
         "tiles": handoff_tiles,
     }
+    if water_manifest_path:
+        handoff["import_order"].append({
+            "step": len(handoff["import_order"]) + 1,
+            "action": "Place water and waterfall mesh features",
+            "manifest": water_manifest_path,
+            "note": "Select the manifest and every referenced mesh binary in the RBLX Terrain Studio companion.",
+        })
+    if mesh_package_relative:
+        handoff["import_order"].append({
+            "step": len(handoff["import_order"]) + 1,
+            "action": "Place custom terrain MeshPart chunks",
+            "manifest": mesh_package_relative,
+            "note": "Select the manifest, every referenced mesh binary and every RGBA texture sidecar.",
+        })
     handoff_path = os.path.join(root, "StudioHandoff.json")
     with open(handoff_path, "w", encoding="utf-8") as stream:
         json.dump(handoff, stream, indent=2, allow_nan=False)

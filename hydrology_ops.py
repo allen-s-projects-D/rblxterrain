@@ -6,6 +6,7 @@ import math
 import os
 
 import bpy
+from mathutils import Vector
 from bpy.props import StringProperty
 
 from .advanced_shaping_ops import (
@@ -863,12 +864,56 @@ def _water_export_chunks(objects, directory):
     return chunks
 
 
+def _water_object_region_policy(obj, region_specs):
+    """Apply the highest-priority overlapping region's water export policy."""
+    direct_name = str(
+        obj.get("rblxterrain_lake_region")
+        or obj.get("rblxterrain_source_lake")
+        or obj.get("rblx_world_designer_region")
+        or ""
+    )
+    by_name = {
+        str(item.get("name", "")): item for item in (region_specs or [])
+    }
+    if direct_name in by_name:
+        region = by_name[direct_name]
+        return bool(region.get("export_water", True)), direct_name
+    if not region_specs:
+        return True, None
+    world_bounds = [obj.matrix_world @ Vector(corner) for corner in obj.bound_box]
+    object_min_x = min(float(point.x) for point in world_bounds)
+    object_max_x = max(float(point.x) for point in world_bounds)
+    object_min_z = min(float(point.y) for point in world_bounds)
+    object_max_z = max(float(point.y) for point in world_bounds)
+    overlapping = []
+    for region in region_specs:
+        polygon = region.get("polygon") or []
+        if len(polygon) < 3:
+            continue
+        minimum_x = min(float(point[0]) for point in polygon)
+        maximum_x = max(float(point[0]) for point in polygon)
+        minimum_z = min(float(point[1]) for point in polygon)
+        maximum_z = max(float(point[1]) for point in polygon)
+        if (
+            maximum_x >= object_min_x and minimum_x <= object_max_x
+            and maximum_z >= object_min_z and minimum_z <= object_max_z
+        ):
+            overlapping.append(region)
+    if not overlapping:
+        return True, None
+    overlapping.sort(
+        key=lambda item: (
+            int(item.get("priority", 0)),
+            str(item.get("name", "")).casefold(),
+        ),
+        reverse=True,
+    )
+    selected = overlapping[0]
+    return bool(selected.get("export_water", True)), str(selected.get("name", ""))
+
+
 def export_hydrology_package(scene, directory, region_specs=None, fail_if_empty=False):
     """Write water, waterfall, lake-island and runoff meshes for a world export."""
-    region_water = {
-        str(item.get("name", "")): bool(item.get("export_water", True))
-        for item in (region_specs or [])
-    }
     objects = []
     for obj in scene.objects:
         if obj.type != "MESH":
@@ -879,13 +924,8 @@ def export_hydrology_package(scene, directory, region_specs=None, fail_if_empty=
             or obj.get("rblxterrain_water_kind") == "LAKE_ISLAND"
         ):
             continue
-        region_name = str(
-            obj.get("rblxterrain_lake_region")
-            or obj.get("rblxterrain_source_lake")
-            or obj.get("rblx_world_designer_region")
-            or ""
-        )
-        if region_name in region_water and not region_water[region_name]:
+        export_enabled, region_name = _water_object_region_policy(obj, region_specs or [])
+        if not export_enabled:
             continue
         objects.append(obj)
     if not objects:
