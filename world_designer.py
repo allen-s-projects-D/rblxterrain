@@ -842,6 +842,21 @@ def _write_point_attribute(mesh, name, data_type, values):
 
 def _rebuild_region_area(context, source, region_object=None, bounds_override=None):
     settings = context.scene.rblx_terrain
+    # The layered generator is now the source of truth for regional height,
+    # erosion and biome stages. A local mask-only rebuild would bypass later
+    # procedural layers and could produce a surface different from Generate.
+    # Re-run the ordered stack instead; Generate captures/reapplies the user's
+    # sculpt delta independently before writing the new mesh.
+    if getattr(settings, "layers", None) is not None and len(settings.layers):
+        result = bpy.ops.rblx_terrain.generate()
+        if "FINISHED" not in result:
+            raise RuntimeError("Could not rebuild the ordered terrain layer stack after the region change")
+        rebuilt = bpy.data.objects.get(settings.output_name)
+        if rebuilt is None or rebuilt.type != "MESH":
+            raise RuntimeError("Layer stack regeneration did not produce the terrain mesh")
+        nx = int(rebuilt.get("rblxterrain_resolution", 0))
+        ny = int(rebuilt.get("rblxterrain_resolution_z", nx))
+        return (0, nx, 0, ny)
     if source is None or source.type != "MESH":
         raise ValueError("Generate terrain before updating a region")
     if bpy.data.collections.get(source.name + "_RobloxChunks") is not None:
