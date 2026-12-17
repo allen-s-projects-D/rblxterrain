@@ -863,6 +863,93 @@ def _water_export_chunks(objects, directory):
     return chunks
 
 
+def export_hydrology_package(scene, directory, region_specs=None, fail_if_empty=False):
+    """Write water, waterfall, lake-island and runoff meshes for a world export."""
+    region_water = {
+        str(item.get("name", "")): bool(item.get("export_water", True))
+        for item in (region_specs or [])
+    }
+    objects = []
+    for obj in scene.objects:
+        if obj.type != "MESH":
+            continue
+        if not (
+            obj.get("rblxterrain_water_volume", False)
+            or obj.get("rblx_world_designer_water", False)
+            or obj.get("rblxterrain_water_kind") == "LAKE_ISLAND"
+        ):
+            continue
+        region_name = str(
+            obj.get("rblxterrain_lake_region")
+            or obj.get("rblxterrain_source_lake")
+            or obj.get("rblx_world_designer_region")
+            or ""
+        )
+        if region_name in region_water and not region_water[region_name]:
+            continue
+        objects.append(obj)
+    if not objects:
+        if fail_if_empty:
+            raise ValueError("Generate river, lake, waterfall or runoff water geometry before exporting")
+        return None
+
+    os.makedirs(directory, exist_ok=True)
+    chunks = _water_export_chunks(
+        sorted(objects, key=lambda item: item.name.casefold()),
+        directory,
+    )
+    if not chunks:
+        if fail_if_empty:
+            raise ValueError("No exportable water triangles were found")
+        return None
+    feature_kinds = sorted({
+        str(chunk.get("water", {}).get("kind", "WATER"))
+        for chunk in chunks
+    })
+    mesh_bytes = 0
+    mesh_files = []
+    for chunk in chunks:
+        for lod in chunk.get("lods", {}).values():
+            filename = str(lod["file"])
+            mesh_files.append(filename)
+            mesh_bytes += os.path.getsize(os.path.join(directory, filename))
+    package = {
+        "format": "RBLX Terrain Studio Mesh Chunk Package",
+        "format_version": 2,
+        "source_name": "RBLX_Hydrology_Water",
+        "purpose": "HYDROLOGY_WATER",
+        "chunk_count": len(chunks),
+        "feature_kinds": feature_kinds,
+        "mesh_payload_bytes": mesh_bytes,
+        "chunks": chunks,
+        "lod": {"enabled": False},
+        "collision": {"enabled": False},
+        "render": {"fidelity": "PERFORMANCE", "cast_shadows": False},
+    }
+    manifest_path = os.path.join(directory, "MeshPackage.json")
+    with open(manifest_path, "w", encoding="utf-8") as stream:
+        json.dump(package, stream, indent=2, allow_nan=False)
+        stream.write("\n")
+    instructions_path = os.path.join(directory, "README.txt")
+    with open(instructions_path, "w", encoding="utf-8") as stream:
+        stream.write(
+            "RBLX Terrain Studio Hydrology Water Package\n"
+            "1. Open the RBLX Terrain Studio plugin in Roblox Studio.\n"
+            "2. Select MeshPackage.json and every referenced Water_*.meshbin file.\n"
+            "3. Place mesh chunks. Water surfaces are non-collidable; lake islands are collidable.\n"
+            "Feature kinds: %s\n" % ", ".join(feature_kinds)
+        )
+    return {
+        "manifest": package,
+        "manifest_path": manifest_path,
+        "chunk_count": len(chunks),
+        "feature_kinds": feature_kinds,
+        "mesh_files": mesh_files,
+        "mesh_payload_bytes": mesh_bytes,
+        "source_object_count": len(objects),
+    }
+
+
 class RBLX_OT_export_hydrology_package(bpy.types.Operator):
     bl_idname = "rblx_terrain.export_hydrology_package"
     bl_label = "Export Hydrology Water Package"
@@ -879,60 +966,20 @@ class RBLX_OT_export_hydrology_package(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     def execute(self, context):
-        objects = []
-        for obj in context.scene.objects:
-            if obj.type != "MESH":
-                continue
-            if (
-                obj.get("rblxterrain_water_volume", False)
-                or obj.get("rblx_world_designer_water", False)
-                or obj.get("rblxterrain_water_kind") == "LAKE_ISLAND"
-            ):
-                objects.append(obj)
-        if not objects:
-            self.report({"ERROR"}, "Generate river, lake, waterfall or runoff water geometry before exporting")
-            return {"CANCELLED"}
         try:
-            os.makedirs(self.directory, exist_ok=True)
-            chunks = _water_export_chunks(
-                sorted(objects, key=lambda item: item.name.casefold()),
-                self.directory,
+            result = export_hydrology_package(
+                context.scene, self.directory, fail_if_empty=True,
             )
-            if not chunks:
-                raise ValueError("No exportable water triangles were found")
-            package = {
-                "format": "RBLX Terrain Studio Mesh Chunk Package",
-                "format_version": 2,
-                "source_name": "RBLX_Hydrology_Water",
-                "purpose": "HYDROLOGY_WATER",
-                "chunk_count": len(chunks),
-                "chunks": chunks,
-                "lod": {"enabled": False},
-                "collision": {"enabled": False},
-                "render": {"fidelity": "PERFORMANCE", "cast_shadows": False},
-            }
-            manifest = os.path.join(self.directory, "MeshPackage.json")
-            with open(manifest, "w", encoding="utf-8") as stream:
-                json.dump(package, stream, indent=2, allow_nan=False)
-                stream.write("\n")
-            instructions = os.path.join(self.directory, "README.txt")
-            with open(instructions, "w", encoding="utf-8") as stream:
-                stream.write(
-                    "RBLX Terrain Studio Hydrology Water Package\n"
-                    "1. Open the RBLX Terrain Studio plugin in Roblox Studio.\n"
-                    "2. Select MeshPackage.json and every referenced Water_*.meshbin file.\n"
-                    "3. Place mesh chunks. Water surfaces are non-collidable; lake islands are collidable.\n"
-                    "The package uses the standard RBLX Terrain Studio Mesh Chunk Package format.\n"
-                )
             self.report(
                 {"INFO"},
-                "Exported %d water mesh chunk(s) for Roblox Studio to %s"
-                % (len(chunks), self.directory),
+                "Exported %d water mesh chunk(s) (%s) for Roblox Studio to %s"
+                % (result["chunk_count"], ", ".join(result["feature_kinds"]), self.directory),
             )
             return {"FINISHED"}
         except (OSError, ValueError, RuntimeError, TypeError) as exc:
             self.report({"ERROR"}, "Hydrology export failed: %s" % exc)
             return {"CANCELLED"}
+
 
 
 CLASSES = (

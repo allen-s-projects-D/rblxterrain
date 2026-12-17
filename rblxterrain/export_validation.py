@@ -223,6 +223,55 @@ def regions_for_tile(tile, region_specs):
     }
 
 
+
+def validate_roblox_material_compatibility(palette):
+    """Check stock Terrain RGB keys and Expanded Terrain custom-slot requirements."""
+    from .materials import load_palette
+
+    canonical = {
+        entry["name"]: tuple(entry["rgb"])
+        for entry in load_palette()["materials"]
+        if entry["name"] not in ("Air", "Water")
+    }
+    actual = {entry["name"]: tuple(entry["rgb"]) for entry in palette.get("materials", [])}
+    errors, warnings = [], []
+    for name, rgb in canonical.items():
+        if name in actual and actual[name] != rgb:
+            errors.append(
+                "Built-in Roblox Terrain material %s has RGB %s; expected %s"
+                % (name, actual[name], rgb)
+            )
+    custom = list(palette.get("custom_materials", []))
+    for entry in custom:
+        index = int(entry.get("slot_index", 0))
+        if index < 23 or index > 63:
+            errors.append(
+                "Custom material %s uses slot %d; Expanded Terrain custom slots are 23–63"
+                % (entry.get("name", "<unnamed>"), index)
+            )
+    if custom:
+        warnings.append(
+            "This palette defines custom Terrain materials; enable Expanded Terrain in the target Studio place before importing."
+        )
+    missing_builtin = sorted(name for name in canonical if name not in actual)
+    if missing_builtin:
+        warnings.append(
+            "The palette omits %d stock Terrain material(s); only exported material keys can be imported."
+            % len(missing_builtin)
+        )
+    return {
+        "valid": not errors,
+        "errors": errors,
+        "warnings": warnings,
+        "stock_material_count": len(set(actual).intersection(canonical)),
+        "missing_stock_materials": missing_builtin,
+        "custom_material_count": len(custom),
+        "custom_slot_indices": sorted(int(item["slot_index"]) for item in custom),
+        "expanded_terrain_required": bool(custom),
+        "palette_material_count": len(actual),
+    }
+
+
 def _safe_package_path(root, relative_path):
     value = str(relative_path or "")
     if not value:
@@ -236,7 +285,7 @@ def _safe_package_path(root, relative_path):
 
 def _check_png(path, expected_width, expected_height, bit_depth, color_type, label):
     with open(path, "rb") as stream:
-        header = stream.read(24)
+        header = stream.read(26)
     if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
         raise ValueError("%s is not a valid PNG header" % label)
     width, height, actual_depth, actual_type = struct.unpack(">IIBB", header[16:26])

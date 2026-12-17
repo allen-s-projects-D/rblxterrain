@@ -155,6 +155,21 @@ class RBLX_PG_WorldRegion(bpy.types.PropertyGroup):
         name="Noise Seed Offset", description="Stable per-region variation independent of tile partition",
         default=0, min=-1000000, max=1000000,
     )
+    export_caves: BoolProperty(
+        name="Export Caves & Overhangs",
+        description="Include generated caves, chambers and cliff shelves in overlapping export tiles",
+        default=True,
+    )
+    export_environment: BoolProperty(
+        name="Export Environment",
+        description="Include environmental instance manifests in overlapping export tiles",
+        default=True,
+    )
+    export_water: BoolProperty(
+        name="Export Water Features",
+        description="Include water and waterfall geometry associated with this region",
+        default=True,
+    )
 
 
 def _curve_world_polygon(obj):
@@ -599,6 +614,9 @@ def collect_world_region_specs(scene):
             "ridge_sharpness": settings.ridge_sharpness,
             "valley_strength": settings.valley_strength,
             "seed_offset": settings.seed_offset,
+            "export_caves": settings.export_caves,
+            "export_environment": settings.export_environment,
+            "export_water": settings.export_water,
         })
     specs.sort(key=lambda item: (item["priority"], item["name"].casefold()))
     return specs
