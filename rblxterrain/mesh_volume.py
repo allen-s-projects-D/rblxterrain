@@ -437,7 +437,7 @@ def _close_partition_boundary(field):
     ny, nz, nx = field.shape if hasattr(field, "shape") else (
         len(field), len(field[0]), len(field[0][0])
     )
-    epsilon = -1.0e-6
+    epsilon = -1.0e-2
     if hasattr(field, "shape"):
         import numpy as np
         field[0, :, :] = np.minimum(field[0, :, :], epsilon)

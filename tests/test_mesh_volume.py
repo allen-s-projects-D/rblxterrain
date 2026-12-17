@@ -94,7 +94,7 @@ class MeshVolumeTests(unittest.TestCase):
             [[20.0] * 9 for _ in range(9)],
             64.0, 64.0, (0.0, 0.0, 0.0),
             bottom_depth_studs=32.0, voxel_size_studs=4.0,
-            max_triangles=64, max_vertices=256,
+            max_triangles=64, max_vertices=256, max_pieces=512,
         )
         self.assertGreater(len(pieces), 1)
         self.assertTrue(all(len(piece["triangles"]) <= 64 for piece in pieces))
