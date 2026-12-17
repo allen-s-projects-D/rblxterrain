@@ -510,14 +510,24 @@ def _draw_world_designer(layout, context, query=None, actions=None):
 
     layout.separator(factor=0.8)
     layout.label(text=active.name, icon="OUTLINER_OB_CURVE")
-    properties = _matching_region_properties(region_settings, query) if query else [
-        "enabled", "feature_type", "region_profile", "climate_profile", "biome",
-        "priority", "elevation_offset_studs", "transition_distance_studs",
-        "lake_level_offset_studs", "lake_depth_studs", "feature_elevation_studs",
-        "flatten_strength", "noise_amplitude_studs", "noise_frequency",
-        "macro_relief", "hill_relief", "mountain_relief", "ridge_frequency",
-        "range_direction", "ridge_sharpness", "valley_strength", "seed_offset",
-    ]
+    if query:
+        properties = _matching_region_properties(region_settings, query)
+    else:
+        properties = [
+            "enabled", "feature_type", "region_profile", "climate_profile", "biome",
+            "priority", "elevation_offset_studs", "transition_distance_studs",
+            "noise_amplitude_studs", "noise_frequency", "seed_offset",
+        ]
+        if region_settings.feature_type == "LAKE":
+            properties.extend((
+                "lake_level_offset_studs", "lake_depth_studs", "flatten_strength",
+            ))
+        elif region_settings.feature_type == "PLATEAU":
+            properties.extend(("feature_elevation_studs", "flatten_strength"))
+        properties.extend((
+            "macro_relief", "hill_relief", "mountain_relief", "ridge_frequency",
+            "range_direction", "ridge_sharpness", "valley_strength",
+        ))
     column = layout.column(align=True)
     column.use_property_split = True
     column.use_property_decorate = False
