@@ -214,6 +214,83 @@ class RBLX_OT_create_voxel_preview(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class RBLX_OT_create_lightweight_preview(bpy.types.Operator):
+    bl_idname = "rblx_terrain.create_lightweight_preview"
+    bl_label = "Create Adaptive World Preview"
+    bl_description = "Build a decimated preview from the generated terrain without recalculating noise or changing the source mesh"
+    bl_options = {"REGISTER", "UNDO"}
+
+    max_samples_per_axis = 256
+
+    def execute(self, context):
+        settings = context.scene.rblx_terrain
+        source = bpy.data.objects.get(settings.output_name)
+        if source is None or source.type != "MESH":
+            self.report({"ERROR"}, "Generate terrain before creating an adaptive preview")
+            return {"CANCELLED"}
+        nx = int(source.get("rblxterrain_resolution", 0))
+        nz = int(source.get("rblxterrain_resolution_z", nx))
+        if nx < 2 or nz < 2 or len(source.data.vertices) != nx * nz:
+            self.report({"ERROR"}, "Source terrain is not a supported regular grid")
+            return {"CANCELLED"}
+
+        target_x = min(self.max_samples_per_axis, nx)
+        target_z = min(self.max_samples_per_axis, nz)
+        x_indices = [
+            int(round(index * (nx - 1) / float(max(1, target_x - 1))))
+            for index in range(target_x)
+        ]
+        z_indices = [
+            int(round(index * (nz - 1) / float(max(1, target_z - 1))))
+            for index in range(target_z)
+        ]
+        vertices = []
+        colors = []
+        paint = source.data.attributes.get("RBLX_MaterialPaint")
+        for z in z_indices:
+            for x in x_indices:
+                source_index = z * nx + x
+                coordinate = source.data.vertices[source_index].co
+                vertices.append((float(coordinate.x), float(coordinate.y), float(coordinate.z)))
+                if paint is not None and paint.domain == "POINT" and paint.data_type == "FLOAT_COLOR":
+                    colors.append(tuple(float(value) for value in paint.data[source_index].color))
+                else:
+                    colors.append((0.22, 0.42, 0.22, 1.0))
+        preview_nx, preview_nz = len(x_indices), len(z_indices)
+        faces = []
+        for z in range(preview_nz - 1):
+            for x in range(preview_nx - 1):
+                base = z * preview_nx + x
+                faces.append((base, base + 1, base + preview_nx + 1, base + preview_nx))
+
+        collection = _clear_collection(context.scene, "RBLX_LargeWorldPreview")
+        mesh = bpy.data.meshes.new("RBLX_LargeWorldPreview_Mesh")
+        mesh.from_pydata(vertices, [], faces)
+        mesh.update()
+        create_point_color_attribute(mesh, "RBLX_PreviewColor", colors)
+        mesh.materials.append(_vertex_color_material(
+            "RBLX_LargeWorldPreview_Material", "RBLX_PreviewColor"
+        ))
+        preview = bpy.data.objects.new("RBLX_LargeWorldPreview", mesh)
+        collection.objects.link(preview)
+        preview.matrix_world = source.matrix_world.copy()
+        preview["preview_kind"] = "decimated source terrain; visual inspection only"
+        preview["source_object"] = source.name
+        preview["source_samples_x"] = nx
+        preview["source_samples_z"] = nz
+        preview["preview_samples_x"] = preview_nx
+        preview["preview_samples_z"] = preview_nz
+        preview["source_sample_reduction"] = max(
+            nx / float(preview_nx), nz / float(preview_nz)
+        )
+        self.report(
+            {"INFO"},
+            "Created adaptive preview with %d vertices from %d source vertices"
+            % (len(vertices), len(source.data.vertices)),
+        )
+        return {"FINISHED"}
+
+
 class RBLX_OT_toggle_slope_overlay(bpy.types.Operator):
     bl_idname = "rblx_terrain.toggle_slope_overlay"
     bl_label = "Toggle Steep-Slope Overlay"
@@ -328,6 +405,7 @@ class RBLX_OT_create_scale_dummy(bpy.types.Operator):
 
 CLASSES = (
     RBLX_OT_create_voxel_preview,
+    RBLX_OT_create_lightweight_preview,
     RBLX_OT_toggle_slope_overlay,
     RBLX_OT_create_scale_dummy
 )
