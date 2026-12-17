@@ -102,9 +102,9 @@ The existing Roblox heightmap and mesh export paths capture the regional elevati
 
 ### Water and Roblox export boundary
 
-Lake basin elevation and biome data are carried by the existing terrain export. The separate lake water-surface mesh is currently a Blender authoring object; it is **not yet included in the Roblox heightmap package or Studio voxel companion manifest**. It must be exported/placed separately in Roblox Studio until a dedicated water-feature export handoff is implemented. The global ocean's existing sea-level water path is unchanged.
+Lake basin elevation and biome data continue through the terrain export. Lake water volumes, islands, river volumes, waterfalls and 2D runoff sheets are separate meshes. Use **Export Hydrology Water Package** to write them as a standard MeshPackage.json with bounded .meshbin payloads for the RBLX Terrain Studio Mesh Chunk importer. The native voxel Terrain package and its global ocean path remain unchanged.
 
-The current World Designer does not automatically create river networks, tributaries, waterfalls, cave geometry, forest assets or ruined structures. Use the existing river/erosion tools and environmental generation features for those workflows.
+World Designer provides regional lake and coastal authoring. Use the connected workflows in [HYDROLOGY.md](HYDROLOGY.md) to analyze drainage basins, generate tributaries/main rivers, carve valleys, create waterfalls, connect lake outlets and shape beaches/tidal flats/cliffs/offshore islands.
 
 ## Validation
 
