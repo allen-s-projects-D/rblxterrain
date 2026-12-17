@@ -260,6 +260,11 @@ def _apply_guide(context, guide, remove=False):
     old_delta = _read_delta_mosaic(mosaic, attribute_name)
     new_delta = [[0.0] * mosaic["samples_x"] for _ in range(mosaic["samples_z"])]
     if not remove:
+        if len(guide.data.splines) != 1:
+            raise ValueError("A landform guide must contain exactly one editable spline")
+        # Keep the path topology consistent when changing a guide from a line
+        # generator to an area generator (or back again).
+        guide.data.splines[0].use_cyclic_u = props.kind in AREA_KINDS
         points = _curve_polyline_world(guide)
         # Plateau targets are absolute elevations. Evaluate them against the
         # terrain with this guide's previous contribution removed so updates
