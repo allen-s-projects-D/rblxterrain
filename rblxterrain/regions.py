@@ -226,9 +226,13 @@ def apply_region_layers(
     values. Higher priorities are applied later. The optional window is a
     half-open (x_start, x_end, y_start, y_end) sample range for local updates.
     """
-    if not height_grid or len(height_grid) < 2 or len(height_grid[0]) < 2:
+    try:
+        rows = len(height_grid)
+        columns = len(height_grid[0]) if rows else 0
+    except (TypeError, IndexError):
+        raise ValueError("Region shaping requires a rectangular heightfield")
+    if rows < 2 or columns < 2:
         raise ValueError("Region shaping requires a rectangular heightfield of at least 2x2")
-    rows, columns = len(height_grid), len(height_grid[0])
     if any(len(row) != columns for row in height_grid):
         raise ValueError("Region shaping requires a rectangular heightfield")
     width, depth = _finite(width, "World width"), _finite(depth, "World depth")
