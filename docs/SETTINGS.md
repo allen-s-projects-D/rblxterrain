@@ -113,6 +113,43 @@ For multi-tile edits, select every adjoining generated terrain mesh that the ope
 - Place the 3D cursor at the brush center, choose **Brush Mode**, set **Brush Radius**, **Brush Strength** and **Brush Falloff**, then choose **Apply Terrain Deformation Brush**. Modes are Raise, Lower, Smooth and Flatten. Flatten uses the elevation under the cursor; Smooth blends toward a local weighted average.
 - Set the hydraulic, Priority-Flood/MFD drainage and thermal controls in **Erosion**, select all adjoining tiles, and choose **Run Connected Erosion**. Each enabled pass runs over one assembled terrain mosaic, allowing drainage and material transfer to cross selected tile seams. Inertia, evaporation and minimum slope are shared with single-tile generation and export; all erosion controls are normalized to the generated elevation range.
 
+## Advanced hydrology and water settings
+
+These controls appear in **Roads, Rivers & Site Shaping** and the Lake feature settings in World Designer. Full authoring instructions are in [HYDROLOGY.md](HYDROLOGY.md).
+
+| Setting | Default | Meaning |
+|---|---:|---|
+| Channel Accumulation Threshold | 48 samples | Minimum D8 contributing samples for a river channel. |
+| Minimum Stream Order | 1 | Excludes smaller Strahler stream orders from generated channels. |
+| Main Channel Width / Depth | 16 / 6 studs | Base dimensions for river carving and generated water volumes. |
+| River Valley Width / Depth | 128 / 12 studs | Broader, shallower terrain shaping around river reaches. |
+| Base River Water Depth | 1.5 studs | Starting water depth above the carved channel bed. |
+| Flow Depth Scale | 2.5 studs | Adds depth according to relative contributing area. |
+| Waterfall Drop Threshold | 8 studs | Minimum drop in modeled water-surface height before a waterfall curtain is created. |
+| Generate Water Geometry | On | Creates runoff, river and waterfall meshes separately from terrain. |
+| Minimum Runoff Water Depth | 0.002 m | Filters very shallow samples from 2D runoff water sheets. |
+| Beach Width / Rise | 48 / 2 studs | Land-side beach transition. |
+| Tidal Flat Width / Depth | 36 / 1.25 studs | Shallow submerged shelf at the coastline. |
+| Coastal Cliff Band / Lip | 24 / 18 studs | Narrow raised cliff band inland of the beach. |
+| Offshore Island Spacing | 900 studs | World-anchored spacing for island candidate placement. |
+| Offshore Island Radius / Relief | 72 / 28 studs | Radius and relief of shallow offshore islets. |
+| Generate Offshore Islands | On | Enables coastal island shaping. |
+| Treat Selected World Edge as Coast | Off | Treats the selected tile mosaic perimeter as a shoreline; only use for an intentionally open coastal edge. |
+
+### World Designer Lake settings
+
+| Setting | Default | Meaning |
+|---|---:|---|
+| Lake Water Level Offset | 0 studs | Lake water level relative to the terrain sea level. |
+| Lake Depth | 32 studs | Target basin depth below the lake surface. |
+| Generate Downstream Outlet | On | Allows Lake-to-River generation. |
+| Outlet Placement | Lowest Shoreline | Uses the lowest viable shoreline sample, or choose Near 3D Cursor for a preferred outlet. |
+| Shoreline Inset | 0 studs | Moves the water edge inward, exposing a shore band. |
+| Lake Islands | 0 | Number of generated island meshes, from 0 to 16. |
+| Lake Island Radius / Height | 18 / 12 studs | Generated island footprint and relief. |
+
+**Analyze Watersheds** writes D8 and MFD flow accumulation, Strahler order and basin IDs as mesh point attributes. **Generate Automatic River Network** creates connected stream/tributary/main-river reaches and carves channels/valleys. **Export Hydrology Water Package** writes Studio-compatible MeshPackage.json and bounded .meshbin water chunks. See [HYDROLOGY.md](HYDROLOGY.md).
+
 ## Preview and scale analysis
 
 - **Create 4-Stud Terrain Preview** builds a stepped local surface at one cell per 4 × 4 studs. It is limited to 16,384 cells; shrink the working region and change its world origin for larger projects.
