@@ -383,7 +383,7 @@ class RBLX_OT_simulate_2d_surface_hydrology(bpy.types.Operator):
                 erosion_rate_mm_per_hour=settings.surface_hydrology_erosion_mm_per_hour,
                 deposition_rate_mm_per_hour=settings.surface_hydrology_deposition_mm_per_hour,
                 open_boundary=settings.surface_hydrology_open_boundary,
-                return_water_grid=True,
+                return_water_grid=settings.hydrology_create_water_geometry,
             )
             _write_mosaic(mosaic, "HYDROLOGY_2D")
             if settings.hydrology_create_water_geometry:
