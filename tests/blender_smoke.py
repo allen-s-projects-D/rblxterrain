@@ -22,6 +22,22 @@ addon.register()
 try:
     scene = bpy.context.scene
     settings = scene.rblx_terrain
+    ui_module = importlib.import_module("rblx_terrain_studio.ui")
+    assert hasattr(scene, "rblx_terrain_search")
+    assert ui_module._matches_query("river flow", "River Flow")
+    assert ui_module._property_matches(settings, "river_discharge_m3_s", "river discharge")
+    assert ui_module._conditions_met(settings, "tree_density")
+    settings.environment_enabled = False
+    assert not ui_module._conditions_met(settings, "tree_density")
+    settings.environment_enabled = True
+    settings.deform_mode = "RAISE"
+    assert not ui_module._conditions_met(settings, "deform_smooth_factor")
+    settings.deform_mode = "SMOOTH"
+    assert ui_module._conditions_met(settings, "deform_smooth_factor")
+    settings.deform_mode = "RAISE"
+    scene.rblx_terrain_search = "river"
+    assert "FINISHED" in bpy.ops.rblx_terrain.clear_ui_search()
+    assert scene.rblx_terrain_search == ""
     settings.width = 128.0
     settings.depth = 128.0
     settings.resolution = 33
