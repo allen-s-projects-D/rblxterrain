@@ -321,7 +321,7 @@ _PROPERTY_ENABLE_RULES = {
     "mesh_collision_voxel_size": ("mesh_collision_enabled",),
     "mesh_collision_bottom_depth": ("mesh_collision_enabled",),
     "mesh_collision_fidelity": ("mesh_collision_enabled",),
-    "deform_smooth_factor": ("deform_mode", "SMOOTH"),
+    "deform_smooth_factor": (("deform_mode", "SMOOTH"),),
 }
 
 
@@ -361,7 +361,11 @@ def _action_matches(action, query):
 
 
 def _conditions_met(settings, identifier):
-    for controller, expected in _PROPERTY_ENABLE_RULES.get(identifier, ()):
+    for condition in _PROPERTY_ENABLE_RULES.get(identifier, ()):
+        if isinstance(condition, tuple):
+            controller, expected = condition
+        else:
+            controller, expected = condition, True
         if getattr(settings, controller, None) != expected:
             return False
     return True
@@ -379,7 +383,7 @@ def _draw_action(layout, action):
 
 
 def _matching_section_entries(settings, section, query):
-    section_match = _matches_query(query, section["title"], *section.get("keywords", ()))
+    section_match = _matches_query(query, section["title"])
     properties = [
         identifier for identifier in section.get("properties", ())
         if section_match or _property_matches(settings, identifier, query)
