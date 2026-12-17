@@ -74,6 +74,15 @@ class RBLX_PG_WorldRegion(bpy.types.PropertyGroup):
     lake_outlet_enabled: BoolProperty(
         name="Generate Downstream Outlet", default=True,
     )
+    lake_outlet_mode: EnumProperty(
+        name="Outlet Placement",
+        description="Choose the lowest shoreline point or the point nearest the 3D cursor",
+        items=[
+            ("AUTOMATIC", "Lowest Shoreline", "Use the lowest suitable shoreline sample"),
+            ("CURSOR", "Near 3D Cursor", "Use the suitable shoreline sample nearest the 3D cursor"),
+        ],
+        default="AUTOMATIC",
+    )
     lake_shoreline_inset_studs: FloatProperty(
         name="Shoreline Inset", default=0.0, min=0.0, max=512.0, unit="LENGTH",
     )
