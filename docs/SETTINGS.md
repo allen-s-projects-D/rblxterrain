@@ -35,7 +35,7 @@ The **Procedural Layer Stack** sidebar section controls the ordered procedural g
 | Enabled | Includes or skips the selected layer during terrain generation. Base Landmass is always enabled. |
 | Layer Name | Editable layer label; it does not alter the generator implementation. |
 | Opacity | Strength of the layer result from 0 (skipped) to 1 (full contribution). |
-| Blend Mode | Mix/Add combine the candidate layer's signed elevation change; Maximum applies positive changes, Minimum applies negative changes, and Subtract removes the magnitude of the change. |
+| Blend Mode | Mix interpolates the candidate layer's signed elevation change; Maximum applies positive changes, Minimum applies negative changes, and Subtract removes the magnitude of the change. |
 | Use Global Settings | Reuses the existing global terrain settings for this stage. Turn off to show supported per-layer controls. |
 | Region Mask | No Mask, Include Regions or Exclude Regions. The mask uses exact World Designer curve object names and their transition distances. |
 | Move Up / Move Down | Changes procedural evaluation order. The Base Landmass stays at index 0. |
