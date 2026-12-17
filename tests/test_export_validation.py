@@ -154,6 +154,26 @@ class PackageAuditTests(unittest.TestCase):
             self.assertEqual(audit["status"], "PARTIAL")
             self.assertEqual(audit["intentionally_unselected_tile_names"], ["Tile_R000_C001"])
 
+    def test_export_refuses_an_incompatible_stock_material_palette(self):
+        with tempfile.TemporaryDirectory() as directory:
+            palette = load_palette()
+            palette["materials"] = [dict(item) for item in palette["materials"]]
+            rock = next(item for item in palette["materials"] if item["name"] == "Rock")
+            rock["rgb"] = [1, 2, 3]
+            palette_path = os.path.join(directory, "incompatible_palette.json")
+            with open(palette_path, "w", encoding="utf-8") as stream:
+                json.dump(palette, stream)
+            cfg = TerrainConfig(
+                width=8, depth=8, world_span=16, resolution=17, height=64, seed=42,
+            )
+            output = os.path.join(directory, "package")
+            with self.assertRaisesRegex(ValueError, "material compatibility failed"):
+                export_roblox_tiles(
+                    cfg, output, tile_size_studs=8, palette_path=palette_path,
+                    environment_enabled=False, include_orientation_test=False,
+                )
+            self.assertFalse(os.path.exists(os.path.join(output, "package.json")))
+
     def test_audit_reports_tile_position_mismatch(self):
         with tempfile.TemporaryDirectory() as directory:
             manifest = self._export(directory)

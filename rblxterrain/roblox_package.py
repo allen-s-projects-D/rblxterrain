@@ -328,6 +328,12 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
             % MAX_ENVIRONMENT_INSTANCES_PER_TILE
         )
     palette = load_palette(palette_path)
+    material_compatibility = validate_roblox_material_compatibility(palette)
+    if not material_compatibility["valid"]:
+        raise ValueError(
+            "Roblox material compatibility failed: "
+            + "; ".join(material_compatibility["errors"])
+        )
     os.makedirs(output_dir, exist_ok=True)
     world_min_x = cfg.origin_x - cfg.width * 0.5
     world_min_z = cfg.origin_y - cfg.depth * 0.5
@@ -726,7 +732,7 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         "report_text_file": "ExportReport.txt",
         "studio_handoff_file": "StudioHandoff.json",
         "hydrology_package": None,
-        "material_compatibility": validate_roblox_material_compatibility(palette),
+        "material_compatibility": material_compatibility,
     }
     estimate = estimate_export_size(
         export_plan,
