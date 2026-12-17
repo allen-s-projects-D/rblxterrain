@@ -204,6 +204,15 @@ The geometry and package pipeline is implemented, but several behaviors remain p
 
 The native voxel workflow remains the supported route for non-heightfield caves, overhangs and multi-valued underground geometry. See `docs/STUDIO_VALIDATION.md` for the runtime acceptance cases.
 
+
+## Large-world performance
+
+Terrain generation is cancellable in the interactive Blender UI and reports progress while building heightfields, running hydraulic/thermal erosion, assembling mesh rows and writing attributes. **Esc** cancels before commit and retains the previously generated terrain. The synchronous engine APIs remain available for scripts and tests.
+
+World Dimensions includes adaptive preview, authoring and detail resolution strategies, a configurable RAM guard and an **Estimate Generation Memory** preflight. The **Adaptive World Preview** creates a separate decimated visual proxy from an existing source mesh. Noise lattice hashes and unchanged Priority-Flood/MFD fields use bounded caches. Connected multi-tile edits automatically validate shared edges and warn about elevation mismatches.
+
+See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for resolution targets, cache budgets, memory-estimate limits, modal behavior, tile-seam validation and the large-world preview workflow.
+
 ## License
 
 MIT. See `LICENSE`.
