@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Editable Blender guides for large procedural landform features."""
 import json
+import math
 import uuid
 
 import bpy
@@ -11,7 +12,7 @@ from bpy.props import (
     IntProperty,
 )
 
-from .rblxterrain.landforms import AREA_KINDS, DEFAULTS, LANDFORM_KINDS, build_landform_delta
+from .rblxterrain.landforms import AREA_KINDS, build_landform_delta
 
 
 _KIND_ITEMS = (
@@ -29,7 +30,6 @@ _KIND_ITEMS = (
 class RBLX_PG_LandformGuide(bpy.types.PropertyGroup):
     is_guide: BoolProperty(default=False)
     kind: EnumProperty(name="Landform Type", items=_KIND_ITEMS, default="RIDGE")
-    guide_length_studs: FloatProperty(name="Guide Length", default=768.0, min=32.0, max=32768.0)
     width_studs: FloatProperty(name="Feature Width", default=320.0, min=8.0, max=8192.0)
     height_studs: FloatProperty(name="Feature Height", default=96.0, min=-2048.0, max=4096.0)
     depth_studs: FloatProperty(name="Cut / Depression Depth", default=48.0, min=0.0, max=2048.0)
@@ -37,7 +37,6 @@ class RBLX_PG_LandformGuide(bpy.types.PropertyGroup):
     transition_studs: FloatProperty(name="Edge Transition", default=48.0, min=0.0, max=2048.0)
     peak_count: IntProperty(name="Peak Count", default=5, min=1, max=24)
     branch_spurs: IntProperty(name="Branching Spurs", default=4, min=0, max=32)
-    branch_spacing_studs: FloatProperty(name="Spur Spacing", default=180.0, min=16.0, max=4096.0)
     branch_length_studs: FloatProperty(name="Spur Length", default=120.0, min=8.0, max=4096.0)
     cliff_side: EnumProperty(
         name="Lower Side",
@@ -88,16 +87,6 @@ def _initial_guide_points(kind, length, width):
     ], False
 
 
-def math_cos(value):
-    import math
-    return math.cos(value)
-
-
-def math_sin(value):
-    import math
-    return math.sin(value)
-
-
 class RBLX_OT_add_landform_guide(bpy.types.Operator):
     bl_idname = "rblx_terrain.add_landform_guide"
     bl_label = "Add Landform Guide"
@@ -113,11 +102,9 @@ class RBLX_OT_add_landform_guide(bpy.types.Operator):
         self.layout.prop(self, "kind")
 
     def execute(self, context):
-        settings = context.scene.rblx_terrain
         cursor = context.scene.cursor.location
-        defaults = dict(DEFAULTS)
-        length = float(defaults.get("guide_length_studs", 768.0))
-        width = float(defaults["width_studs"])
+        length = 768.0
+        width = 320.0
         points, closed = _initial_guide_points(self.kind, length, width)
         curve = bpy.data.curves.new("RBLX %s Guide" % self.kind.title(), "CURVE")
         curve.dimensions = "3D"
