@@ -48,6 +48,12 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - Building pads flatten a rectangular site around the 3D cursor with a configurable feathered cut/fill transition.
 - Styled Bézier and Poly curves can be applied as physical road corridors or carved river channels. Roads grade a corridor to the sampled centerline profile with adjustable shoulders and crown; rivers cut a bed with configurable depth and banks.
 - A cursor-centered deformation brush supports raise, lower, smooth and flatten modes with radius and falloff controls.
+- Automatic watershed analysis calculates Priority-Flood/MFD flow accumulation, D8 receiver routes, basin IDs, basin divides and Strahler stream order.
+- Automatic river networks extract headwaters, tributaries and major reaches; channel width, depth and valley scale grow with stream order.
+- Lake spillways can be routed automatically from the lowest viable shoreline point or from the sample nearest the 3D cursor, then connected into their downstream watershed network.
+- River reaches produce closed water volumes, sharp drops produce waterfall curtains, and the 2D runoff solver can produce overland-water surface sheets.
+- Coastal shaping creates beaches, tidal shelves, cliff lips and deterministic offshore islands using world-anchored island placement.
+- Water geometry exports as a Roblox Studio-compatible MeshPackage.json with bounded meshbin chunks, water appearance metadata and separate collision behavior for water and islands.
 - Selected generated terrain meshes are mosaicked into one world-space heightfield before edits. Pads, roads, rivers, deformation and erosion therefore cross tile boundaries and write matching shared edge elevations back to each tile.
 - Erosion can run as one connected hydraulic, priority-flood/MFD drainage and thermal pass across a selected multi-tile region. The procedural baseline remains unchanged, so edits continue to be preserved as sculpt offsets during regeneration.
 - Curve guides remain editable Blender objects; applying their shaping to terrain is a separate operation.
@@ -58,7 +64,7 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - A green/yellow/red slope overlay visualizes terrain gradients.
 - A block-humanoid reference dummy measures 4.82 studs tall.
 
-These are Blender inspection tools. The stepped preview is not native voxel Terrain; use the companion plugin or Studio importer for that. The separate 2D surface-hydrology tool simulates rainfall-runoff and sediment exchange across selected adjacent tiles.
+These are Blender inspection tools. The stepped preview is not native voxel Terrain; use the companion plugin or Studio importer for that. The 2D surface-hydrology tool simulates rainfall-runoff and sediment exchange across selected adjacent tiles and can generate a visible overland-water sheet.
 
 ### Mesh output
 
@@ -83,6 +89,12 @@ After installation, open the 3D Viewport, press **N**, and select **RBLX Terrain
 ## World Designer
 
 Generate the base terrain once, then use the **World Designer** sidebar section to add editable Poly, Bezier or freehand region boundaries. Regions can define mountain ranges, lakes, swamps, forests, plateaus and coastlines, each with its own relief, climate, biome, priority, elevation offset, blend distance and noise settings. Update or remove a selected region without rerunning the base terrain noise or erosion simulation. See [docs/WORLD_DESIGNER.md](docs/WORLD_DESIGNER.md) for the complete workflow and current export limitations.
+
+## Advanced Hydrology & Water Systems
+
+Use **Roads, Rivers & Site Shaping** to analyze watersheds, inspect basin divides and flow accumulation, extract stream networks, and carve connected channels and valleys. Stream order controls tributary-to-main-river widths and valley scale. Lake regions support configurable shoreline inset, island meshes, lowest-point or cursor-positioned spillways, and downstream river generation. The 2D runoff solver can create an overland-water surface; steep river drops create waterfall volumes. Coastal shaping adds beaches, tidal flats, cliff lips and deterministic offshore islands.
+
+Use **Export Hydrology Water Package** to write a standard MeshPackage.json and bounded meshbin water/island chunks. The existing RBLX Terrain Studio importer places these as MeshParts and reads per-chunk material, transparency, collision and drainage metadata. See [docs/HYDROLOGY.md](docs/HYDROLOGY.md) for the complete workflow and limits.
 
 ## World setup
 
