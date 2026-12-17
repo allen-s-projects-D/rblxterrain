@@ -59,8 +59,8 @@ def estimate_generation_memory(samples_x, samples_z, numpy_available=True):
     heightfield_bytes = samples * (4 if numpy_available else 32)
     numeric_scratch_bytes = samples * numeric_bytes
     # Blender mesh vertices, quads, attributes, paint and Python construction lists.
-    mesh_bytes = samples * 112 + cells * 32
-    construction_bytes = samples * 48 + cells * 24
+    mesh_bytes = samples * 192 + cells * 96
+    construction_bytes = samples * 160 + cells * 120
     total = heightfield_bytes + numeric_scratch_bytes + mesh_bytes + construction_bytes
     return {
         "samples_x": nx,
@@ -138,7 +138,6 @@ def validate_tile_boundaries(tiles, tolerance=1.0e-4):
                 compatible = (
                     a["rows"] == b["rows"]
                     and abs(a["dz"] - b["dz"]) <= tolerance
-                    and a["rows"] == b["rows"]
                 )
                 record_edge(
                     a, b, "EAST/WEST", compatible,
