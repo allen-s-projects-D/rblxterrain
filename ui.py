@@ -663,6 +663,7 @@ def _draw_landform_section(layout, context, actions=None, show_notes=True):
         column.prop(props, "crater_radius")
         column.prop(props, "crater_depth_studs")
         column.prop(props, "lava_channels")
+        column.prop(props, "lava_field_relief_studs")
     elif props.kind == "BARRIER":
         column.prop(props, "barrier_gap_spacing_studs")
         column.prop(props, "barrier_gap_width_studs")
