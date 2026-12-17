@@ -59,6 +59,9 @@ def _np_value_noise(x, y, seed, np):
 
 
 def _np_fbm(x, y, seed, np, octaves=4):
+    # Climate noise is commonly evaluated from an X row and a Z column.
+    # Allocate for their broadcasted world grid, not the shape of X alone.
+    x, y = np.broadcast_arrays(x, y)
     total = np.zeros_like(x, dtype=np.float64)
     amplitude = 1.0
     frequency = 1.0
