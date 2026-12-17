@@ -848,6 +848,10 @@ def _rebuild_region_area(context, source, region_object=None, bounds_override=No
     # Re-run the ordered stack instead; Generate captures/reapplies the user's
     # sculpt delta independently before writing the new mesh.
     if getattr(settings, "layers", None) is not None and len(settings.layers):
+        if source is None or source.type != "MESH":
+            raise ValueError("Generate terrain before updating a World Designer region")
+        if bpy.data.collections.get(source.name + "_RobloxChunks") is not None:
+            raise ValueError("Regenerate the unchunked source mesh before updating individual regions")
         result = bpy.ops.rblx_terrain.generate()
         if "FINISHED" not in result:
             raise RuntimeError("Could not rebuild the ordered terrain layer stack after the region change")
