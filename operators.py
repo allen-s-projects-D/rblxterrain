@@ -823,6 +823,7 @@ class RBLX_OT_generate(bpy.types.Operator):
         id_attribute.data.foreach_set("value", [int(value) for row in combined_ids for value in row])
         strength_attribute = mesh.attributes.new("RBLX_BiomeOverrideStrength", type="FLOAT", domain="POINT")
         strength_attribute.data.foreach_set("value", [float(value) for row in combined_strengths for value in row])
+        create_point_color_attribute(mesh, "RBLX_AutomaticMaterialPaint", _flat_rgba(automatic_paint))
         create_point_color_attribute(mesh, "RBLX_MaterialPaint", _flat_rgba(paint_colors))
         mesh.color_attributes.active_color = mesh.color_attributes.get("RBLX_MaterialPaint")
         stamp_region_bounds(context.scene)
@@ -1218,7 +1219,7 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                     "RBLX_Slope", "RBLX_BiomeId", "RBLX_Temperature", "RBLX_Moisture",
                     "RBLX_BiomeOverride", "RBLX_BiomeOverrideStrength",
                     "RBLX_ManualBiomeOverride", "RBLX_ManualBiomeOverrideStrength",
-                    "RBLX_MaterialPaint",
+                    "RBLX_AutomaticMaterialPaint", "RBLX_MaterialPaint",
             ):
                     indices = [z * nx + x for z in range(z0, z1 + 1) for x in range(x0, x1 + 1)]
                     copy_point_attribute(source.data, mesh, attr_name, indices)
