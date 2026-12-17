@@ -286,7 +286,7 @@ def apply_continental_mountains(
                 ridge_seed + 47, np, 6,
             )
             ridge_mask = np.clip(
-                (_np_fbm(rx * 1.4, ry * 1.4, seed + 59, np, 4) - 0.12)
+                (_np_fbm(rx * 1.4, ry * 1.4, ridge_seed + 59, np, 4) - 0.12)
                 / (0.78 - 0.12),
                 0.0, 1.0,
             )
