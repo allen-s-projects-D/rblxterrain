@@ -28,6 +28,10 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          # Fetch the branch/PR ref advertised by GitHub instead of requesting
+          # the event SHA as though it were a remote ref.
+          ref: ${{ github.ref }}
 
       - name: Install headless Blender runtime libraries
         run: |

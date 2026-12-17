@@ -118,6 +118,10 @@ GitHub Actions also compiles the Luau source and builds the plugin model with pi
 
 See its README for import steps and the direct voxel import limit.
 
+## Automated releases
+
+Push a semantic-version tag matching `blender_manifest.toml` (for example, `v0.13.1`) to run the automated release workflow. It runs the Blender 4.5/5.2/5.3 compatibility checks, builds the Extension and legacy ZIPs, compiles the Luau companion, builds the `.rbxm` plugin model, generates SHA-256 checksums, and publishes the assets with generated GitHub release notes. See [docs/RELEASING.md](docs/RELEASING.md) for the release procedure.
+
 ## Tests
 
 Run the core/export/chunk/edit-layer and environmental scatter suite (including deterministic tile-partition checks):
