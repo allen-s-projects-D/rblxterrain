@@ -627,14 +627,27 @@ def _draw_landform_section(layout, context, actions=None, show_notes=True):
     column.use_property_split = True
     column.use_property_decorate = False
     column.prop(props, "kind")
-    column.prop(props, "width_studs")
-    column.prop(
-        props, "height_studs",
-        text="Target Elevation" if props.kind == "PLATEAU" else "Feature Height",
-    )
-    column.prop(props, "depth_studs")
-    column.prop(props, "shoulder_studs")
-    column.prop(props, "transition_studs")
+    if props.kind not in {"CLIFF", "GLACIER"}:
+        height_label = (
+            "Target Elevation" if props.kind == "PLATEAU"
+            else "Bank Lift" if props.kind == "VALLEY"
+            else "Cone Height" if props.kind == "VOLCANO"
+            else "Feature Height"
+        )
+        column.prop(props, "height_studs", text=height_label)
+    if props.kind in {"RIDGE", "VALLEY", "CLIFF", "GLACIER", "BARRIER"}:
+        column.prop(props, "width_studs")
+    elif props.kind == "MASSIF":
+        column.prop(props, "width_studs", text="Peak Width Scale")
+    if props.kind in {"VALLEY", "CLIFF", "GLACIER"}:
+        depth_label = "Lava Channel Depth" if props.kind == "VOLCANO" else "Cut / Depression Depth"
+        column.prop(props, "depth_studs", text=depth_label)
+    elif props.kind == "VOLCANO":
+        column.prop(props, "depth_studs", text="Lava Channel Depth")
+    if props.kind in {"RIDGE", "VALLEY", "CLIFF", "GLACIER", "BARRIER"}:
+        column.prop(props, "shoulder_studs")
+    if props.kind in {"MASSIF", "PLATEAU"}:
+        column.prop(props, "transition_studs")
     if props.kind == "RIDGE":
         column.prop(props, "branch_spurs")
         column.prop(props, "branch_length_studs")
