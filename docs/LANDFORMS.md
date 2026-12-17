@@ -21,7 +21,7 @@ For a feature crossing tile boundaries, select all adjoining unchunked terrain m
 |---|---|---|
 | Ridge | Open spline | Continuous crest with broad shoulders and seeded branching spurs. Set Feature Width, Feature Height, Shoulder Width, Branching Spurs and Spur Length. |
 | Mountain Massif | Closed polygon | One connected mountain group with seeded irregular peaks and merging shoulders. The spaces between peak centers form lower saddles. Set Peak Count, Feature Height, Feature Width and Edge Transition. |
-| Valley | Open spline | Broad U-shaped valley floor with raised banks/shoulders. Set Feature Width, Cut / Depression Depth and Shoulder Width. |
+| Valley | Open spline | Broad U-shaped valley floor with raised banks/shoulders. Set Feature Width, Cut / Depression Depth, Valley Bank Lift and Shoulder Width. |
 | Plateau | Closed polygon | Grades terrain toward an absolute plateau elevation, feathering the footprint edge. Set Target Elevation in absolute world studs and Edge Transition; reshape the closed curve to change its footprint. |
 | Cliff / Escarpment | Open spline | Produces a noisy, steep one-sided drop rather than a symmetric trench. Set Lower Side, Feature Width, Cut / Depression Depth, Cliff Face Width and Shoulder Width. |
 | Glacier | Open spline | Builds an elevated ice-field accumulation zone at the head, overdeepens a broad glacial trough/cirque and raises moraine ridges. Set Feature Width, Cut / Depression Depth, Shoulder Width, Ice-field Height and Moraine Height. |
