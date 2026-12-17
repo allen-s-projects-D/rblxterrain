@@ -978,6 +978,15 @@ class RBLX_OT_generate(bpy.types.Operator):
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 
+    def _discard_pending_generation(self):
+        obj = getattr(self, "_pending_generation_object", None)
+        if obj is not None:
+            mesh = obj.data if obj.type == "MESH" else None
+            bpy.data.objects.remove(obj, do_unlink=True)
+            if mesh is not None and mesh.users == 0:
+                bpy.data.meshes.remove(mesh)
+            self._pending_generation_object = None
+
     def _finish_modal(self, context):
         timer = getattr(self, "_generation_timer", None)
         if timer is not None:
@@ -994,6 +1003,7 @@ class RBLX_OT_generate(bpy.types.Operator):
             steps = getattr(self, "_generation_steps", None)
             if steps is not None:
                 steps.close()
+            self._discard_pending_generation()
             self._finish_modal(context)
             self.report({"INFO"}, "Terrain generation cancelled; the previous terrain was left unchanged")
             return {"CANCELLED"}
@@ -1001,10 +1011,11 @@ class RBLX_OT_generate(bpy.types.Operator):
             return {"PASS_THROUGH"}
         try:
             update = next(self._generation_steps)
-        except StopIteration:
+        except StopIteration as completed:
             self._finish_modal(context)
-            return {"FINISHED"}
+            return completed.value if isinstance(completed.value, set) else {"FINISHED"}
         except Exception as exc:
+            self._discard_pending_generation()
             self._finish_modal(context)
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
@@ -1028,9 +1039,12 @@ class RBLX_OT_generate(bpy.types.Operator):
 
     def execute(self, context):
         # Preserve deterministic synchronous execution for scripts, background Blender and tests.
-        for _update in self._generate_steps(context):
-            pass
-        return {"FINISHED"}
+        steps = self._generate_steps(context)
+        while True:
+            try:
+                next(steps)
+            except StopIteration as completed:
+                return completed.value if isinstance(completed.value, set) else {"FINISHED"}
 
     def _generate_steps(self, context):
         s = context.scene.rblx_terrain
@@ -1043,22 +1057,18 @@ class RBLX_OT_generate(bpy.types.Operator):
         estimate = estimate_generation_memory(n, n, numpy_available=numpy_available)
         if estimate["vertices"] > 1100000:
             self.report({"ERROR"}, "Resolution exceeds the safe 1.1-million-vertex mesh budget")
-            return
+            return {"CANCELLED"}
         if estimate["estimated_peak_mb"] > float(s.generation_memory_limit_mb):
             self.report(
                 {"ERROR"},
                 "Estimated peak memory is %.0f MiB, above the %.0f MiB generation limit. Reduce resolution or choose a coarser adaptive strategy."
                 % (estimate["estimated_peak_mb"], s.generation_memory_limit_mb),
             )
-            return
+            return {"CANCELLED"}
         yield {
             "stage": "prepare", "progress": 0.01,
             "message": "Preparing terrain generation (estimated peak %.0f MiB)" % estimate["estimated_peak_mb"],
         }
-        if n*n > 1100000:
-            self.report({"ERROR"}, "Resolution exceeds the safe 1.1-million-vertex mesh budget")
-            return {"CANCELLED"}
-
         # A generated mesh stores its unsculpted base elevations. The difference
         # between current vertex Z and that attribute is the user's persistent edit.
         existing = bpy.data.objects.get(s.output_name)
@@ -1192,21 +1202,10 @@ class RBLX_OT_generate(bpy.types.Operator):
         mesh.update()
         yield {"stage": "attributes", "progress": 0.02, "message": "Created terrain mesh; calculating surface attributes"}
 
-        if existing and existing.type == "MESH":
-            obj = existing
-            chunk_collection = bpy.data.collections.get(existing.name + "_RobloxChunks")
-            if chunk_collection:
-                for chunk in list(chunk_collection.objects):
-                    bpy.data.objects.remove(chunk, do_unlink=True)
-                bpy.data.collections.remove(chunk_collection)
-            old_mesh = obj.data
-            obj.data = mesh
-            if old_mesh.users == 0:
-                bpy.data.meshes.remove(old_mesh)
-        else:
-            obj = bpy.data.objects.new(s.output_name, mesh)
-            context.collection.objects.link(obj)
-        obj.hide_set(False)
+        # Keep the previous terrain and its chunk collection intact until the
+        # generated mesh, fields and custom attributes have all been completed.
+        obj = bpy.data.objects.new(s.output_name + "_GenerationPending", mesh)
+        self._pending_generation_object = obj
         obj.location = (s.origin_x, s.origin_y, 0.0)
         obj.rotation_mode = "XYZ"
         obj.rotation_euler = (0.0, 0.0, 0.0)
@@ -1378,6 +1377,26 @@ class RBLX_OT_generate(bpy.types.Operator):
         stamp_region_bounds(context.scene)
         yield {"stage": "attributes", "progress": 0.94, "message": "Writing terrain attributes and edit-preservation data"}
         obj["rblxterrain_world_region_count"] = len(region_specs)
+
+        if existing and existing.type == "MESH":
+            chunk_collection = bpy.data.collections.get(existing.name + "_RobloxChunks")
+            if chunk_collection:
+                for chunk in list(chunk_collection.objects):
+                    bpy.data.objects.remove(chunk, do_unlink=True)
+                bpy.data.collections.remove(chunk_collection)
+            old_mesh = existing.data
+            existing.data = mesh
+            for key in obj.keys():
+                existing[key] = obj[key]
+            bpy.data.objects.remove(obj, do_unlink=True)
+            obj = existing
+            if old_mesh.users == 0:
+                bpy.data.meshes.remove(old_mesh)
+        else:
+            obj.name = s.output_name
+            context.collection.objects.link(obj)
+        obj.hide_set(False)
+        self._pending_generation_object = None
         bpy.ops.object.select_all(action="DESELECT")
         obj.select_set(True)
         context.view_layer.objects.active = obj
