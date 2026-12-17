@@ -60,6 +60,10 @@ class LayerStackValidationTests(unittest.TestCase):
             validate_layer_stack([mountain, base])
         with self.assertRaisesRegex(ValueError, "cannot be disabled"):
             validate_layer_stack([dict(base, enabled=False), mountain])
+        with self.assertRaisesRegex(ValueError, "full opacity"):
+            validate_layer_stack([dict(base, opacity=0.5), mountain])
+        with self.assertRaisesRegex(ValueError, "cannot be region-masked"):
+            validate_layer_stack([dict(base, mask_mode="INCLUDE"), mountain])
         with self.assertRaisesRegex(ValueError, "Exactly one"):
             validate_layer_stack([base, mountain, layer("BASE_LANDMASS", "Second Base")])
 
