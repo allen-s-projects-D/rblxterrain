@@ -26,6 +26,27 @@ Local region updates require an unchunked World Designer-enabled regular grid. T
 
 Lake basin elevation and biome fields flow through the terrain exporter. Lake water surfaces, islands, rivers, waterfalls and runoff sheets are separate meshes exported with **Export Hydrology Water Package**; see [HYDROLOGY.md](HYDROLOGY.md).
 
+## Procedural Layer Stack
+
+The **Procedural Layer Stack** sidebar section controls the ordered procedural generation pipeline. See [LAYERS.md](LAYERS.md) for the complete workflow and [ARCHITECTURE.md](ARCHITECTURE.md) for implementation details.
+
+| Control | Meaning |
+|---|---|
+| Enabled | Includes or skips the selected layer during terrain generation. Base Landmass is always enabled. |
+| Layer Name | Editable layer label; it does not alter the generator implementation. |
+| Opacity | Strength of the layer result from 0 (skipped) to 1 (full contribution). |
+| Blend Mode | Mix/Add combine the candidate layer's signed elevation change; Maximum applies positive changes, Minimum applies negative changes, and Subtract removes the magnitude of the change. |
+| Use Global Settings | Reuses the existing global terrain settings for this stage. Turn off to show supported per-layer controls. |
+| Region Mask | No Mask, Include Regions or Exclude Regions. The mask uses exact World Designer curve object names and their transition distances. |
+| Move Up / Move Down | Changes procedural evaluation order. The Base Landmass stays at index 0. |
+| Duplicate / Remove | Creates a new independent layer identity or removes a selected non-base layer. |
+| Layer Version Name | Unique name for a saved layer-stack snapshot stored inside the Blender project. |
+| Save / Restore Saved Version | Saves or restores the ordered layer definitions and terrain-generation controls. Run Generate Terrain after restoring. |
+
+The default stack contains Base Landmass, Continental Mountains, Hydraulic Erosion, River Valleys, Great Lake Basin, Regional Elevation Masks, Thermal Erosion and Biome Distribution. The Base Landmass is required. Lake Basin controls the generation of lake basins, water surfaces and islands; Regional Elevation Masks applies non-lake World Designer regions.
+
+Manual sculpt deltas, manual material paint and artist biome overrides remain separate from the procedural layers. They are reapplied or preserved on compatible terrain regeneration. World Designer region changes run the ordered evaluator so stages after region shaping are not skipped.
+
 # Settings reference
 
 ## Dimensions and coordinates
