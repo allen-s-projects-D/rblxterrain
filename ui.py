@@ -446,6 +446,7 @@ _REGION_PROPERTY_ALIASES = {
     "lake_level_offset_studs": ("lake level", "water level", "water surface height"),
     "lake_depth_studs": ("lake depth", "basin depth"),
     "lake_outlet_enabled": ("lake outlet", "generate outlet", "spillway", "downstream connection"),
+    "lake_outlet_mode": ("outlet placement", "automatic outlet", "cursor outlet", "outlet position"),
     "lake_shoreline_inset_studs": ("shoreline inset", "shoreline", "shore", "lake edge"),
     "lake_island_count": ("lake islands", "number of islands", "island count"),
     "lake_island_radius_studs": ("lake island radius", "island size", "island width"),
@@ -474,7 +475,7 @@ def _matching_region_properties(region_settings, query):
         "enabled", "feature_type", "region_profile", "climate_profile", "biome",
         "priority", "elevation_offset_studs", "transition_distance_studs",
         "lake_level_offset_studs", "lake_depth_studs", "lake_outlet_enabled",
-        "lake_shoreline_inset_studs", "lake_island_count",
+        "lake_outlet_mode", "lake_shoreline_inset_studs", "lake_island_count",
         "lake_island_radius_studs", "lake_island_height_studs",
         "feature_elevation_studs", "flatten_strength",
         "noise_amplitude_studs", "noise_frequency",
@@ -560,7 +561,8 @@ def _draw_world_designer(layout, context, query=None, actions=None):
         if region_settings.feature_type == "LAKE":
             properties.extend((
                 "lake_level_offset_studs", "lake_depth_studs",
-                "lake_outlet_enabled", "lake_shoreline_inset_studs",
+                "lake_outlet_enabled", "lake_outlet_mode",
+                "lake_shoreline_inset_studs",
                 "lake_island_count", "lake_island_radius_studs",
                 "lake_island_height_studs", "flatten_strength",
             ))
