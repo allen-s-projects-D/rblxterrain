@@ -93,10 +93,14 @@ try:
     assert region_collection is not None and region in region_collection.objects[:]
     assert "feature_type" in region.rblx_world_region.bl_rna.properties
     assert "lake_depth_studs" in region.rblx_world_region.bl_rna.properties
+    assert "lake_outlet_mode" in region.rblx_world_region.bl_rna.properties
     region_properties = ui_module._matching_region_properties(
         region.rblx_world_region, "lake depth"
     )
     assert "lake_depth_studs" in region_properties
+    assert "lake_outlet_mode" in ui_module._matching_region_properties(
+        region.rblx_world_region, "outlet placement"
+    )
     region.rblx_world_region.region_profile = "SNOWY_MOUNTAINS"
     region.rblx_world_region.climate_profile = "ALPINE"
     region.rblx_world_region.biome = "ALPINE"
@@ -171,6 +175,11 @@ try:
     lake_region.rblx_world_region.feature_type = "LAKE"
     lake_region.rblx_world_region.lake_level_offset_studs = 20.0
     lake_region.rblx_world_region.lake_depth_studs = 30.0
+    lake_region.rblx_world_region.lake_outlet_mode = "CURSOR"
+    lake_region.rblx_world_region.lake_shoreline_inset_studs = 2.0
+    lake_region.rblx_world_region.lake_island_count = 1
+    lake_region.rblx_world_region.lake_island_radius_studs = 3.0
+    lake_region.rblx_world_region.lake_island_height_studs = 5.0
     lake_region.rblx_world_region.flatten_strength = 1.0
     lake_region.rblx_world_region.noise_amplitude_studs = 0.0
     lake_region.rblx_world_region.transition_distance_studs = 8.0
@@ -180,6 +189,16 @@ try:
     assert water_surface is not None and water_surface.type == "MESH"
     assert len(water_surface.data.polygons) >= 2
     assert abs(float(water_surface.data.vertices[0].co.z) - 20.0) < 1e-5
+    assert len(water_surface.data.vertices) == 2 * len(water_surface.data.polygons) - 4
+    lake_islands = bpy.data.objects.get("RBLX_LakeIslands_" + lake_region.name)
+    assert lake_islands is not None and len(lake_islands.data.polygons) > 0
+    lake_edge_counts = {}
+    for polygon_face in water_surface.data.polygons:
+        vertices = list(polygon_face.vertices)
+        for first, second in zip(vertices, vertices[1:] + vertices[:1]):
+            edge = tuple(sorted((first, second)))
+            lake_edge_counts[edge] = lake_edge_counts.get(edge, 0) + 1
+    assert lake_edge_counts and all(count == 2 for count in lake_edge_counts.values())
     obj = bpy.data.objects.get("RBLX_Terrain")
     lake_probe = 16 * 33 + 16
     assert obj.data.attributes.get("RBLX_BiomeOverride").data[lake_probe].value == 9
@@ -190,6 +209,7 @@ try:
     result = bpy.ops.rblx_terrain.delete_world_region()
     assert "FINISHED" in result, result
     assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name) is None
+    assert bpy.data.objects.get("RBLX_LakeIslands_" + lake_region.name) is None
 
     # Export capture must read the same edit field used by regeneration.
     operator_module = importlib.import_module("rblx_terrain_studio.operators")
@@ -348,6 +368,58 @@ try:
     bpy.ops.object.select_all(action="DESELECT")
     source.select_set(True)
     bpy.context.view_layer.objects.active = source
+
+    # Connected hydrology: basin attributes, automatic stream hierarchy,
+    # order-scaled valley carving, closed water meshes and Studio package export.
+    settings.hydrology_channel_threshold_cells = 4.0
+    settings.hydrology_minimum_stream_order = 1
+    settings.hydrology_channel_width_studs = 8.0
+    settings.hydrology_channel_depth_studs = 2.0
+    settings.hydrology_valley_width_studs = 24.0
+    settings.hydrology_valley_depth_studs = 2.0
+    settings.hydrology_waterfall_drop_threshold_studs = 0.5
+    settings.hydrology_create_water_geometry = True
+    result = bpy.ops.rblx_terrain.analyze_watersheds()
+    assert "FINISHED" in result, result
+    assert source.data.attributes.get("RBLX_FlowAccumulation") is not None
+    assert source.data.attributes.get("RBLX_MFDFlowAccumulation") is not None
+    assert source.data.attributes.get("RBLX_StreamOrder") is not None
+    assert source.data.attributes.get("RBLX_WatershedId") is not None
+    result = bpy.ops.rblx_terrain.generate_river_network()
+    assert "FINISHED" in result, result
+    guide_collection = bpy.data.collections.get("RBLX Hydrology Guides")
+    water_collection = bpy.data.collections.get("RBLX Hydrology Water")
+    assert guide_collection is not None and len(guide_collection.objects) > 0
+    assert water_collection is not None and len(water_collection.objects) > 0
+    assert all(
+        obj.get("rblxterrain_water_volume", False)
+        for obj in water_collection.objects
+        if obj.type == "MESH"
+    )
+    assert source.get("rblxterrain_river_network_revision", 0) >= 1
+    with tempfile.TemporaryDirectory() as water_export_directory:
+        result = bpy.ops.rblx_terrain.export_hydrology_package(
+            directory=water_export_directory
+        )
+        assert "FINISHED" in result, result
+        water_manifest_path = Path(water_export_directory) / "MeshPackage.json"
+        assert water_manifest_path.is_file()
+        with open(water_manifest_path, encoding="utf-8") as stream:
+            water_package = json.load(stream)
+        assert water_package["format"] == "RBLX Terrain Studio Mesh Chunk Package"
+        assert water_package["format_version"] == 2
+        assert water_package["lod"]["enabled"] is False
+        assert water_package["collision"]["enabled"] is False
+        assert water_package["chunk_count"] == len(water_package["chunks"])
+        assert water_package["chunks"]
+        for chunk in water_package["chunks"]:
+            assert chunk["water"]["is_water"] is True
+            mesh_file = Path(water_export_directory) / chunk["lods"]["0"]["file"]
+            assert mesh_file.is_file()
+            assert mesh_file.stat().st_size < 2_000_000
+    result = bpy.ops.rblx_terrain.shape_coastal_systems()
+    assert "FINISHED" in result, result
+    assert source.get("rblxterrain_coastal_shaping_revision", 0) >= 1
 
     # Capture edits after chunking; adjacent chunk borders are merged by global sample index.
     source = bpy.data.objects.get("RBLX_Terrain")
