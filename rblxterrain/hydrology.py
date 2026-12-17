@@ -556,7 +556,7 @@ def analyze_watersheds(grid):
             indegree[target] -= 1
             if indegree[target] == 0:
                 heapq.heappush(ready, target)
-    if len(order) != count:
+    if processed != count:
         raise RuntimeError("Watershed D8 receiver graph contains a cycle")
 
     outlet_for = [-1] * count
