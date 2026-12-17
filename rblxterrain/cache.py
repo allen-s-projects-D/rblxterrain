@@ -3,6 +3,7 @@
 from collections import OrderedDict
 import hashlib
 import pickle
+import sys
 
 _MAX_CACHE_BYTES = 48 * 1024 * 1024
 _MAX_CACHE_ENTRIES = 3
@@ -44,10 +45,32 @@ def get_cached(namespace, grid):
     return pickle.loads(entry)
 
 
+def _estimated_object_bytes(value):
+    """Conservatively estimate a nested numeric result without serializing it."""
+    seen = set()
+    pending = [value]
+    total = 0
+    while pending:
+        item = pending.pop()
+        identity = id(item)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        total += sys.getsizeof(item)
+        if isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, (tuple, list, set, frozenset)):
+            pending.extend(item)
+    return total
+
+
 def store_cached(namespace, grid, value):
     """Store a detached result subject to a strict process-wide byte budget."""
     global _CACHE_BYTES
     key = (str(namespace), grid_digest(grid))
+    if _estimated_object_bytes(value) > _MAX_CACHE_BYTES:
+        return False
     payload = pickle.dumps(value, protocol=4)
     if len(payload) > _MAX_CACHE_BYTES:
         return False
