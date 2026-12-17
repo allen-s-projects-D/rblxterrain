@@ -75,7 +75,10 @@ class LandformGeneratorTests(unittest.TestCase):
             "transition_studs": 80.0,
         }, grid=grid)
         self.assertAlmostEqual(delta[40][40], 60.0)
-        self.assertEqual(delta[40][20], 0.0)
+        self.assertGreater(delta[40][20], 0.0)
+        self.assertLess(delta[40][20], 60.0)
+        self.assertGreater(delta[40][15], 0.0)
+        self.assertLess(delta[40][15], delta[40][20])
         self.assertGreater(delta[40][25], 0.0)
 
     def test_cliff_creates_a_one_sided_escarpment(self):
