@@ -154,6 +154,44 @@ class PackageAuditTests(unittest.TestCase):
             self.assertEqual(audit["status"], "PARTIAL")
             self.assertEqual(audit["intentionally_unselected_tile_names"], ["Tile_R000_C001"])
 
+    def test_audit_reports_tile_position_mismatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = self._export(directory)
+            manifest["tiles"][0]["origin_x_studs"] += 4.0
+            audit = audit_export_package(directory, manifest)
+            self.assertFalse(audit["valid"])
+            self.assertTrue(any("origin_x_studs" in item for item in audit["errors"]))
+
+    def test_mesh_package_audit_accepts_legacy_version_one_render_payload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            legacy_bytes = encode_mesh_binary(
+                [(0, 0, 0), (1, 0, 0), (0, 0, 1)],
+                [(0, 1, 2)],
+                [(255, 255, 255)] * 3,
+            )
+            with open(os.path.join(directory, "Legacy.meshbin"), "wb") as stream:
+                stream.write(legacy_bytes)
+            package = {
+                "format": "RBLX Terrain Studio Mesh Chunk Package",
+                "format_version": 2,
+                "collision": {"enabled": False},
+                "chunks": [{
+                    "id": 0,
+                    "lods": {
+                        "0": {
+                            "file": "Legacy.meshbin",
+                            "vertex_count": 3,
+                            "triangle_count": 1,
+                        }
+                    },
+                }],
+            }
+            with open(os.path.join(directory, "MeshPackage.json"), "w", encoding="utf-8") as stream:
+                json.dump(package, stream)
+            audit = audit_mesh_chunk_package(directory)
+            self.assertTrue(audit["valid"], audit["errors"])
+            self.assertEqual(audit["mesh_payload_bytes"], len(legacy_bytes))
+
     def test_mesh_and_collision_package_audit_accepts_native_binary_versions(self):
         with tempfile.TemporaryDirectory() as directory:
             lod_bytes = encode_mesh_binary(

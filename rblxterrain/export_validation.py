@@ -804,6 +804,40 @@ def write_export_artifacts(output_dir, manifest, audit, estimate,
         mesh_package_relative = "MeshChunks/MeshPackage.json"
     elif os.path.isfile(os.path.join(root, "MeshPackage.json")):
         mesh_package_relative = "MeshPackage.json"
+    import_order = []
+    orientation_files = [
+        "OrientationTest/Height_L_Test.png",
+        "OrientationTest/Colormap_L_Test.png",
+    ]
+    if all(os.path.isfile(os.path.join(root, value)) for value in orientation_files):
+        import_order.append({
+            "step": len(import_order) + 1,
+            "action": "Validate orientation",
+            "files": orientation_files,
+            "note": "Import the L fixture once before production tiles and confirm its southwest orientation.",
+        })
+    import_order.append({
+        "step": len(import_order) + 1,
+        "action": "Write native voxel terrain",
+        "tiles": handoff_tiles,
+        "note": "Select the six matching files listed for each tile in the RBLX Terrain Studio companion.",
+    })
+    if any(tile.get("instances_manifest") for tile in handoff_tiles):
+        import_order.append({
+            "step": len(import_order) + 1,
+            "action": "Place environment instances",
+            "asset_catalog": manifest.get("environment_asset_catalog"),
+            "asset_folder": manifest.get("environment_asset_folder"),
+            "tiles": [
+                {
+                    "name": tile["name"],
+                    "manifest": tile["instances_manifest"],
+                    "instance_count": tile.get("environment_instance_count", 0),
+                }
+                for tile in handoff_tiles if tile.get("instances_manifest")
+            ],
+            "note": "Select each listed Instances.json and provide the referenced templates under ServerStorage/RBLXTerrainAssets.",
+        })
     handoff = {
         "format": "RBLX Terrain Studio Handoff",
         "format_version": 1,
@@ -814,30 +848,7 @@ def write_export_artifacts(output_dir, manifest, audit, estimate,
         "expected_tile_count": manifest.get("expected_tile_count", len(tiles)),
         "exported_tile_count": len(tiles),
         "missing_tile_names": audit.get("missing_tile_names", []),
-        "import_order": [
-            {
-                "step": 1,
-                "action": "Validate orientation",
-                "files": [
-                    "OrientationTest/Height_L_Test.png",
-                    "OrientationTest/Colormap_L_Test.png",
-                ],
-                "note": "Import the L fixture once before production tiles and confirm its southwest orientation.",
-            },
-            {
-                "step": 2,
-                "action": "Write native voxel terrain",
-                "tiles": handoff_tiles,
-                "note": "Select the six matching files listed for each tile in the RBLX Terrain Studio companion.",
-            },
-            {
-                "step": 3,
-                "action": "Place environment instances",
-                "asset_catalog": manifest.get("environment_asset_catalog"),
-                "asset_folder": manifest.get("environment_asset_folder"),
-                "note": "For each tile with an instances_manifest, select that Instances.json and provide the referenced templates under ServerStorage/RBLXTerrainAssets.",
-            },
-        ],
+        "import_order": import_order,
         "mesh_package": mesh_package_relative,
         "mesh_package_note": (
             "Select the mesh MeshPackage.json, every referenced .meshbin file and every referenced .rgba texture sidecar."
