@@ -15,7 +15,7 @@ from bpy.props import (
     StringProperty,
 )
 
-from .layers import DEFAULT_LAYER_STACK, LAYER_TYPES
+from .rblxterrain.layers import DEFAULT_LAYER_STACK, LAYER_TYPES
 
 
 _KIND_ITEMS = tuple(
