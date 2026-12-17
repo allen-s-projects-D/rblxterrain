@@ -376,8 +376,7 @@ def _generate_seed_dispersal_candidates(
                 height_grid, world_x, world_z, origin_x, origin_z,
                 sample_width, sample_depth, vertical_range,
             )
-            gradient = math.sqrt((normal[0] / normal[1]) ** 2 + (normal[2] / normal[1]) ** 2)
-            normalized_slope = math.atan(gradient) / (math.pi * 0.5)
+            normalized_slope = max(0.0, min(1.0, float(slope)))
             suitability = _suitability("tree", biome_id, normalized_slope)
             if suitability < 0.16:
                 continue
@@ -816,8 +815,11 @@ def build_environment_manifest(
                     continue
                 normal = _normal_at(height_grid, world_x, world_z, origin_x, origin_z,
                                     sample_width, sample_depth, vertical_range)
-                gradient = math.sqrt((normal[0] / normal[1]) ** 2 + (normal[2] / normal[1]) ** 2)
-                slope = math.atan(gradient) / (math.pi * 0.5)
+                slope = _sample_grid(
+                    slope_grid, world_x, world_z, origin_x, origin_z,
+                    sample_width, sample_depth,
+                )
+                slope = max(0.0, min(1.0, float(slope)))
                 suitability = _suitability(category, biome_id, slope)
                 if suitability <= 0:
                     continue

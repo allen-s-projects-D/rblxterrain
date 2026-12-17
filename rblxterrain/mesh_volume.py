@@ -446,6 +446,7 @@ def _close_partition_boundary(field):
         field[:, -1, :] = np.minimum(field[:, -1, :], epsilon)
         field[:, :, 0] = np.minimum(field[:, :, 0], epsilon)
         field[:, :, -1] = np.minimum(field[:, :, -1], epsilon)
+        field[field == 0.0] = epsilon
         return field
     for iz in range(nz):
         for ix in range(nx):
@@ -458,6 +459,11 @@ def _close_partition_boundary(field):
         for iz in range(nz):
             field[iy][iz][0] = min(float(field[iy][iz][0]), epsilon)
             field[iy][iz][nx - 1] = min(float(field[iy][iz][nx - 1]), epsilon)
+    for iy in range(ny):
+        for iz in range(nz):
+            for ix in range(nx):
+                if float(field[iy][iz][ix]) == 0.0:
+                    field[iy][iz][ix] = epsilon
     return field
 
 

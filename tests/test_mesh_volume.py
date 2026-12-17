@@ -72,7 +72,7 @@ class MeshVolumeTests(unittest.TestCase):
             32.0, 32.0, (0.0, 0.0, 0.0),
             bottom_depth_studs=16.0, voxel_size_studs=4.0,
             overhangs=[{
-                "origin": [-12.0, -2.0, 0.0],
+                "origin": [-12.0, 4.0, 0.0],
                 "direction": [-1.0, 0.0],
                 "length": 16.0,
                 "half_width": 4.0,
