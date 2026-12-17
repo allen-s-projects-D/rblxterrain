@@ -16,13 +16,17 @@ from .rblxterrain.engine import (
 from .rblxterrain.hydrology import iter_river_carving
 from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
+from .rblxterrain.export_validation import (
+    plan_export_tiles, estimate_export_size, audit_export_package,
+    write_export_artifacts, validate_roblox_material_compatibility,
+)
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
 from .rblxterrain.mesh_export import (
     grid_lod_indices, write_mesh_binary, write_texture_rgba,
     MAX_MESH_PACKAGE_BYTES, MAX_MESH_PACKAGE_TEXTURE_BYTES,
     validate_mesh_package_budgets,
 )
-from .rblxterrain.mesh_volume import build_collision_volume, rasterize_displaced_heightfield
+from .rblxterrain.mesh_volume import build_collision_volume, rasterize_displaced_heightfield, MAX_VOLUME_GRID_POINTS
 from .rblxterrain.pbr import bake_pbr_texture_maps
 from .rblxterrain.caves import build_geology_features, clip_manual_cave_features
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MAX_MESH_CHUNKS
@@ -34,7 +38,7 @@ from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid, resa
 from .rblxterrain.materials import load_palette, classify_material_name, palette_color_linear, paint_color_grid_to_material_names
 from .rblxterrain.biomes import build_biome_fields, paint_colors_from_material_grid, BIOME_IDS
 from .rblxterrain.regions import apply_region_layers, combine_biome_overrides
-from .world_designer import collect_world_region_specs, stamp_region_bounds
+from .world_designer import collect_world_region_specs, collect_world_export_specs, stamp_region_bounds
 
 _PAINT_ITEM_CACHE = []
 
@@ -115,6 +119,32 @@ def _paint_material_enum_items(settings, context):
         ]
     return _PAINT_ITEM_CACHE
 
+
+
+def _update_export_preview_tile(self, context):
+    if context is None:
+        return
+    obj = bpy.data.objects.get("RBLX_ExportPreview_" + str(self.tile_name))
+    if obj is not None:
+        obj.hide_set(False)
+        obj.color = (0.15, 0.65, 0.95, 1.0) if self.include else (0.32, 0.32, 0.32, 1.0)
+
+
+class RBLX_PG_ExportTile(bpy.types.PropertyGroup):
+    tile_name: StringProperty(name="Tile")
+    row: IntProperty(name="Row", default=0)
+    column: IntProperty(name="Column", default=0)
+    width_studs: IntProperty(name="Width (studs)", default=0)
+    depth_studs: IntProperty(name="Depth (studs)", default=0)
+    origin_x_studs: FloatProperty(name="Origin X", default=0.0)
+    origin_z_studs: FloatProperty(name="Origin Z", default=0.0)
+    include: BoolProperty(
+        name="Include",
+        description="Include this tile in the next Roblox export",
+        default=True,
+        update=_update_export_preview_tile,
+    )
+
 class RBLXTerrainSettings(bpy.types.PropertyGroup):
     layers: CollectionProperty(
         name="Procedural Layers",
@@ -138,6 +168,17 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     tile_size_studs: IntProperty(name="Maximum Export Tile (studs)", default=8192, min=8, max=16384)
     palette_file: StringProperty(name="Material Palette JSON", subtype="FILE_PATH", default="")
     package_directory: StringProperty(name="Roblox Package Directory", subtype="DIR_PATH", default="//RBLX_Terrain_Package")
+    export_tiles: CollectionProperty(name="Export Tile Selection", type=RBLX_PG_ExportTile)
+    export_preview_ready: BoolProperty(name="Export Preview Ready", default=False)
+    export_preview_signature: StringProperty(name="Export Preview Signature", default="")
+    export_include_caves: BoolProperty(
+        name="Include Caves & Overhangs", default=True,
+        description="Include generated cave networks, chambers and cliff shelves in terrain tile geology sidecars",
+    )
+    export_include_water: BoolProperty(
+        name="Include Water & Waterfalls", default=True,
+        description="Bundle generated rivers, lakes, waterfalls, runoff surfaces and lake islands in this export",
+    )
     pad_width_studs: FloatProperty(name="Building Pad Width", default=128, min=8, max=4096)
     pad_depth_studs: FloatProperty(name="Building Pad Depth", default=128, min=8, max=4096)
     pad_falloff_studs: FloatProperty(name="Pad Transition", default=24, min=0, max=1024)
@@ -1656,6 +1697,205 @@ class RBLX_OT_add_manual_cave_chamber(bpy.types.Operator):
         return {"FINISHED"}
 
 
+
+
+def _roblox_export_preview_signature(settings):
+    payload = {
+        "width": float(settings.width),
+        "depth": float(settings.depth),
+        "origin_x": float(settings.origin_x),
+        "origin_z": float(settings.origin_y),
+        "tile_size_studs": int(settings.tile_size_studs),
+        "environment_enabled": bool(settings.environment_enabled),
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _clear_roblox_export_preview(scene):
+    collection = bpy.data.collections.get("RBLX Roblox Export Preview")
+    if collection is None:
+        return
+    for obj in list(collection.objects):
+        mesh = obj.data if obj.type == "MESH" else None
+        bpy.data.objects.remove(obj, do_unlink=True)
+        if mesh is not None and mesh.users == 0:
+            bpy.data.meshes.remove(mesh)
+    bpy.data.collections.remove(collection, do_unlink=True)
+
+
+class RBLX_OT_preview_roblox_export(bpy.types.Operator):
+    bl_idname = "rblx_terrain.preview_roblox_export"
+    bl_label = "Preview Roblox World Export"
+    bl_description = "Build a complete tile-grid preview, selectable tile list and export size/memory estimates"
+    bl_options = {"REGISTER"}
+
+    def execute(self, context):
+        settings = context.scene.rblx_terrain
+        try:
+            cfg = _config(settings)
+            plan = plan_export_tiles(
+                cfg.width, cfg.depth, cfg.origin_x, cfg.origin_y,
+                settings.tile_size_studs, settings.environment_enabled,
+            )
+            previous = {
+                item.tile_name: bool(item.include) for item in settings.export_tiles
+            } if settings.export_preview_ready else {}
+            while len(settings.export_tiles):
+                settings.export_tiles.remove(len(settings.export_tiles) - 1)
+
+            _clear_roblox_export_preview(context.scene)
+            collection = bpy.data.collections.new("RBLX Roblox Export Preview")
+            context.scene.collection.children.link(collection)
+            preview_z = float(settings.sea_level_y + settings.height + 4.0)
+            for tile in plan["tiles"]:
+                item = settings.export_tiles.add()
+                item.tile_name = tile["name"]
+                item.row = tile["row"]
+                item.column = tile["column"]
+                item.width_studs = int(tile["width_studs"])
+                item.depth_studs = int(tile["depth_studs"])
+                item.origin_x_studs = float(tile["origin_x_studs"])
+                item.origin_z_studs = float(tile["origin_z_studs"])
+                item.include = previous.get(tile["name"], True)
+
+                x0 = float(tile["min_x_studs"])
+                z0 = float(tile["min_z_studs"])
+                x1 = x0 + float(tile["width_studs"])
+                z1 = z0 + float(tile["depth_studs"])
+                mesh = bpy.data.meshes.new("RBLXExportPreview_%s" % tile["name"])
+                mesh.from_pydata(
+                    [
+                        (x0, z0, preview_z), (x1, z0, preview_z),
+                        (x1, z1, preview_z), (x0, z1, preview_z),
+                    ],
+                    [(0, 1), (1, 2), (2, 3), (3, 0)],
+                    [],
+                )
+                mesh.update()
+                obj = bpy.data.objects.new("RBLX_ExportPreview_" + tile["name"], mesh)
+                collection.objects.link(obj)
+                obj.display_type = "WIRE"
+                obj.show_in_front = True
+                obj.hide_render = True
+                obj["rblxterrain_export_preview_tile"] = tile["name"]
+                obj.color = (0.15, 0.65, 0.95, 1.0) if item.include else (0.32, 0.32, 0.32, 1.0)
+                obj.hide_set(False)
+
+            settings.export_preview_ready = True
+            settings.export_preview_signature = _roblox_export_preview_signature(settings)
+            try:
+                import numpy  # noqa: F401
+                numpy_available = True
+            except ImportError:
+                numpy_available = False
+            estimate = estimate_export_size(
+                plan, numpy_available=numpy_available,
+                include_environment=settings.environment_enabled,
+                include_caves=settings.export_include_caves,
+                include_water=settings.export_include_water,
+            )
+            self.report(
+                {"INFO"},
+                "Previewed %d tiles (%d × %d grid); raster/sidecar estimate %.1f MiB, peak active-tile memory %.1f MiB"
+                % (
+                    plan["expected_tile_count"], plan["columns"], plan["rows"],
+                    estimate["estimated_package_mib"], estimate["estimated_peak_working_mib"],
+                ),
+            )
+            return {"FINISHED"}
+        except (OSError, ValueError, MemoryError, RuntimeError) as exc:
+            self.report({"ERROR"}, "Roblox export preview failed: %s" % exc)
+            return {"CANCELLED"}
+
+
+class RBLX_OT_set_export_tile_selection(bpy.types.Operator):
+    bl_idname = "rblx_terrain.set_export_tile_selection"
+    bl_label = "Change Export Tile Selection"
+    bl_description = "Select, deselect or invert the tile checkboxes in the Roblox export preview"
+    bl_options = {"INTERNAL"}
+
+    action: EnumProperty(
+        name="Selection",
+        items=[
+            ("ALL", "All", "Include every preview tile"),
+            ("NONE", "None", "Exclude every preview tile"),
+            ("INVERT", "Invert", "Invert every tile checkbox"),
+        ],
+        default="ALL",
+    )
+
+    def execute(self, context):
+        settings = context.scene.rblx_terrain
+        if not settings.export_preview_ready or not len(settings.export_tiles):
+            self.report({"WARNING"}, "Create a Roblox export preview first")
+            return {"CANCELLED"}
+        for item in settings.export_tiles:
+            if self.action == "ALL":
+                item.include = True
+            elif self.action == "NONE":
+                item.include = False
+            else:
+                item.include = not item.include
+        selected = sum(1 for item in settings.export_tiles if item.include)
+        self.report({"INFO"}, "Selected %d of %d export tiles" % (selected, len(settings.export_tiles)))
+        return {"FINISHED"}
+
+
+class RBLX_OT_validate_export_package(bpy.types.Operator):
+    bl_idname = "rblx_terrain.validate_export_package"
+    bl_label = "Validate Existing Export Package"
+    bl_description = "Find missing or mismatched terrain files and invalid water mesh binaries in the configured package"
+    bl_options = {"REGISTER"}
+
+    def execute(self, context):
+        settings = context.scene.rblx_terrain
+        directory = bpy.path.abspath(settings.package_directory)
+        try:
+            package_path = os.path.join(directory, "package.json")
+            with open(package_path, "r", encoding="utf-8") as stream:
+                manifest = json.load(stream)
+            audit = audit_export_package(directory, manifest)
+            estimate = manifest.get("export_estimate") or {
+                "estimated_package_mib": 0.0,
+                "estimated_peak_working_mib": 0.0,
+            }
+            region_settings = manifest.get("region_export_settings", [])
+            artifacts = write_export_artifacts(
+                directory, manifest, audit, estimate,
+                region_specs=region_settings,
+                water_manifest_path=manifest.get("hydrology_package"),
+            )
+            manifest.update(artifacts)
+            with open(package_path, "w", encoding="utf-8") as stream:
+                json.dump(manifest, stream, indent=2, allow_nan=False)
+                stream.write("\n")
+            print("RBLX Terrain package validation:", json.dumps(audit, indent=2))
+            if not audit["valid"]:
+                self.report(
+                    {"ERROR"},
+                    "Package validation found %d error(s); see ExportReport.json and the console"
+                    % len(audit["errors"]),
+                )
+                return {"CANCELLED"}
+            if audit["warnings"]:
+                self.report(
+                    {"WARNING"},
+                    "Package is %s with %d warning(s); see ExportReport.json"
+                    % (audit["status"], len(audit["warnings"])),
+                )
+            else:
+                self.report(
+                    {"INFO"},
+                    "Package passed: %d terrain tile(s), %d file(s) checked"
+                    % (audit["exported_tile_count"], audit["checked_file_count"]),
+                )
+            return {"FINISHED"}
+        except (OSError, ValueError, TypeError, RuntimeError) as exc:
+            self.report({"ERROR"}, "Roblox package validation failed: %s" % exc)
+            return {"CANCELLED"}
+
+
 class RBLX_OT_export_roblox_package(bpy.types.Operator):
     bl_idname = "rblx_terrain.export_roblox_package"
     bl_label = "Export Roblox Terrain Package"
@@ -1740,6 +1980,29 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     source, samples_x, samples_z
                 )
 
+            material_compatibility = validate_roblox_material_compatibility(palette)
+            if not material_compatibility["valid"]:
+                raise ValueError(
+                    "Roblox material compatibility failed: "
+                    + "; ".join(material_compatibility["errors"])
+                )
+            for warning in material_compatibility["warnings"]:
+                self.report({"WARNING"}, warning)
+
+            region_specs = collect_world_export_specs(context.scene)
+            selected_tile_names = None
+            if s.export_preview_ready and len(s.export_tiles):
+                current_signature = _roblox_export_preview_signature(s)
+                if current_signature != s.export_preview_signature:
+                    raise ValueError(
+                        "World dimensions, tile size or environment setting changed after preview; rebuild the Roblox export preview."
+                    )
+                selected_tile_names = [
+                    item.tile_name for item in s.export_tiles if item.include
+                ]
+                if not selected_tile_names:
+                    raise ValueError("Select at least one tile in the Roblox export preview")
+
             wm.progress_begin(0.0, 1.0)
             try:
                 def update_progress(value, message):
@@ -1758,6 +2021,9 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     cave_radius_studs=s.cave_radius_studs,
                     manual_cave_segments=manual_cave_segments,
                     manual_cave_chambers=manual_cave_chambers,
+                    include_caves=s.export_include_caves,
+                    selected_tile_names=selected_tile_names,
+                    region_specs=region_specs,
                     overhang_density=s.overhang_density,
                     overhang_length_studs=s.overhang_length_studs,
                     topsoil_depth_studs=s.topsoil_depth_studs,
@@ -1793,10 +2059,92 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                         if s.environment_asset_keys.strip() else None
                     ),
                 )
+
+                water_result = None
+                if s.export_include_water:
+                    from .hydrology_ops import export_hydrology_package
+                    water_result = export_hydrology_package(
+                        context.scene,
+                        os.path.join(bpy.path.abspath(self.directory), "Hydrology"),
+                        region_specs=region_specs,
+                        fail_if_empty=False,
+                    )
+                output_directory = bpy.path.abspath(self.directory)
+                water_manifest_path = None
+                if water_result is not None:
+                    water_manifest_path = os.path.relpath(
+                        water_result["manifest_path"], output_directory
+                    ).replace("\\", "/")
+                    manifest["hydrology_package"] = water_manifest_path
+                    manifest["water_chunk_count"] = water_result["chunk_count"]
+                    manifest["water_feature_kinds"] = water_result["feature_kinds"]
+                    estimate = manifest.get("export_estimate", {})
+                    estimate["water_mesh_bytes"] = water_result["mesh_payload_bytes"]
+                    estimate["estimated_package_bytes"] = (
+                        int(estimate.get("estimated_package_bytes", 0))
+                        + int(water_result["mesh_payload_bytes"])
+                    )
+                    estimate["estimated_package_mib"] = (
+                        estimate["estimated_package_bytes"] / (1024.0 * 1024.0)
+                    )
+                    estimate["water_geometry"] = "%d mesh chunks; %d binary bytes" % (
+                        water_result["chunk_count"], water_result["mesh_payload_bytes"]
+                    )
+                    manifest["export_estimate"] = estimate
+
+                audit = audit_export_package(output_directory, manifest)
+                artifact_paths = write_export_artifacts(
+                    output_directory, manifest, audit,
+                    manifest.get("export_estimate", {}),
+                    region_specs=region_specs,
+                    water_manifest_path=water_manifest_path,
+                )
+                manifest.update(artifact_paths)
+                package_manifest_path = os.path.join(output_directory, "package.json")
+                with open(package_manifest_path, "w", encoding="utf-8") as stream:
+                    json.dump(manifest, stream, indent=2, allow_nan=False)
+                    stream.write("\n")
+                readme_path = os.path.join(output_directory, "IMPORT_README.txt")
+                with open(readme_path, "a", encoding="utf-8") as stream:
+                    stream.write(
+                        "\nStudio handoff: StudioHandoff.json\n"
+                        "Integrity and size report: ExportReport.json (also ExportReport.txt)\n"
+                        + (
+                            "Water, waterfalls, lake islands and runoff: "
+                            "Hydrology/MeshPackage.json plus its referenced Water_*.meshbin files.\n"
+                            if water_manifest_path else ""
+                        )
+                        + (
+                            "A separate MeshChunks/MeshPackage.json is also listed in StudioHandoff.json when present.\n"
+                            if os.path.isfile(os.path.join(output_directory, "MeshChunks", "MeshPackage.json")) else ""
+                        )
+                        + (
+                            "This is a partial tile export. Missing tile names are recorded in StudioHandoff.json.\n"
+                            if manifest.get("partial_export") else ""
+                        )
+                    )
                 s.package_directory = self.directory
-                self.report({"INFO"}, "Exported %s Roblox terrain tiles to %s" % (
-                    manifest["tile_count"], bpy.path.abspath(self.directory)
-                ))
+                if not audit["valid"]:
+                    raise ValueError(
+                        "Export was written but validation found %d error(s); inspect ExportReport.json"
+                        % len(audit["errors"])
+                    )
+                if manifest.get("partial_export"):
+                    self.report(
+                        {"WARNING"},
+                        "Exported %d/%d world tiles; package is intentionally partial. See StudioHandoff.json."
+                        % (manifest["tile_count"], manifest["expected_tile_count"]),
+                    )
+                else:
+                    self.report(
+                        {"INFO"},
+                        "Exported %d terrain tiles and %d water chunk(s); validation %s. See StudioHandoff.json."
+                        % (
+                            manifest["tile_count"],
+                            manifest.get("water_chunk_count", 0),
+                            audit["status"],
+                        ),
+                    )
                 return {"FINISHED"}
             finally:
                 wm.progress_end()
@@ -2452,6 +2800,9 @@ class RBLX_OT_preflight(bpy.types.Operator):
         errors, warnings = [], []
         try:
             palette = _palette_for_settings(context.scene.rblx_terrain)
+            material_compatibility = validate_roblox_material_compatibility(palette)
+            errors.extend(material_compatibility["errors"])
+            warnings.extend(material_compatibility["warnings"])
             known_names = {entry["name"] for entry in palette["materials"]}
         except (OSError, ValueError) as exc:
             self.report({"ERROR"}, "Invalid Roblox material palette: %s" % exc)
@@ -2466,6 +2817,39 @@ class RBLX_OT_preflight(bpy.types.Operator):
             unknown_slots = [material.name for material in obj.data.materials if material.name not in known_names]
             if unknown_slots:
                 errors.append("%s: unknown Roblox material palette names: %s" % (obj.name, ", ".join(unknown_slots)))
+            if context.scene.rblx_terrain.mesh_collision_enabled:
+                samples_x = int(obj.get("rblxterrain_chunk_samples_x", 0))
+                samples_z = int(obj.get("rblxterrain_chunk_samples_z", 0))
+                if samples_x >= 2 and samples_z >= 2:
+                    width_studs = float(obj.get("rblxterrain_chunk_width_studs", obj.dimensions.x))
+                    depth_studs = float(obj.get("rblxterrain_chunk_depth_studs", obj.dimensions.y))
+                    sample_x = width_studs / float(samples_x - 1)
+                    sample_z = depth_studs / float(samples_z - 1)
+                    voxel_size = min(
+                        128.0,
+                        max(float(context.scene.rblx_terrain.mesh_collision_voxel_size), sample_x, sample_z),
+                    )
+                    bottom_depth = float(context.scene.rblx_terrain.mesh_collision_bottom_depth)
+                    vertical_span = max(1.0, float(obj.dimensions.z)) + bottom_depth
+                    grid_x = max(3, int(math.ceil(width_studs / voxel_size)) + 3)
+                    grid_z = max(3, int(math.ceil(depth_studs / voxel_size)) + 3)
+                    grid_y = max(3, int(math.ceil(vertical_span / voxel_size)) + 3)
+                    volume_points = grid_x * grid_z * grid_y
+                    if volume_points > MAX_VOLUME_GRID_POINTS:
+                        errors.append(
+                            "%s: estimated collision field has %d points; the per-chunk limit is %d. Increase collision voxel size or reduce bottom depth."
+                            % (obj.name, volume_points, MAX_VOLUME_GRID_POINTS)
+                        )
+                    elif volume_points > MAX_VOLUME_GRID_POINTS * 0.8:
+                        warnings.append(
+                            "%s: estimated collision field uses %d/%d permitted points; consider a coarser collision voxel size."
+                            % (obj.name, volume_points, MAX_VOLUME_GRID_POINTS)
+                        )
+                else:
+                    warnings.append(
+                        "%s: no regular chunk sample metadata; collision volume is validated during mesh-package export."
+                        % obj.name
+                    )
             if not obj.data.materials:
                 warnings.append("%s: no Blender material slots; RBLX_MaterialPaint is used for colormap export" % obj.name)
             if abs(float(obj.dimensions.x) / 4.0 - round(float(obj.dimensions.x) / 4.0)) > 1e-4 or abs(float(obj.dimensions.y) / 4.0 - round(float(obj.dimensions.y) / 4.0)) > 1e-4:
@@ -2510,4 +2894,4 @@ class RBLX_OT_preflight(bpy.types.Operator):
 from .preview_ops import CLASSES as PREVIEW_CLASSES
 from .shaping_ops import CLASSES as SHAPING_CLASSES
 
-CLASSES = (RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_estimate_generation, RBLX_OT_export_heightmap, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight, RBLX_OT_add_manual_cave_graph, RBLX_OT_add_manual_cave_chamber, RBLX_OT_paint_biome_transition) + PREVIEW_CLASSES + SHAPING_CLASSES
+CLASSES = (RBLX_PG_ExportTile, RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_estimate_generation, RBLX_OT_export_heightmap, RBLX_OT_preview_roblox_export, RBLX_OT_set_export_tile_selection, RBLX_OT_validate_export_package, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight, RBLX_OT_add_manual_cave_graph, RBLX_OT_add_manual_cave_chamber, RBLX_OT_paint_biome_transition) + PREVIEW_CLASSES + SHAPING_CLASSES

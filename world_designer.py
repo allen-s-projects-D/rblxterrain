@@ -155,6 +155,21 @@ class RBLX_PG_WorldRegion(bpy.types.PropertyGroup):
         name="Noise Seed Offset", description="Stable per-region variation independent of tile partition",
         default=0, min=-1000000, max=1000000,
     )
+    export_caves: BoolProperty(
+        name="Export Caves & Overhangs",
+        description="Include generated caves, chambers and cliff shelves in overlapping export tiles",
+        default=True,
+    )
+    export_environment: BoolProperty(
+        name="Export Environment",
+        description="Include environmental instance manifests in overlapping export tiles",
+        default=True,
+    )
+    export_water: BoolProperty(
+        name="Export Water Features",
+        description="Include water and waterfall geometry associated with this region",
+        default=True,
+    )
 
 
 def _curve_world_polygon(obj):
@@ -601,6 +616,28 @@ def collect_world_region_specs(scene):
             "seed_offset": settings.seed_offset,
         })
     specs.sort(key=lambda item: (item["priority"], item["name"].casefold()))
+    return specs
+
+
+
+def collect_world_export_specs(scene):
+    """Collect export-only region policies without changing terrain generation signatures."""
+    specs = collect_world_region_specs(scene)
+    objects = {
+        obj.name: obj for obj in scene.objects
+        if obj.type == "CURVE"
+        and getattr(obj, "rblx_world_region", None)
+        and obj.rblx_world_region.is_region
+        and obj.rblx_world_region.enabled
+    }
+    for spec in specs:
+        obj = objects.get(spec["name"])
+        if obj is None:
+            continue
+        settings = obj.rblx_world_region
+        spec["export_caves"] = bool(settings.export_caves)
+        spec["export_environment"] = bool(settings.export_environment)
+        spec["export_water"] = bool(settings.export_water)
     return specs
 
 

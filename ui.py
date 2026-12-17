@@ -316,15 +316,20 @@ _SECTIONS = (
             "mesh_lod_hysteresis", "mesh_collision_enabled",
             "mesh_collision_voxel_size", "mesh_collision_bottom_depth",
             "mesh_collision_fidelity", "mesh_render_fidelity", "mesh_cast_shadows",
+            "export_include_caves", "export_include_water", "environment_enabled",
         ),
         "actions": (
             ("rblx_terrain.estimate_generation", "Estimate Generation Memory", "INFO",
              ("memory", "ram", "estimate", "generation preflight", "resolution")),
             ("rblx_terrain.generate", "Generate Terrain", "MESH_GRID",
              ("generate", "create", "build", "terrain")),
-            ("rblx_terrain.export_roblox_package", "Export Roblox Terrain Package", "EXPORT",
-             ("export", "roblox", "terrain", "heightmap", "colormap", "voxel")),
-            ("rblx_terrain.preflight", "Validate Roblox Export", "CHECKMARK",
+            ("rblx_terrain.preview_roblox_export", "Preview Roblox World Export", "VIEW_CAMERA",
+             ("preview", "tile grid", "world export preview", "tile selection", "size estimate", "memory estimate")),
+            ("rblx_terrain.export_roblox_package", "Export Complete Roblox World Package", "EXPORT",
+             ("export", "roblox", "terrain", "water", "waterfall", "caves", "package", "handoff")),
+            ("rblx_terrain.validate_export_package", "Validate Existing Export Package", "CHECKMARK",
+             ("audit", "missing tile", "mismatched tile", "integrity", "report", "package validation")),
+            ("rblx_terrain.preflight", "Validate Selected Roblox Meshes", "CHECKMARK",
              ("validate", "preflight", "roblox", "mesh", "export")),
             ("rblx_terrain.chunk_mesh", "Create Roblox Mesh Chunks", "MOD_DECIM",
              ("mesh", "chunk", "split", "lod")),
@@ -757,12 +762,69 @@ def _draw_world_designer(layout, context, query=None, actions=None):
         properties.extend((
             "macro_relief", "hill_relief", "mountain_relief", "ridge_frequency",
             "range_direction", "ridge_sharpness", "valley_strength",
+            "export_caves", "export_environment", "export_water",
         ))
     column = layout.column(align=True)
     column.use_property_split = True
     column.use_property_decorate = False
     for identifier in properties:
         column.prop(region_settings, identifier)
+
+
+
+
+def _draw_export_tile_selector(layout, context, query=None):
+    """Draw the interactive tile inclusion list created by Preview Roblox World Export."""
+    settings = context.scene.rblx_terrain
+    if not settings.export_preview_ready or not len(settings.export_tiles):
+        layout.label(text="Run Preview Roblox World Export to build the tile grid.", icon="INFO")
+        return
+    visible = [
+        item for item in settings.export_tiles
+        if not query or _matches_query(
+            query, item.tile_name, "export tile", "tile selection",
+            str(item.row), str(item.column),
+        )
+    ]
+    selected_count = sum(1 for item in settings.export_tiles if item.include)
+    layout.separator(factor=0.7)
+    layout.label(
+        text="Tile Selection · %d / %d included" % (selected_count, len(settings.export_tiles)),
+        icon="CHECKBOX_HLT",
+    )
+    buttons = layout.row(align=True)
+    all_button = buttons.operator(
+        "rblx_terrain.set_export_tile_selection", text="All", icon="CHECKBOX_HLT"
+    )
+    all_button.action = "ALL"
+    none_button = buttons.operator(
+        "rblx_terrain.set_export_tile_selection", text="None", icon="CHECKBOX_DEHLT"
+    )
+    none_button.action = "NONE"
+    invert_button = buttons.operator(
+        "rblx_terrain.set_export_tile_selection", text="Invert", icon="ARROW_LEFTRIGHT"
+    )
+    invert_button.action = "INVERT"
+    if query and not visible:
+        layout.label(text="No export tiles match this search.", icon="INFO")
+        return
+    column = layout.column(align=True)
+    for item in visible:
+        row = column.row(align=True)
+        row.prop(item, "include", text=item.tile_name)
+        row.label(
+            text="%d×%d studs · X %.0f / Z %.0f" % (
+                item.width_studs, item.depth_studs,
+                item.origin_x_studs, item.origin_z_studs,
+            ),
+            icon="CHECKMARK" if item.include else "BLANK1",
+        )
+    if len(visible) < len(settings.export_tiles):
+        layout.label(
+            text="Showing %d of %d tiles; search filters only the list, not the export."
+            % (len(visible), len(settings.export_tiles)),
+            icon="INFO",
+        )
 
 
 
@@ -966,6 +1028,12 @@ class RBLX_PT_terrain(bpy.types.Panel):
                             _draw_landform_section(
                                 body, context, actions=actions, show_notes=False
                             )
+                        elif section["id"] == "output_export":
+                            _draw_section_contents(
+                                body, settings, section, properties=properties,
+                                actions=actions, show_notes=False,
+                            )
+                            _draw_export_tile_selector(body, context, query=query)
                         else:
                             _draw_section_contents(
                                 body,
@@ -995,6 +1063,9 @@ class RBLX_PT_terrain(bpy.types.Panel):
                     _draw_terrain_layer_stack(body, context)
                 elif section["id"] == "landform_sculpting":
                     _draw_landform_section(body, context)
+                elif section["id"] == "output_export":
+                    _draw_section_contents(body, settings, section)
+                    _draw_export_tile_selector(body, context)
                 else:
                     _draw_section_contents(body, settings, section)
 

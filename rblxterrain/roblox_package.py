@@ -18,6 +18,10 @@ from .environment import (
     ENVIRONMENT_HALO_PIXELS, MAX_ENVIRONMENT_INSTANCES_PER_TILE,
     build_environment_manifest, asset_catalog_manifest
 )
+from .export_validation import (
+    plan_export_tiles, estimate_export_size, regions_for_tile,
+    audit_export_package, write_export_artifacts, validate_roblox_material_compatibility,
+)
 from .export import (
     write_heightmap_png, write_heightmap_png_8bit, write_material_colormap_from_fields,
     write_roblox_studio_instructions, write_heightmap_metadata, write_colormap_png,
@@ -304,7 +308,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                         environment_lod_medium_distance=320.0,
                         environment_lod_low_distance=900.0,
                         environment_lod_hysteresis=40.0,
-                        environment_asset_keys=None):
+                        environment_asset_keys=None, selected_tile_names=None,
+                        region_specs=None, include_caves=True):
     """Generate a tiled, fixed-scale, 4-stud-per-pixel Roblox import package.
 
     cfg.width/depth describe the full map; cfg.origin_x/origin_y are its world-space
@@ -323,6 +328,12 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
             % MAX_ENVIRONMENT_INSTANCES_PER_TILE
         )
     palette = load_palette(palette_path)
+    material_compatibility = validate_roblox_material_compatibility(palette)
+    if not material_compatibility["valid"]:
+        raise ValueError(
+            "Roblox material compatibility failed: "
+            + "; ".join(material_compatibility["errors"])
+        )
     os.makedirs(output_dir, exist_ok=True)
     world_min_x = cfg.origin_x - cfg.width * 0.5
     world_min_z = cfg.origin_y - cfg.depth * 0.5
@@ -341,45 +352,37 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
     heightmap_min_y = float(sea_level_y - cfg.ocean_depth * cfg.height)
     heightmap_max_y = float(sea_level_y + cfg.height)
     erosion_delta = _build_export_erosion_delta(cfg)
-    halo_padding_pixels = ENVIRONMENT_HALO_PIXELS if environment_enabled else 1
-    maximum_core_pixels = MAX_IMAGE_PIXELS - 2 * halo_padding_pixels
-    if maximum_core_pixels < 2:
-        raise ValueError("Environment halo leaves no room for a terrain tile")
-    max_pixels = min(tile_size_studs // STUDS_PER_PIXEL, maximum_core_pixels)
-    total_pixels_x = int(cfg.width // STUDS_PER_PIXEL)
-    total_pixels_z = int(cfg.depth // STUDS_PER_PIXEL)
-    cols = int(math.ceil(total_pixels_x / float(max_pixels)))
-    rows = int(math.ceil(total_pixels_z / float(max_pixels)))
-    base_w, extra_w = divmod(total_pixels_x, cols)
-    base_d, extra_d = divmod(total_pixels_z, rows)
-    tile_widths = [(base_w + (1 if col < extra_w else 0)) * STUDS_PER_PIXEL for col in range(cols)]
-    tile_depths = [(base_d + (1 if row < extra_d else 0)) * STUDS_PER_PIXEL for row in range(rows)]
-    x_offsets = []
-    cursor = world_min_x
-    for tile_width_value in tile_widths:
-        x_offsets.append(cursor)
-        cursor += tile_width_value
-    z_offsets = []
-    cursor = world_min_z
-    for tile_depth_value in tile_depths:
-        z_offsets.append(cursor)
-        cursor += tile_depth_value
+    export_plan = plan_export_tiles(
+        cfg.width, cfg.depth, cfg.origin_x, cfg.origin_y,
+        tile_size_studs, environment_enabled, selected_tile_names,
+    )
+    halo_padding_pixels = export_plan["halo_pixels"]
+    maximum_core_pixels = export_plan["maximum_core_pixels"]
+    rows, cols = export_plan["rows"], export_plan["columns"]
+    selected_names = set(export_plan["selected_tile_names"])
+    planned_by_position = {
+        (tile["row"], tile["column"]): tile for tile in export_plan["tiles"]
+    }
     tiles = []
-    total = rows * cols
+    total = export_plan["selected_tile_count"]
     completed = 0
     for row in range(rows):
-        tile_z0 = z_offsets[row]
-        tile_depth = tile_depths[row]
         for col in range(cols):
-            tile_x0 = x_offsets[col]
-            tile_width = tile_widths[col]
-            if tile_width % STUDS_PER_PIXEL or tile_depth % STUDS_PER_PIXEL:
-                raise ValueError("Every tile dimension must align to the 4-stud terrain voxel grid")
-            pixel_width = int(tile_width // STUDS_PER_PIXEL)
-            pixel_height = int(tile_depth // STUDS_PER_PIXEL)
-            center_x = tile_x0 + tile_width * 0.5
-            center_z = tile_z0 + tile_depth * 0.5
-            tile_name = "Tile_R%03d_C%03d" % (row, col)
+            tile_spec = planned_by_position[(row, col)]
+            tile_name = tile_spec["name"]
+            if tile_name not in selected_names:
+                continue
+            tile_x0 = tile_spec["min_x_studs"]
+            tile_z0 = tile_spec["min_z_studs"]
+            tile_width = tile_spec["width_studs"]
+            tile_depth = tile_spec["depth_studs"]
+            pixel_width = int(tile_spec["width_pixels"])
+            pixel_height = int(tile_spec["height_pixels"])
+            center_x = float(tile_spec["origin_x_studs"])
+            center_z = float(tile_spec["origin_z_studs"])
+            region_policy = regions_for_tile(tile_spec, region_specs or [])
+            tile_caves_enabled = bool(include_caves and region_policy["include_caves"])
+            tile_environment_enabled = bool(environment_enabled and region_policy["include_environment"])
             tile_dir = os.path.join(output_dir, tile_name)
             os.makedirs(tile_dir, exist_ok=True)
             # Reserve this many engine samples around every tile. The core
@@ -465,7 +468,7 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
             }
             environment = None
             environment_path = os.path.join(tile_dir, "Instances.json")
-            if environment_enabled:
+            if tile_environment_enabled:
                 environment = build_environment_manifest(
                     halo_grid, slope_halo, biome_halo_fields["biome_ids"],
                     tile_width, tile_depth, center_x, center_z,
@@ -507,21 +510,28 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                     stream.write("\n")
             geology = build_geology_features(
                 grid, slope, tile_width, tile_depth, center_x, center_z,
-                cfg.height, sea_level_y, cfg.seed, cave_count,
-                cave_radius_studs, overhang_density, overhang_length_studs,
+                cfg.height, sea_level_y, cfg.seed,
+                cave_count if tile_caves_enabled else 0,
+                cave_radius_studs,
+                overhang_density if tile_caves_enabled else 0.0,
+                overhang_length_studs,
                 pixel_centers=True,
             )
-            geology = add_tile_boundary_cave_connections(
-                geology, halo_grid, tile_x0, tile_z0, tile_width, tile_depth,
-                cfg.height, sea_level_y, cfg.seed, cave_radius_studs,
-                grid_first_center_x=halo_x0 + STUDS_PER_PIXEL * 0.5,
-                grid_first_center_z=halo_z0 + STUDS_PER_PIXEL * 0.5,
-                connect_west=col > 0, connect_east=col < cols - 1,
-                connect_south=row > 0, connect_north=row < rows - 1,
-                sample_spacing=STUDS_PER_PIXEL,
-            )
+            if tile_caves_enabled:
+                geology = add_tile_boundary_cave_connections(
+                    geology, halo_grid, tile_x0, tile_z0, tile_width, tile_depth,
+                    cfg.height, sea_level_y, cfg.seed, cave_radius_studs,
+                    grid_first_center_x=halo_x0 + STUDS_PER_PIXEL * 0.5,
+                    grid_first_center_z=halo_z0 + STUDS_PER_PIXEL * 0.5,
+                    connect_west=col > 0 and "Tile_R%03d_C%03d" % (row, col - 1) in selected_names,
+                    connect_east=col < cols - 1 and "Tile_R%03d_C%03d" % (row, col + 1) in selected_names,
+                    connect_south=row > 0 and "Tile_R%03d_C%03d" % (row - 1, col) in selected_names,
+                    connect_north=row < rows - 1 and "Tile_R%03d_C%03d" % (row + 1, col) in selected_names,
+                    sample_spacing=STUDS_PER_PIXEL,
+                )
             tile_manual_segments, tile_manual_chambers = clip_manual_cave_features(
-                manual_cave_segments or [], manual_cave_chambers or [],
+                (manual_cave_segments or []) if tile_caves_enabled else [],
+                (manual_cave_chambers or []) if tile_caves_enabled else [],
                 tile_x0, tile_x0 + tile_width, tile_z0, tile_z0 + tile_depth,
             )
             if len(tile_manual_segments) > 512 or len(tile_manual_chambers) > 128:
@@ -624,6 +634,10 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 stream.write("\n")
             tile_info = {
                 "name": tile_name,
+                "regions": region_policy["names"],
+                "region_export_policy": region_policy["policy_region"],
+                "caves_enabled": tile_caves_enabled,
+                "environment_enabled": tile_environment_enabled,
                 "row": row,
                 "column": col,
                 "heightmap": os.path.relpath(height_path, output_dir).replace("\\", "/"),
@@ -656,7 +670,8 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
     if include_orientation_test:
         write_orientation_test(os.path.join(output_dir, "OrientationTest"), palette)
     environment_asset_file = None
-    if environment_enabled:
+    environment_exported = any(tile.get("instances_manifest") for tile in tiles)
+    if environment_exported:
         environment_asset_file = "EnvironmentAssets.json"
         with open(os.path.join(output_dir, environment_asset_file), "w", encoding="utf-8") as stream:
             json.dump(asset_catalog_manifest(), stream, indent=2)
@@ -679,6 +694,13 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         "sea_level_y_studs": sea_level_y,
         "seed": cfg.seed,
         "tile_count": len(tiles),
+        "expected_tile_count": export_plan["expected_tile_count"],
+        "expected_tile_names": [tile["name"] for tile in export_plan["tiles"]],
+        "expected_tiles": export_plan["tiles"],
+        "selected_tile_names": list(export_plan["selected_tile_names"]),
+        "missing_tile_names": list(export_plan["missing_tile_names"]),
+        "partial_export": bool(export_plan["partial_selection"]),
+        "maximum_core_tile_pixels": export_plan["maximum_core_pixels"],
         "tiles": tiles,
         "palette_file": "per-tile palette.json",
         "material_source": "preserved Blender vertex paint" if painted_material_grid is not None else "world-coordinate climate biomes",
@@ -686,18 +708,49 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         "biome_map": "per-tile unsigned 8-bit Biome.raw8",
         "geology_model": "seeded cave graph, chambers, ledge overhangs and per-biome strata",
         "geology_file": "per-tile Geology.json",
-        "environment_generation_enabled": bool(environment_enabled),
-        "environment_instances_file": "per-tile Instances.json" if environment_enabled else None,
+        "caves_enabled": bool(include_caves),
+        "region_export_settings": [
+            {
+                "name": item.get("name", ""),
+                "priority": int(item.get("priority", 0)),
+                "export_caves": bool(item.get("export_caves", True)),
+                "export_environment": bool(item.get("export_environment", True)),
+                "export_water": bool(item.get("export_water", True)),
+            }
+            for item in (region_specs or [])
+        ],
+        "environment_generation_enabled": bool(environment_exported),
+        "environment_instances_file": "per-tile Instances.json" if environment_exported else None,
         "environment_asset_catalog": environment_asset_file,
-        "environment_asset_folder": "ServerStorage/RBLXTerrainAssets" if environment_enabled else None,
+        "environment_asset_folder": "ServerStorage/RBLXTerrainAssets" if environment_exported else None,
         "environment_generation_model": "world-anchored collision-aware age-cohort ecology with canopy competition and native Roblox LOD v2",
         "sculpted_elevation_applied": sculpt_delta_grid is not None,
         "erosion_mode": "single shared world-domain erosion field with one-sample tile halos",
         "axis_mapping": {"Blender X": "Roblox X", "Blender Y": "Roblox Z", "Blender Z": "Roblox Y"},
-        "import_note": "Set each Studio selection size and position from its Studio.txt file. Never rescale the PNGs."
+        "import_note": "Set each Studio selection size and position from its Studio.txt file. Never rescale the PNGs.",
+        "report_file": "ExportReport.json",
+        "report_text_file": "ExportReport.txt",
+        "studio_handoff_file": "StudioHandoff.json",
+        "hydrology_package": None,
+        "material_compatibility": material_compatibility,
     }
+    estimate = estimate_export_size(
+        export_plan,
+        include_environment=environment_exported,
+        include_caves=include_caves,
+        include_water=False,
+    )
+    manifest["export_estimate"] = estimate
     with open(os.path.join(output_dir, "package.json"), "w", encoding="utf-8") as stream:
-        json.dump(manifest, stream, indent=2)
+        json.dump(manifest, stream, indent=2, allow_nan=False)
+        stream.write("\n")
+    audit = audit_export_package(output_dir, manifest)
+    artifact_paths = write_export_artifacts(
+        output_dir, manifest, audit, estimate, region_specs=region_specs,
+    )
+    manifest.update(artifact_paths)
+    with open(os.path.join(output_dir, "package.json"), "w", encoding="utf-8") as stream:
+        json.dump(manifest, stream, indent=2, allow_nan=False)
         stream.write("\n")
     with open(os.path.join(output_dir, "IMPORT_README.txt"), "w", encoding="utf-8") as stream:
         stream.write(
