@@ -1734,8 +1734,9 @@ class RBLX_OT_paint_biome_transition(bpy.types.Operator):
                     manual_id_attr.data[index].value = target_id
                 new_strength = old + (1.0 - old) * stroke
                 manual_strength_attr.data[index].value = new_strength
-                # Artist painting takes precedence over a region's automatic biome.
-                if new_strength >= float(combined_strength_attr.data[index].value):
+                # Any positive artist-painted sample takes precedence over a
+                # generated region mask, regardless of its regional blend weight.
+                if new_strength > 0.0:
                     combined_id_attr.data[index].value = int(manual_id_attr.data[index].value)
                     combined_strength_attr.data[index].value = new_strength
                 changed += 1
