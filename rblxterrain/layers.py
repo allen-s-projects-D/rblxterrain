@@ -232,7 +232,7 @@ def evaluate_layer_stack(layers, handlers, *, mask_builder=None):
     for index, source in enumerate(layers):
         layer = dict(source)
         kind = str(layer["kind"]).upper()
-        if not bool(layer.get("enabled", True)):
+        if not bool(layer.get("enabled", True)) or float(layer.get("opacity", 1.0)) <= 0.0:
             continue
         handler = handlers.get(kind)
         if handler is None:
