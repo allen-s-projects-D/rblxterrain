@@ -145,7 +145,9 @@ class RBLX_PG_WorldRegion(bpy.types.PropertyGroup):
     mountain_relief: FloatProperty(name="Mountain Relief", default=1.0, min=0.0, max=3.0)
     ridge_frequency: FloatProperty(name="Ridge Frequency", default=4.5, min=0.05, max=24.0)
     range_direction: FloatProperty(
-        name="Range Direction", default=30.0, min=-180.0, max=180.0, subtype="ANGLE",
+        name="Range Direction",
+        description="Direction of the regional ridge system, stored in radians and exported to presets in degrees",
+        default=math.radians(30.0), min=-math.pi, max=math.pi, subtype="ANGLE",
     )
     ridge_sharpness: FloatProperty(name="Ridge Sharpness", default=0.7, min=0.25, max=1.5)
     valley_strength: FloatProperty(name="Valley Definition", default=0.5, min=0.0, max=1.0)
@@ -656,7 +658,6 @@ def _make_region_curve(context, points, shape, name):
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
     context.view_layer.objects.active = obj
-    obj["rblx_world_region"] = True
     return obj
 
 
