@@ -536,8 +536,6 @@ def _capture_sculpt_delta_grid(source, samples_x, samples_z):
                 continue
             base_attr = obj.data.attributes.get("RBLX_WorldBaseElevation")
             if base_attr is None:
-                base_attr = obj.data.attributes.get("RBLX_WorldBaseElevation")
-            if base_attr is None:
                 base_attr = obj.data.attributes.get("RBLX_BaseElevation")
             if (base_attr is None or base_attr.domain != "POINT" or
                     base_attr.data_type != "FLOAT"):
@@ -1294,7 +1292,9 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                     "RBLX_BiomeOverride", "RBLX_BiomeOverrideStrength",
                     "RBLX_ManualBiomeOverride", "RBLX_ManualBiomeOverrideStrength",
                     "RBLX_AutomaticMaterialPaint", "RBLX_MaterialPaint",
-            ):
+                    "RBLX_FlowAccumulation", "RBLX_MFDFlowAccumulation",
+                    "RBLX_StreamOrder", "RBLX_WatershedId",
+                ):
                     indices = [z * nx + x for z in range(z0, z1 + 1) for x in range(x0, x1 + 1)]
                     copy_point_attribute(source.data, mesh, attr_name, indices)
                 paint_attr = mesh.color_attributes.get("RBLX_MaterialPaint")
