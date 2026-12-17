@@ -21,6 +21,8 @@ RBLX Terrain Studio separates the procedural field, Blender authoring, Roblox pa
 - `rblxterrain/export.py`: streaming, stdlib PNG and raw binary writers.
 - `operators.py`, `preview_ops.py`, `shaping_ops.py`, `advanced_shaping_ops.py` and `ui.py`: Blender properties, generation, painting, environmental scatter controls, mesh splitting, preflight, Roblox export, stepped 4-stud preview, slope visualization, character scale reference and terrain editing.
 - `rblxterrain/shaping.py`: Blender-independent multi-tile mosaics, building pads, constrained road-grade profiles with vertical-curve smoothing, river reach hydraulics and sediment transport, deformation brushes, slope recomputation and connected erosion.
+- `rblxterrain/landforms.py`: Blender-independent, deterministic ridge, massif, valley, plateau, cliff, glacier, volcano and barrier elevation-delta generators.
+- `landform_ops.py`: editable Blender landform guide curves, per-guide settings and replaceable point-attribute edit layers.
 - `blender_compat.py`: the only location for Blender version checks and small API adapters.
 
 The procedural engine does not require `bpy`. NumPy is used by the fast Blender path when available; the pure-Python generator remains available for standalone tests and portability.
@@ -52,6 +54,8 @@ Heightmap rows are emitted north-to-south (positive Z to negative Z); columns ru
 Connected erosion normalizes the selected world elevations to the generated height range, runs advected hydraulic droplets, priority-flood/MFD drainage and conservative thermal relaxation once over the assembled mosaic, then converts the result back to world studs. This allows flow paths and thermal movement to cross tile boundaries instead of restarting at each mesh edge.
 
 Road design resamples the centerline by world station, smooths its target profile over a configurable vertical-curve length, preserves endpoint tie-ins and iteratively enforces a maximum longitudinal grade. River design first carves a cross-section, then uses a 1D reach solver. The solver routes water storage using Manning flow capacity in SI units, tracks sediment solid volume, and applies rate-limited bed erosion and deposition. Its water and sediment balances are exposed as curve custom properties.
+
+Large landforms use editable guide curves. The Blender-independent generator evaluates additive elevation fields for each guide; the operator stores that contribution in a dedicated point attribute on each participating terrain tile. Updates apply the difference between the new and previous layer, and deletion removes only that layer. Ridge and barrier generators use open splines; massif, plateau and volcano generators use closed footprints. Connected tile selection and the existing 1.5-million-sample mosaic limit are retained.
 
 ## Preview and analysis
 
