@@ -173,7 +173,8 @@ def stamp_region_bounds(scene):
                 polygon_bounds(_curve_world_polygon(obj), padding)
             )
         except ValueError:
-            obj.pop("rblx_world_region_last_bounds", None)
+            if "rblx_world_region_last_bounds" in obj:
+                del obj["rblx_world_region_last_bounds"]
 
 
 def _make_region_curve(context, points, shape, name):
@@ -464,19 +465,9 @@ def _rebuild_region_area(context, source, region_object=None, bounds_override=No
         current = coordinates.reshape((ny, nx, 3))[:, :, 2] + float(source.location.z)
         surface_grid = (current - sea_level) / height
         dx, dy = width / (nx - 1), depth / (ny - 1)
-        slopes = np.zeros((ny, nx), dtype=np.float32)
-        slopes[:, 1:-1] = np.arctan(
-            np.sqrt(
-                ((surface_grid[:, 2:] - surface_grid[:, :-2]) * height / (2.0*dx)) ** 2
-                + ((surface_grid[2:, 1:-1] - surface_grid[:-2, 1:-1]) * height / (2.0*dy)) ** 2
-            )
-        ) / (math.pi * 0.5)
-        slopes[1:-1, :] = np.arctan(
-            np.sqrt(
-                ((surface_grid[1:-1, 2:] - surface_grid[1:-1, :-2]) * height / (2.0*dx)) ** 2
-                + ((surface_grid[2:, :] - surface_grid[:-2, :]) * height / (2.0*dy)) ** 2
-            )
-        ) / (math.pi * 0.5)
+        gx = np.gradient(surface_grid * height, dx, axis=1)
+        gy = np.gradient(surface_grid * height, dy, axis=0)
+        slopes = np.arctan(np.sqrt(gx * gx + gy * gy)) / (math.pi * 0.5)
         manual_ids_attr = source.data.attributes.get("RBLX_ManualBiomeOverride")
         manual_strength_attr = source.data.attributes.get("RBLX_ManualBiomeOverrideStrength")
         if manual_ids_attr is None:
