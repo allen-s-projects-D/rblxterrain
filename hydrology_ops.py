@@ -401,7 +401,7 @@ def _create_river_assets(
                 upper_surface = first[2] + first[3]
                 lower_surface = second[2] + second[3]
                 drop = upper_surface - lower_surface
-                if drop < float(settings.hydrology_waterfall_drop_threshold_studs):
+                if drop <= float(settings.hydrology_waterfall_drop_threshold_studs):
                     continue
                 waterfall = build_waterfall_volume(
                     (first[0], first[1], upper_surface),
