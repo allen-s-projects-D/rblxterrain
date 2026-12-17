@@ -173,10 +173,11 @@ def _cross_2d(a, b, c):
 
 
 def _point_in_triangle_2d(point, a, b, c, orientation):
+    # Boundary-collinear vertices must not block ear clipping.
     return (
-        orientation * _cross_2d(a, b, point) >= -1e-8
-        and orientation * _cross_2d(b, c, point) >= -1e-8
-        and orientation * _cross_2d(c, a, point) >= -1e-8
+        orientation * _cross_2d(a, b, point) > 1e-8
+        and orientation * _cross_2d(b, c, point) > 1e-8
+        and orientation * _cross_2d(c, a, point) > 1e-8
     )
 
 
