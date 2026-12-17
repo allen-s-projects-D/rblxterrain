@@ -33,7 +33,7 @@ def _collection(scene, name):
     if collection is None:
         collection = bpy.data.collections.new(name)
         scene.collection.children.link(collection)
-    elif collection.name not in scene.collection.children:
+    elif scene.collection.children.get(name) is None:
         scene.collection.children.link(collection)
     return collection
 
