@@ -581,14 +581,18 @@ def _draw_terrain_layer_stack(layout, context, actions=None, show_notes=True):
     column = layout.column(align=True)
     column.use_property_split = True
     column.use_property_decorate = False
-    column.prop(layer, "enabled")
+    enabled_row = column.row(align=True)
+    enabled_row.enabled = layer.kind != "BASE_LANDMASS"
+    enabled_row.prop(layer, "enabled")
     column.prop(layer, "name")
     if layer.kind != "BASE_LANDMASS":
         column.prop(layer, "opacity")
         column.prop(layer, "blend_mode")
     column.prop(layer, "use_scene_settings")
-    column.prop(layer, "mask_mode")
-    if layer.mask_mode != "NONE":
+    mask_row = column.row(align=True)
+    mask_row.enabled = layer.kind != "BASE_LANDMASS"
+    mask_row.prop(layer, "mask_mode")
+    if layer.mask_mode != "NONE" and layer.kind != "BASE_LANDMASS":
         column.prop(layer, "mask_regions")
         layout.label(
             text="Enter exact region object names, separated by commas.",
