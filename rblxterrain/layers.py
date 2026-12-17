@@ -69,6 +69,12 @@ def validate_layer_stack(layers):
         raise ValueError("Exactly one enabled Base Landmass layer must remain at the top of the stack")
     if not bool(layers[0].get("enabled", True)):
         raise ValueError("The Base Landmass layer cannot be disabled")
+    if _finite(layers[0].get("opacity", 1.0), "Base Landmass opacity") != 1.0:
+        raise ValueError("The Base Landmass layer must have full opacity")
+    if str(layers[0].get("blend_mode", "MIX")).upper() != "MIX":
+        raise ValueError("The Base Landmass layer cannot use an elevation blend mode")
+    if str(layers[0].get("mask_mode", "NONE")).upper() != "NONE":
+        raise ValueError("The Base Landmass layer cannot be region-masked")
     seen = set()
     for index, layer in enumerate(layers):
         kind = str(layer.get("kind", "")).upper()
