@@ -587,7 +587,8 @@ def _draw_terrain_layer_stack(layout, context, actions=None, show_notes=True):
     column.prop(layer, "name")
     if layer.kind != "BASE_LANDMASS":
         column.prop(layer, "opacity")
-        column.prop(layer, "blend_mode")
+        if layer.kind != "BIOME_DISTRIBUTION":
+            column.prop(layer, "blend_mode")
     column.prop(layer, "use_scene_settings")
     mask_row = column.row(align=True)
     mask_row.enabled = layer.kind != "BASE_LANDMASS"
