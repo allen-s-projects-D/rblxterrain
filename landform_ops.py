@@ -21,7 +21,7 @@ _KIND_ITEMS = (
     ("VALLEY", "Valley", "A broad U-shaped or river valley along a guide"),
     ("PLATEAU", "Plateau", "An elevated, feathered upland with a configurable edge"),
     ("CLIFF", "Cliff / Escarpment", "A steep one-sided terrain drop along a guide"),
-    ("GLACIER", "Glacier", "A broad glacial trough with cirque and moraine shaping"),
+    ("GLACIER", "Glacier", "An ice-field accumulation zone, glacial trough, cirque and moraine shaping"),
     ("VOLCANO", "Volcano", "A volcanic cone with crater rim and radial lava channels"),
     ("BARRIER", "Barrier / Wall", "A raised mountain or wall barrier with optional passes"),
 )
