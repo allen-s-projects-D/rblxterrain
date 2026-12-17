@@ -31,6 +31,8 @@ PROFILE_RELIEF = {
 DEFAULT_REGION = {
     "enabled": True, "priority": 0, "transition_distance": 256.0,
     "profile": "CUSTOM", "climate": "TEMPERATE", "biome": "AUTO",
+    "feature_type": "GENERAL", "lake_level_offset": 0.0, "lake_depth": 32.0,
+    "feature_elevation": 300.0, "flatten_strength": 0.95,
     "elevation_offset": 0.0, "noise_amplitude": 120.0,
     "noise_frequency": 3.5, "macro_relief": 1.0, "hill_relief": 1.0,
     "mountain_relief": 1.0, "ridge_frequency": 4.5,
@@ -122,6 +124,7 @@ def _normalize_region(source):
         "transition_distance", "elevation_offset", "noise_amplitude",
         "noise_frequency", "macro_relief", "hill_relief", "mountain_relief",
         "ridge_frequency", "range_direction", "ridge_sharpness", "valley_strength",
+        "lake_level_offset", "lake_depth", "feature_elevation", "flatten_strength",
     ):
         values[key] = _finite(values[key], "Region %s" % key)
     values["transition_distance"] = max(0.0, values["transition_distance"])
@@ -136,6 +139,28 @@ def _normalize_region(source):
     values["profile"] = str(values["profile"]).upper()
     values["climate"] = str(values["climate"]).upper()
     values["biome"] = str(values["biome"]).upper()
+    values["feature_type"] = str(values["feature_type"]).upper()
+    features = {"GENERAL", "MOUNTAIN_RANGE", "LAKE", "SWAMP", "FOREST", "PLATEAU", "COASTLINE"}
+    if values["feature_type"] not in features:
+        raise ValueError("Unsupported region feature: " + values["feature_type"])
+    values["flatten_strength"] = max(0.0, min(1.0, values["flatten_strength"]))
+    if values["feature_type"] == "MOUNTAIN_RANGE" and values["profile"] == "CUSTOM":
+        values["profile"] = "SNOWY_MOUNTAINS"
+    elif values["feature_type"] == "SWAMP" and values["profile"] == "CUSTOM":
+        values["profile"] = "SWAMPLANDS"
+    elif values["feature_type"] == "PLATEAU" and values["profile"] == "CUSTOM":
+        values["profile"] = "HIGHLANDS"
+    elif values["feature_type"] == "LAKE" and values["profile"] == "CUSTOM":
+        values["profile"] = "RIVER_VALLEY"
+    elif values["feature_type"] == "COASTLINE" and values["profile"] == "CUSTOM":
+        values["profile"] = "SOUTHERN_COAST"
+    if values["biome"] == "AUTO":
+        if values["feature_type"] == "SWAMP":
+            values["biome"] = "WETLAND"
+        elif values["feature_type"] == "FOREST":
+            values["biome"] = "TROPICAL_FOREST" if values["climate"] == "TROPICAL" else "TEMPERATE_FOREST"
+        elif values["feature_type"] in ("LAKE", "COASTLINE"):
+            values["biome"] = "COASTAL"
     if values["profile"] not in PROFILE_RELIEF:
         raise ValueError("Unsupported region terrain profile: " + values["profile"])
     if values["climate"] not in CLIMATE_BASELINES:
@@ -299,6 +324,17 @@ def apply_region_layers(
                 result[row, x0:x1] += mask*(
                     region["elevation_offset"]+noise*region["noise_amplitude"]
                 )/vertical_range
+                if region["feature_type"] in ("LAKE", "PLATEAU"):
+                    if region["feature_type"] == "LAKE":
+                        target_elevation = region["lake_level_offset"] - region["lake_depth"]
+                    else:
+                        target_elevation = region["feature_elevation"]
+                    flatten = mask * region["flatten_strength"]
+                    target_normalized = target_elevation / vertical_range
+                    result[row, x0:x1] = (
+                        result[row, x0:x1] * (1.0-flatten)
+                        + target_normalized * flatten
+                    )
                 temperature_bias[row, x0:x1] = (
                     temperature_bias[row, x0:x1]*(1.0-mask)+temperature_delta*mask
                 )
@@ -348,6 +384,17 @@ def apply_region_layers(
                     result[row][column] += mask*(
                         region["elevation_offset"]+noise*region["noise_amplitude"]
                     )/vertical_range
+                    if region["feature_type"] in ("LAKE", "PLATEAU"):
+                        target_elevation = (
+                            region["lake_level_offset"] - region["lake_depth"]
+                            if region["feature_type"] == "LAKE"
+                            else region["feature_elevation"]
+                        )
+                        flatten = mask * region["flatten_strength"]
+                        result[row][column] = (
+                            result[row][column] * (1.0-flatten)
+                            + (target_elevation/vertical_range) * flatten
+                        )
                     temperature_bias[row][column] = (
                         temperature_bias[row][column]*(1.0-mask)+temperature_delta*mask
                     )
