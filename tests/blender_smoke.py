@@ -458,7 +458,7 @@ try:
     )
     assert "FINISHED" in result, result
     lake_region = bpy.context.view_layer.objects.active
-    lake_region_name = lake_region_name
+    lake_region_name = lake_region.name
     lake_region.rblx_world_region.feature_type = "LAKE"
     lake_region.rblx_world_region.lake_level_offset_studs = 20.0
     lake_region.rblx_world_region.lake_depth_studs = 30.0
