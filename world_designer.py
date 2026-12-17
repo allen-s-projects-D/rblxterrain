@@ -415,10 +415,25 @@ def sync_region_water_surfaces(scene):
             # cannot be represented by this particular concave boundary.
             water_polygon = polygon
             inset_error = str(exc)
-        faces = _triangulate_simple_polygon(water_polygon)
+        top_faces = _triangulate_simple_polygon(water_polygon)
         sea_level = float(scene.rblx_terrain.sea_level_y)
         surface_z = sea_level + float(settings.lake_level_offset_studs)
-        vertices = [(x, y, surface_z) for x, y in water_polygon]
+        bottom_z = surface_z - max(4.0, float(settings.lake_depth_studs))
+        point_count = len(water_polygon)
+        vertices = (
+            [(x, y, surface_z) for x, y in water_polygon]
+            + [(x, y, bottom_z) for x, y in water_polygon]
+        )
+        faces = list(top_faces)
+        faces.extend(
+            tuple(point_count + index for index in reversed(face))
+            for face in top_faces
+        )
+        for index in range(point_count):
+            following = (index + 1) % point_count
+            faces.append((
+                index, following, point_count + following, point_count + index
+            ))
         mesh = bpy.data.meshes.new(water_name + "_Mesh")
         mesh.from_pydata(vertices, [], faces)
         mesh.update()
@@ -442,6 +457,8 @@ def sync_region_water_surfaces(scene):
         water_object["rblx_world_designer_region"] = region_object.name
         water_object["rblx_world_designer_water_level"] = surface_z
         water_object["rblxterrain_water_kind"] = "LAKE"
+        water_object["rblxterrain_hydrology_kind"] = "LAKE"
+        water_object["rblxterrain_water_volume"] = True
         water_object["rblxterrain_generated_hydrology"] = True
         water_object["rblxterrain_lake_region"] = region_object.name
         water_object["rblxterrain_lake_outlet_enabled"] = bool(settings.lake_outlet_enabled)
@@ -469,6 +486,7 @@ def sync_region_water_surfaces(scene):
                 island_object = bpy.data.objects.new(island_name, island_mesh)
                 scene.collection.objects.link(island_object)
             island_object.location = (0.0, 0.0, 0.0)
+            island_object.color = (0.16, 0.27, 0.13, 1.0)
             island_object["rblxterrain_water_kind"] = "LAKE_ISLAND"
             island_object["rblxterrain_generated_hydrology"] = True
             island_object["rblxterrain_lake_region"] = region_object.name
