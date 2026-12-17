@@ -274,6 +274,23 @@ try:
             edge = tuple(sorted((first, second)))
             lake_edge_counts[edge] = lake_edge_counts.get(edge, 0) + 1
     assert lake_edge_counts and all(count == 2 for count in lake_edge_counts.values())
+
+    # The Lake Basin layer controls both the basin elevation contribution and
+    # the companion Blender lake water/island surfaces.
+    lake_layer = next(
+        layer for layer in settings.layers if layer.kind == "LAKE_BASIN"
+    )
+    lake_layer.enabled = False
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name) is None
+    assert bpy.data.objects.get("RBLX_LakeIslands_" + lake_region.name) is None
+    lake_layer.enabled = True
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    water_surface = bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name)
+    assert water_surface is not None
+
     obj = bpy.data.objects.get("RBLX_Terrain")
     lake_probe = 16 * 33 + 16
     assert obj.data.attributes.get("RBLX_BiomeOverride").data[lake_probe].value == 9
