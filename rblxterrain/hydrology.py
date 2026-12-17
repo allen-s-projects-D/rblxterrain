@@ -501,17 +501,22 @@ def analyze_watersheds(grid):
                 receivers[index] = int(best[0])
                 directions[y][x] = direction_lookup.get((best[1], best[2]), -1)
 
-    order = sorted(
-        range(count),
-        key=lambda index: (filled[index // columns][index % columns], index),
-        reverse=True,
-    )
+    import heapq
+    indegree = [0] * count
+    for target in receivers:
+        if target >= 0:
+            indegree[target] += 1
+    ready = [index for index, degree in enumerate(indegree) if degree == 0]
+    heapq.heapify(ready)
+    order = []
     accumulation = [1.0] * count
     mfd_accumulation = _multiple_flow_accumulation(elevations, filled, flood_receiver)
     stream_order = [1] * count
     maximum_upstream_order = [0] * count
     maximum_upstream_count = [0] * count
-    for index in order:
+    while ready:
+        index = heapq.heappop(ready)
+        order.append(index)
         if maximum_upstream_order[index] > 0:
             stream_order[index] = maximum_upstream_order[index] + (
                 1 if maximum_upstream_count[index] >= 2 else 0
@@ -525,6 +530,11 @@ def analyze_watersheds(grid):
                 maximum_upstream_count[target] = 1
             elif upstream_order == maximum_upstream_order[target]:
                 maximum_upstream_count[target] += 1
+            indegree[target] -= 1
+            if indegree[target] == 0:
+                heapq.heappush(ready, target)
+    if len(order) != count:
+        raise RuntimeError("Watershed D8 receiver graph contains a cycle")
 
     outlet_for = [-1] * count
     for index in range(count):
