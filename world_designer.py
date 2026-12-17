@@ -50,6 +50,35 @@ class RBLX_PG_WorldRegion(bpy.types.PropertyGroup):
     region_profile: EnumProperty(name="Terrain Profile", items=_PROFILE_ITEMS, default="CUSTOM")
     climate_profile: EnumProperty(name="Climate", items=_CLIMATE_ITEMS, default="TEMPERATE")
     biome: EnumProperty(name="Biome", items=_BIOME_ITEMS, default="AUTO")
+    feature_type: EnumProperty(
+        name="Regional Feature",
+        description="Apply a landform treatment in addition to the terrain profile",
+        items=[
+            ("GENERAL", "General Region", "Apply the regional terrain, climate and biome settings"),
+            ("MOUNTAIN_RANGE", "Mountain Range", "Strengthen connected directional ridges and peaks"),
+            ("LAKE", "Lake", "Create a flattened lake basin and a separate water surface"),
+            ("SWAMP", "Swamp", "Shape low wetland terrain and apply wetland climate/biome"),
+            ("FOREST", "Forest", "Apply temperate or tropical forest biome"),
+            ("PLATEAU", "Plateau", "Flatten the region to a configurable elevated surface"),
+            ("COASTLINE", "Coastline", "Apply coastal lowland shaping and coastal biome"),
+        ],
+        default="GENERAL",
+    )
+    lake_level_offset_studs: FloatProperty(
+        name="Lake Water Level Offset", description="Water surface height relative to world sea level",
+        default=0.0, min=-2048.0, max=4096.0, unit="LENGTH",
+    )
+    lake_depth_studs: FloatProperty(
+        name="Lake Depth", default=32.0, min=4.0, max=1024.0, unit="LENGTH",
+    )
+    feature_elevation_studs: FloatProperty(
+        name="Feature Elevation", description="Plateau top height relative to sea level",
+        default=300.0, min=-1024.0, max=4096.0, unit="LENGTH",
+    )
+    flatten_strength: FloatProperty(
+        name="Flatten Strength", description="How strongly the lake bed or plateau is flattened",
+        default=0.95, min=0.0, max=1.0,
+    )
     priority: IntProperty(
         name="Priority", description="Higher-priority regions blend over lower-priority regions",
         default=0, min=-1000, max=1000,
@@ -146,6 +175,11 @@ def collect_world_region_specs(scene):
             "profile": settings.region_profile,
             "climate": settings.climate_profile,
             "biome": settings.biome,
+            "feature_type": settings.feature_type,
+            "lake_level_offset": settings.lake_level_offset_studs,
+            "lake_depth": settings.lake_depth_studs,
+            "feature_elevation": settings.feature_elevation_studs,
+            "flatten_strength": settings.flatten_strength,
             "elevation_offset": settings.elevation_offset_studs,
             "transition_distance": settings.transition_distance_studs,
             "noise_amplitude": settings.noise_amplitude_studs,
