@@ -1,0 +1,583 @@
+# SPDX-License-Identifier: MIT
+"""Blender scene tools for editable World Designer region boundaries."""
+
+import math
+
+import bpy
+from bpy.props import (
+    BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty,
+)
+from mathutils import Vector, geometry
+from bpy_extras import view3d_utils
+
+from .rblxterrain.regions import (
+    BIOME_IDS, apply_region_layers, combine_biome_overrides, polygon_bounds,
+    validate_polygon,
+)
+from .rblxterrain.biomes import build_biome_fields
+
+
+_PROFILE_ITEMS = [
+    ("CUSTOM", "Custom", "Use only the region noise and elevation settings"),
+    ("SNOWY_MOUNTAINS", "Alpine Mountains", "High-relief mountain systems"),
+    ("HIGHLANDS", "Elevated Highlands", "Broad elevated shoulders and rolling uplands"),
+    ("RIVER_VALLEY", "River Basin", "Low-relief drainage basin and valley floor"),
+    ("PLAINS", "Grassland Plains", "Broad low-relief grasslands"),
+    ("SWAMPLANDS", "Wetlands", "Very low-relief saturated lowlands"),
+    ("SOUTHERN_COAST", "Coastal Lowlands", "Coastal shelves and lowland relief"),
+    ("VOLCANIC_RANGES", "Volcanic Ranges", "Rugged relief and pronounced ridges"),
+]
+_CLIMATE_ITEMS = [
+    ("TEMPERATE", "Temperate", "Balanced temperature and moisture"),
+    ("ALPINE", "Alpine", "Cold mountain climate"),
+    ("ARID", "Arid", "Dry climate"),
+    ("TROPICAL", "Tropical", "Warm, humid climate"),
+    ("VOLCANIC", "Volcanic", "Volcanic climate profile"),
+]
+_BIOME_ITEMS = [
+    ("AUTO", "Automatic", "Classify from climate, elevation and slope"),
+] + [
+    (name, name.replace("_", " ").title(), "Use this biome inside the region")
+    for name in BIOME_IDS
+]
+
+
+class RBLX_PG_WorldRegion(bpy.types.PropertyGroup):
+    is_region: BoolProperty(name="World Region", default=False)
+    enabled: BoolProperty(name="Enabled", default=True)
+    region_profile: EnumProperty(name="Terrain Profile", items=_PROFILE_ITEMS, default="CUSTOM")
+    climate_profile: EnumProperty(name="Climate", items=_CLIMATE_ITEMS, default="TEMPERATE")
+    biome: EnumProperty(name="Biome", items=_BIOME_ITEMS, default="AUTO")
+    priority: IntProperty(
+        name="Priority", description="Higher-priority regions blend over lower-priority regions",
+        default=0, min=-1000, max=1000,
+    )
+    elevation_offset_studs: FloatProperty(
+        name="Elevation Offset", description="Raise or lower the regional baseline in studs",
+        default=0.0, min=-4000.0, max=4000.0, unit="LENGTH",
+    )
+    transition_distance_studs: FloatProperty(
+        name="Transition Distance", description="World-space feather distance around the boundary",
+        default=512.0, min=0.0, max=8192.0, unit="LENGTH",
+    )
+    noise_amplitude_studs: FloatProperty(
+        name="Noise Amplitude", description="Regional relief amplitude in studs",
+        default=160.0, min=0.0, max=2000.0, unit="LENGTH",
+    )
+    noise_frequency: FloatProperty(
+        name="Noise Frequency", description="Regional fractal noise frequency",
+        default=3.5, min=0.05, max=24.0,
+    )
+    macro_relief: FloatProperty(name="Macro Relief", default=1.0, min=0.0, max=3.0)
+    hill_relief: FloatProperty(name="Hill Relief", default=1.0, min=0.0, max=3.0)
+    mountain_relief: FloatProperty(name="Mountain Relief", default=1.0, min=0.0, max=3.0)
+    ridge_frequency: FloatProperty(name="Ridge Frequency", default=4.5, min=0.05, max=24.0)
+    range_direction: FloatProperty(
+        name="Range Direction", default=30.0, min=-180.0, max=180.0, subtype="ANGLE",
+    )
+    ridge_sharpness: FloatProperty(name="Ridge Sharpness", default=0.7, min=0.25, max=1.5)
+    valley_strength: FloatProperty(name="Valley Definition", default=0.5, min=0.0, max=1.0)
+    seed_offset: IntProperty(
+        name="Noise Seed Offset", description="Stable per-region variation independent of tile partition",
+        default=0, min=-1000000, max=1000000,
+    )
+
+
+def _curve_world_polygon(obj):
+    """Sample one closed Poly or Bezier spline into world-space XY coordinates."""
+    if obj is None or obj.type != "CURVE":
+        raise ValueError("Select a World Designer curve boundary")
+    curve = obj.data
+    if len(curve.splines) != 1:
+        raise ValueError("A World Designer boundary must contain exactly one spline")
+    spline = curve.splines[0]
+    points = []
+    if spline.type == "BEZIER":
+        controls = list(spline.bezier_points)
+        if len(controls) < 3:
+            raise ValueError("A Bezier region needs at least three control points")
+        steps = max(8, int(curve.resolution_u))
+        segment_count = len(controls) if spline.use_cyclic_u else len(controls) - 1
+        for index in range(segment_count):
+            start = controls[index]
+            end = controls[(index + 1) % len(controls)]
+            p0, p1, p2, p3 = (
+                start.co, start.handle_right, end.handle_left, end.co
+            )
+            for step in range(steps):
+                t = step / float(steps)
+                inverse = 1.0 - t
+                point = (
+                    p0 * (inverse ** 3)
+                    + p1 * (3.0 * inverse * inverse * t)
+                    + p2 * (3.0 * inverse * t * t)
+                    + p3 * (t ** 3)
+                )
+                world = obj.matrix_world @ Vector((point.x, point.y, point.z))
+                points.append((float(world.x), float(world.y)))
+    elif spline.type == "POLY":
+        if len(spline.points) < 3:
+            raise ValueError("A polygon region needs at least three control points")
+        for point in spline.points:
+            world = obj.matrix_world @ Vector((point.co[0], point.co[1], point.co[2]))
+            points.append((float(world.x), float(world.y)))
+    else:
+        raise ValueError("World Designer supports Poly and Bezier region splines")
+    return validate_polygon(points)
+
+
+def collect_world_region_specs(scene):
+    """Collect enabled scene regions in stable name order."""
+    specs = []
+    for obj in scene.objects:
+        if obj.type != "CURVE" or not getattr(obj, "rblx_world_region", None):
+            continue
+        settings = obj.rblx_world_region
+        if not settings.is_region or not settings.enabled:
+            continue
+        polygon = _curve_world_polygon(obj)
+        specs.append({
+            "name": obj.name,
+            "polygon": polygon,
+            "enabled": settings.enabled,
+            "priority": settings.priority,
+            "profile": settings.region_profile,
+            "climate": settings.climate_profile,
+            "biome": settings.biome,
+            "elevation_offset": settings.elevation_offset_studs,
+            "transition_distance": settings.transition_distance_studs,
+            "noise_amplitude": settings.noise_amplitude_studs,
+            "noise_frequency": settings.noise_frequency,
+            "macro_relief": settings.macro_relief,
+            "hill_relief": settings.hill_relief,
+            "mountain_relief": settings.mountain_relief,
+            "ridge_frequency": settings.ridge_frequency,
+            "range_direction": math.degrees(settings.range_direction),
+            "ridge_sharpness": settings.ridge_sharpness,
+            "valley_strength": settings.valley_strength,
+            "seed_offset": settings.seed_offset,
+        })
+    specs.sort(key=lambda item: (item["priority"], item["name"].casefold()))
+    return specs
+
+
+def stamp_region_bounds(scene):
+    """Remember the last generated bounds so region edits can restore old coverage."""
+    for obj in scene.objects:
+        settings = getattr(obj, "rblx_world_region", None)
+        if obj.type != "CURVE" or settings is None or not settings.is_region:
+            continue
+        try:
+            padding = settings.transition_distance_studs
+            obj["rblx_world_region_last_bounds"] = list(
+                polygon_bounds(_curve_world_polygon(obj), padding)
+            )
+        except ValueError:
+            obj.pop("rblx_world_region_last_bounds", None)
+
+
+def _make_region_curve(context, points, shape, name):
+    curve = bpy.data.curves.new(name + "_Boundary", type="CURVE")
+    curve.dimensions = "3D"
+    curve.resolution_u = 24
+    curve.bevel_depth = 0.0
+    spline = curve.splines.new("BEZIER" if shape == "BEZIER" else "POLY")
+    if shape == "BEZIER":
+        spline.bezier_points.add(len(points) - 1)
+        for point, coordinate in zip(spline.bezier_points, points):
+            point.co = coordinate
+            point.handle_left_type = "AUTO"
+            point.handle_right_type = "AUTO"
+        spline.use_cyclic_u = True
+    else:
+        spline.points.add(len(points) - 1)
+        for point, coordinate in zip(spline.points, points):
+            point.co = (coordinate[0], coordinate[1], coordinate[2], 1.0)
+        spline.use_cyclic_u = True
+    obj = bpy.data.objects.new(name, curve)
+    context.collection.objects.link(obj)
+    obj.location = (0.0, 0.0, 0.0)
+    obj.display_type = "WIRE"
+    obj.show_in_front = True
+    obj.hide_render = True
+    obj.color = (0.18, 0.72, 0.45, 1.0)
+    obj.rblx_world_region.is_region = True
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    context.view_layer.objects.active = obj
+    obj["rblx_world_region"] = True
+    return obj
+
+
+class RBLX_OT_add_world_region(bpy.types.Operator):
+    """Create an editable polygon or Bezier region centered on the 3D cursor."""
+
+    bl_idname = "rblx_terrain.add_world_region"
+    bl_label = "Add Region Boundary"
+    bl_options = {"REGISTER", "UNDO"}
+
+    shape: EnumProperty(
+        name="Boundary Type",
+        items=[
+            ("POLYGON", "Polygon", "Straight-edged editable polygon"),
+            ("BEZIER", "Bezier", "Smooth editable Bezier boundary"),
+        ],
+        default="POLYGON",
+    )
+    width_studs: FloatProperty(name="Initial Width", default=4096.0, min=32.0, max=65536.0)
+    depth_studs: FloatProperty(name="Initial Depth", default=4096.0, min=32.0, max=65536.0)
+
+    def execute(self, context):
+        cursor = context.scene.cursor.location
+        half_x, half_y = self.width_studs * 0.5, self.depth_studs * 0.5
+        points = [
+            (-half_x, -half_y, cursor.z),
+            (half_x, -half_y, cursor.z),
+            (half_x, half_y, cursor.z),
+            (-half_x, half_y, cursor.z),
+        ]
+        # The boundary is stored in world XY so users can move/edit its control
+        # points directly without applying object transforms.
+        points = [(x + cursor.x, y + cursor.y, z) for x, y, z in points]
+        name = "WorldRegion_%s" % self.shape.title()
+        _make_region_curve(context, points, self.shape, name)
+        self.report({"INFO"}, "Edit the boundary in Curve Edit Mode, then configure its regional settings.")
+        return {"FINISHED"}
+
+
+class RBLX_OT_draw_freehand_world_region(bpy.types.Operator):
+    """Draw a freehand polygon by dragging in the 3D viewport."""
+
+    bl_idname = "rblx_terrain.draw_freehand_world_region"
+    bl_label = "Draw Freehand Region"
+    bl_options = {"REGISTER", "UNDO"}
+
+    minimum_spacing_pixels: IntProperty(default=5, min=1, max=32)
+
+    def invoke(self, context, event):
+        if context.area is None or context.area.type != "VIEW_3D":
+            self.report({"ERROR"}, "Run freehand region drawing from the 3D Viewport")
+            return {"CANCELLED"}
+        self._window_region = next(
+            (region for region in context.area.regions if region.type == "WINDOW"), None
+        )
+        if self._window_region is None:
+            self.report({"ERROR"}, "The 3D Viewport window region is unavailable")
+            return {"CANCELLED"}
+        self._region_3d = context.space_data.region_3d
+        self._plane_z = float(context.scene.cursor.location.z)
+        self._points = []
+        self._drawing = False
+        context.window_manager.modal_handler_add(self)
+        context.workspace.status_text_set("Left-drag to draw a closed region boundary; release to finish; Esc to cancel")
+        return {"RUNNING_MODAL"}
+
+    def _sample(self, event):
+        coord = (
+            event.mouse_x - self._window_region.x,
+            event.mouse_y - self._window_region.y,
+        )
+        origin = view3d_utils.region_2d_to_origin_3d(
+            self._window_region, self._region_3d, coord
+        )
+        direction = view3d_utils.region_2d_to_vector_3d(
+            self._window_region, self._region_3d, coord
+        )
+        plane_point = Vector((0.0, 0.0, self._plane_z))
+        intersection = geometry.intersect_line_plane(
+            origin, origin + direction * 100000.0,
+            plane_point, Vector((0.0, 0.0, 1.0)),
+        )
+        if intersection is None:
+            return
+        point = (float(intersection.x), float(intersection.y), self._plane_z)
+        if not self._points or math.hypot(
+            point[0] - self._points[-1][0], point[1] - self._points[-1][1]
+        ) >= self.minimum_spacing_pixels * 2.0:
+            self._points.append(point)
+
+    def modal(self, context, event):
+        if event.type == "ESC":
+            context.workspace.status_text_set(None)
+            return {"CANCELLED"}
+        if event.type == "LEFTMOUSE" and event.value == "PRESS":
+            self._drawing = True
+            self._sample(event)
+            return {"RUNNING_MODAL"}
+        if event.type == "MOUSEMOVE" and self._drawing:
+            self._sample(event)
+            return {"RUNNING_MODAL"}
+        if event.type == "LEFTMOUSE" and event.value == "RELEASE" and self._drawing:
+            self._sample(event)
+            context.workspace.status_text_set(None)
+            if len(self._points) < 3:
+                self.report({"WARNING"}, "Draw a boundary with at least three distinct points")
+                return {"CANCELLED"}
+            try:
+                _make_region_curve(
+                    context, self._points, "POLYGON", "WorldRegion_Freehand"
+                )
+            except ValueError as exc:
+                self.report({"ERROR"}, str(exc))
+                return {"CANCELLED"}
+            self.report({"INFO"}, "Freehand region created. Edit its Poly spline to refine the boundary.")
+            return {"FINISHED"}
+        return {"RUNNING_MODAL"}
+
+
+def _region_bounds_union(region_object):
+    current = polygon_bounds(
+        _curve_world_polygon(region_object),
+        region_object.rblx_world_region.transition_distance_studs,
+    )
+    previous = region_object.get("rblx_world_region_last_bounds")
+    if not previous or len(previous) != 4:
+        return current
+    return (
+        min(float(previous[0]), current[0]),
+        max(float(previous[1]), current[1]),
+        min(float(previous[2]), current[2]),
+        max(float(previous[3]), current[3]),
+    )
+
+
+def _grid_window_for_bounds(bounds, width, depth, origin_x, origin_y, nx, ny):
+    min_x, max_x, min_y, max_y = bounds
+    dx, dy = width / float(nx - 1), depth / float(ny - 1)
+    world_min_x, world_min_y = origin_x - width * 0.5, origin_y - depth * 0.5
+    x0 = max(0, int(math.floor((min_x - world_min_x) / dx)))
+    x1 = min(nx, int(math.ceil((max_x - world_min_x) / dx)) + 1)
+    y0 = max(0, int(math.floor((min_y - world_min_y) / dy)))
+    y1 = min(ny, int(math.ceil((max_y - world_min_y) / dy)) + 1)
+    return x0, max(x0 + 1, x1), y0, max(y0 + 1, y1)
+
+
+def _read_point_attribute(attribute, count, default=0.0, dtype="value"):
+    try:
+        import numpy as np
+        values = np.full(count, default, dtype=np.float64)
+        if attribute is not None and len(attribute.data) == count:
+            attribute.data.foreach_get(dtype, values)
+        return values
+    except ImportError:
+        if attribute is None:
+            return [default] * count
+        return [getattr(item, dtype) for item in attribute.data]
+
+
+def _write_point_attribute(mesh, name, data_type, values):
+    attribute = mesh.attributes.get(name)
+    if attribute is None or attribute.domain != "POINT" or attribute.data_type != data_type:
+        if attribute is not None:
+            mesh.attributes.remove(attribute)
+        attribute = mesh.attributes.new(name, type=data_type, domain="POINT")
+    flat = values.reshape(-1) if hasattr(values, "reshape") else [
+        value for row in values for value in row
+    ]
+    attribute.data.foreach_set("value", flat)
+    return attribute
+
+
+def _rebuild_region_area(context, source, region_object=None, bounds_override=None):
+    settings = context.scene.rblx_terrain
+    if source is None or source.type != "MESH":
+        raise ValueError("Generate terrain before updating a region")
+    if bpy.data.collections.get(source.name + "_RobloxChunks") is not None:
+        raise ValueError("Regenerate the unchunked source mesh before updating individual regions")
+    nx = int(source.get("rblxterrain_resolution", 0))
+    ny = int(source.get("rblxterrain_resolution_z", nx))
+    if nx < 2 or ny < 2 or len(source.data.vertices) != nx * ny:
+        raise ValueError("The selected terrain is not a supported regular heightfield")
+    world_base = source.data.attributes.get("RBLX_WorldBaseElevation")
+    base_attr = source.data.attributes.get("RBLX_BaseElevation")
+    elevation_attr = source.data.attributes.get("RBLX_Elevation")
+    if any(attribute is None or len(attribute.data) != nx * ny for attribute in (world_base, base_attr, elevation_attr)):
+        raise ValueError("This terrain predates World Designer. Regenerate it once to create regional base layers.")
+    origin_x = float(source.get("rblxterrain_origin_x_studs", settings.origin_x))
+    origin_y = float(source.get("rblxterrain_origin_y_studs", settings.origin_y))
+    width = float(source.get("rblxterrain_width_studs", settings.width))
+    depth = float(source.get("rblxterrain_depth_studs", settings.depth))
+    height = float(source.get("rblxterrain_height_studs", settings.height))
+    sea_level = float(source.get("rblxterrain_sea_level_y_studs", settings.sea_level_y))
+    if min(width, depth, height) <= 0:
+        raise ValueError("Terrain dimensions or vertical range are invalid")
+
+    if bounds_override is not None:
+        bounds = bounds_override
+    elif region_object is not None:
+        bounds = _region_bounds_union(region_object)
+    else:
+        raise ValueError("Select a World Designer region boundary")
+
+    try:
+        import numpy as np
+        raw_world_base = np.empty(nx * ny, dtype=np.float64)
+        world_base.data.foreach_get("value", raw_world_base)
+        old_base = np.empty(nx * ny, dtype=np.float64)
+        base_attr.data.foreach_get("value", old_base)
+        world_base_grid = (raw_world_base.reshape((ny, nx)) - sea_level) / height
+        sculpt_delta = np.empty(nx * ny * 3, dtype=np.float64)
+        source.data.vertices.foreach_get("co", sculpt_delta)
+        sculpt_delta = sculpt_delta.reshape((ny, nx, 3))[:, :, 2] + float(source.location.z) - old_base.reshape((ny, nx))
+        index_window = _grid_window_for_bounds(bounds, width, depth, origin_x, origin_y, nx, ny)
+    except ImportError:
+        raw_world_base = [float(item.value) for item in world_base.data]
+        old_base = [float(item.value) for item in base_attr.data]
+        world_base_grid = [
+            [(raw_world_base[y*nx+x]-sea_level)/height for x in range(nx)]
+            for y in range(ny)
+        ]
+        sculpt_delta = [
+            [
+                source.data.vertices[y*nx+x].co.z + float(source.location.z) - old_base[y*nx+x]
+                for x in range(nx)
+            ]
+            for y in range(ny)
+        ]
+        index_window = _grid_window_for_bounds(bounds, width, depth, origin_x, origin_y, nx, ny)
+
+    region_specs = collect_world_region_specs(context.scene)
+    region_fields = apply_region_layers(
+        world_base_grid, region_specs, width=width, depth=depth,
+        origin_x=origin_x, origin_y=origin_y, world_span=float(source.get("rblxterrain_world_span_studs", settings.world_span)),
+        vertical_range=height, seed=int(source.get("rblxterrain_seed", settings.seed)),
+        global_climate=str(source.get("rblxterrain_climate_profile", settings.biome)),
+    )
+    revised_grid = region_fields["height_grid"]
+    x0, x1, y0, y1 = index_window
+
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            index = y * nx + x
+            new_base = sea_level + float(revised_grid[y][x]) * height
+            old_delta = float(sculpt_delta[y][x] if hasattr(sculpt_delta, "shape") else sculpt_delta[y][x])
+            base_attr.data[index].value = new_base
+            source.data.vertices[index].co.z = new_base + old_delta - float(source.location.z)
+            elevation_attr.data[index].value = new_base + old_delta
+
+    # Reclassify all samples so climate and biome boundaries remain consistent
+    # where the updated region overlaps another region or a painted override.
+    try:
+        import numpy as np
+        coordinates = np.empty(nx * ny * 3, dtype=np.float64)
+        source.data.vertices.foreach_get("co", coordinates)
+        current = coordinates.reshape((ny, nx, 3))[:, :, 2] + float(source.location.z)
+        surface_grid = (current - sea_level) / height
+        dx, dy = width / (nx - 1), depth / (ny - 1)
+        slopes = np.zeros((ny, nx), dtype=np.float32)
+        slopes[:, 1:-1] = np.arctan(
+            np.sqrt(
+                ((surface_grid[:, 2:] - surface_grid[:, :-2]) * height / (2.0*dx)) ** 2
+                + ((surface_grid[2:, 1:-1] - surface_grid[:-2, 1:-1]) * height / (2.0*dy)) ** 2
+            )
+        ) / (math.pi * 0.5)
+        slopes[1:-1, :] = np.arctan(
+            np.sqrt(
+                ((surface_grid[1:-1, 2:] - surface_grid[1:-1, :-2]) * height / (2.0*dx)) ** 2
+                + ((surface_grid[2:, :] - surface_grid[:-2, :]) * height / (2.0*dy)) ** 2
+            )
+        ) / (math.pi * 0.5)
+        manual_ids_attr = source.data.attributes.get("RBLX_ManualBiomeOverride")
+        manual_strength_attr = source.data.attributes.get("RBLX_ManualBiomeOverrideStrength")
+        if manual_ids_attr is None:
+            manual_ids_attr = source.data.attributes.get("RBLX_BiomeOverride")
+            manual_strength_attr = source.data.attributes.get("RBLX_BiomeOverrideStrength")
+        manual_ids = _read_point_attribute(manual_ids_attr, nx*ny, 0, "value").reshape((ny, nx))
+        manual_strengths = _read_point_attribute(manual_strength_attr, nx*ny, 0.0, "value").reshape((ny, nx))
+        combined_ids, combined_strengths = combine_biome_overrides(
+            region_fields, manual_ids, manual_strengths
+        )
+        biome_fields = build_biome_fields(
+            surface_grid, slopes,
+            seed=int(source.get("rblxterrain_seed", settings.seed)),
+            world_span=float(source.get("rblxterrain_world_span_studs", settings.world_span)),
+            origin_x=origin_x, origin_z=origin_y, width_studs=width, depth_studs=depth,
+            climate_profile=str(source.get("rblxterrain_climate_profile", settings.biome)),
+            biome_override_grid=combined_ids,
+            biome_override_strength_grid=combined_strengths,
+            temperature_bias_grid=region_fields["temperature_bias"],
+            moisture_bias_grid=region_fields["moisture_bias"],
+        )
+        _write_point_attribute(source.data, "RBLX_BiomeId", "FLOAT", biome_fields["biome_ids"])
+        _write_point_attribute(source.data, "RBLX_Temperature", "FLOAT", biome_fields["temperature"])
+        _write_point_attribute(source.data, "RBLX_Moisture", "FLOAT", biome_fields["moisture"])
+        _write_point_attribute(source.data, "RBLX_BiomeOverride", "INT", combined_ids)
+        _write_point_attribute(source.data, "RBLX_BiomeOverrideStrength", "FLOAT", combined_strengths)
+    except ImportError:
+        pass
+
+    if region_object is not None:
+        region_object["rblx_world_region_last_bounds"] = list(
+            polygon_bounds(_curve_world_polygon(region_object), region_object.rblx_world_region.transition_distance_studs)
+        )
+    source.data.update()
+    return index_window
+
+
+class RBLX_OT_update_world_region(bpy.types.Operator):
+    bl_idname = "rblx_terrain.update_world_region"
+    bl_label = "Update Selected Region"
+    bl_description = "Rebuild only the selected region footprint from the stored procedural base"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        region_object = context.view_layer.objects.active
+        if (region_object is None or region_object.type != "CURVE"
+                or not region_object.rblx_world_region.is_region):
+            self.report({"ERROR"}, "Select a World Designer region boundary")
+            return {"CANCELLED"}
+        source = bpy.data.objects.get(context.scene.rblx_terrain.output_name)
+        try:
+            window = _rebuild_region_area(context, source, region_object)
+        except (ValueError, RuntimeError, TypeError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        self.report(
+            {"INFO"},
+            "Updated region in sample window X %d:%d, Y %d:%d" % window,
+        )
+        return {"FINISHED"}
+
+
+class RBLX_OT_delete_world_region(bpy.types.Operator):
+    bl_idname = "rblx_terrain.delete_world_region"
+    bl_label = "Delete Selected Region"
+    bl_description = "Remove the selected region and restore its affected terrain from the procedural base"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.view_layer.objects.active
+        return bool(obj and obj.type == "CURVE" and obj.rblx_world_region.is_region)
+
+    def execute(self, context):
+        region_object = context.view_layer.objects.active
+        bounds = region_object.get("rblx_world_region_last_bounds")
+        if not bounds:
+            try:
+                bounds = polygon_bounds(
+                    _curve_world_polygon(region_object),
+                    region_object.rblx_world_region.transition_distance_studs,
+                )
+            except ValueError as exc:
+                self.report({"ERROR"}, str(exc))
+                return {"CANCELLED"}
+        name = region_object.name
+        bpy.data.objects.remove(region_object, do_unlink=True)
+        source = bpy.data.objects.get(context.scene.rblx_terrain.output_name)
+        try:
+            _rebuild_region_area(context, source, bounds_override=bounds)
+        except (ValueError, RuntimeError, TypeError) as exc:
+            self.report({"ERROR"}, "Region removed; regenerate terrain to restore it: %s" % exc)
+            return {"CANCELLED"}
+        self.report({"INFO"}, "Removed %s and restored its affected area" % name)
+        return {"FINISHED"}
+
+
+CLASSES = (
+    RBLX_PG_WorldRegion,
+    RBLX_OT_add_world_region,
+    RBLX_OT_draw_freehand_world_region,
+    RBLX_OT_update_world_region,
+    RBLX_OT_delete_world_region,
+)
