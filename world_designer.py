@@ -408,13 +408,28 @@ def sync_region_water_surfaces(scene):
         water_name = "RBLX_WaterSurface_" + region_object.name
         terrain_settings = getattr(scene, "rblx_terrain", None)
         layer_stack = getattr(terrain_settings, "layers", ()) if terrain_settings is not None else ()
-        lake_layer_enabled = (
-            not layer_stack
-            or any(
-                layer.kind == "LAKE_BASIN" and layer.enabled and layer.opacity > 0.0
-                for layer in layer_stack
-            )
-        )
+        lake_layer_enabled = not layer_stack
+        if layer_stack:
+            for layer in layer_stack:
+                if (
+                    layer.kind != "LAKE_BASIN"
+                    or not layer.enabled
+                    or layer.opacity <= 0.0
+                ):
+                    continue
+                selected_names = {
+                    name.strip().casefold()
+                    for name in layer.mask_regions.split(",")
+                    if name.strip()
+                }
+                region_key = region_object.name.casefold()
+                mask_mode = layer.mask_mode
+                if mask_mode == "INCLUDE" and region_key not in selected_names:
+                    continue
+                if mask_mode == "EXCLUDE" and region_key in selected_names:
+                    continue
+                lake_layer_enabled = True
+                break
         should_exist = (
             settings.enabled
             and settings.feature_type == "LAKE"
