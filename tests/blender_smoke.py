@@ -820,6 +820,13 @@ try:
     settings.erosion_iterations = 8
     settings.river_strength = 0.025
     settings.thermal_iterations = 1
+    # Connected erosion permits changing the erosion controls, but verifies
+    # that the base terrain, procedural stack and region state still match.
+    active_field_signature = operator_module._terrain_generation_field_signature(
+        settings, context_scene
+    )
+    assert active_field_signature == source.get("rblxterrain_field_signature")
+    assert active_field_signature == east.get("rblxterrain_field_signature")
     result = bpy.ops.rblx_terrain.connected_erosion()
     assert "FINISHED" in result, result
     settings.erosion_iterations = 0
