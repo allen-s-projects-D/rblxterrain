@@ -159,6 +159,7 @@ def simulate_2d_surface_hydrology(
     deposition_rate_mm_per_hour=2.0,
     open_boundary=True,
     outlet_elevation_studs=None,
+    return_water_grid=False,
 ):
     """Simulate 2D rainfall-runoff, overland flow and sediment exchange.
 
@@ -420,7 +421,7 @@ def simulate_2d_surface_hydrology(
     sediment_tolerance = max(1.0e-8, total_eroded * 1.0e-8)
     if abs(sediment_balance) > sediment_tolerance:
         raise RuntimeError("2D hydrology sediment balance failed by %.12g m³" % sediment_balance)
-    return {
+    result = {
         "steps": steps,
         "cell_count": rows * columns,
         "duration_seconds": duration,
@@ -439,6 +440,20 @@ def simulate_2d_surface_hydrology(
         "eroded_or_deposited_cell_count": len(changed_cells),
         "open_boundary": bool(open_boundary),
     }
+    if return_water_grid:
+        result["water_depth_grid_m"] = [
+            [water[z][x] / cell_area for x in range(columns)]
+            for z in range(rows)
+        ]
+        result["water_surface_grid_studs"] = [
+            [
+                elevations[z][x]
+                + (water[z][x] / cell_area) / STUDS_TO_METERS
+                for x in range(columns)
+            ]
+            for z in range(rows)
+        ]
+    return result
 
 
 def analyze_watersheds(grid):
