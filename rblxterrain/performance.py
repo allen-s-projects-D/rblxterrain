@@ -79,10 +79,10 @@ def estimate_generation_memory(samples_x, samples_z, numpy_available=True):
 
 
 def validate_tile_boundaries(tiles, tolerance=1.0e-4):
-    """Compare every touching tile edge before a multi-tile edit is committed.
+    """Compare touching tile edges without allocating data for unrelated pairs.
 
     Tile mappings contain grid, origin_x/origin_y, width and depth. Returns
-    one diagnostic per shared edge; incompatible sample lattices are invalid.
+    diagnostics for shared edges, including sample-lattice compatibility.
     """
     tolerance = float(tolerance)
     if not math.isfinite(tolerance) or tolerance < 0.0:
@@ -105,43 +105,69 @@ def validate_tile_boundaries(tiles, tolerance=1.0e-4):
             "min_x": ox - width * 0.5, "max_x": ox + width * 0.5,
             "min_y": oy - depth * 0.5, "max_y": oy + depth * 0.5,
         })
+
     diagnostics = []
-    for i, a in enumerate(prepared):
-        for b in prepared[i + 1:]:
-            for side, touches, same_span, same_spacing, values_a, values_b in (
-                ("EAST/WEST", abs(a["max_x"] - b["min_x"]) <= tolerance,
-                 abs(a["min_y"] - b["min_y"]) <= tolerance and abs(a["max_y"] - b["max_y"]) <= tolerance,
-                 a["rows"] == b["rows"] and abs(a["dz"] - b["dz"]) <= tolerance,
-                 [row[-1] for row in a["grid"]], [row[0] for row in b["grid"]]),
-                ("WEST/EAST", abs(b["max_x"] - a["min_x"]) <= tolerance,
-                 abs(a["min_y"] - b["min_y"]) <= tolerance and abs(a["max_y"] - b["max_y"]) <= tolerance,
-                 a["rows"] == b["rows"] and abs(a["dz"] - b["dz"]) <= tolerance,
-                 [row[0] for row in a["grid"]], [row[-1] for row in b["grid"]]),
-                ("NORTH/SOUTH", abs(a["max_y"] - b["min_y"]) <= tolerance,
-                 abs(a["min_x"] - b["min_x"]) <= tolerance and abs(a["max_x"] - b["max_x"]) <= tolerance,
-                 a["columns"] == b["columns"] and abs(a["dx"] - b["dx"]) <= tolerance,
-                 list(a["grid"][-1]), list(b["grid"][0])),
-                ("SOUTH/NORTH", abs(b["max_y"] - a["min_y"]) <= tolerance,
-                 abs(a["min_x"] - b["min_x"]) <= tolerance and abs(a["max_x"] - b["max_x"]) <= tolerance,
-                 a["columns"] == b["columns"] and abs(a["dx"] - b["dx"]) <= tolerance,
-                 list(a["grid"][0]), list(b["grid"][-1])),
-            ):
-                if not touches or not same_span:
-                    continue
-                compatible = same_spacing and len(values_a) == len(values_b)
-                differences = (
-                    [abs(float(x) - float(y)) for x, y in zip(values_a, values_b)]
-                    if compatible else []
+
+    def record_edge(a, b, side, compatible, values_a, values_b):
+        differences = (
+            [abs(float(x) - float(y)) for x, y in zip(values_a, values_b)]
+            if compatible else []
+        )
+        maximum_error = max(differences, default=None)
+        diagnostics.append({
+            "tiles": (a["name"], b["name"]),
+            "side": side,
+            "valid": bool(compatible and maximum_error is not None and maximum_error <= tolerance),
+            "sample_count": len(differences),
+            "max_error": maximum_error,
+            "reason": None if compatible else "Touching tile edges use different sample lattices",
+        })
+
+    for index, a in enumerate(prepared):
+        for b in prepared[index + 1:]:
+            same_z_span = (
+                abs(a["min_y"] - b["min_y"]) <= tolerance
+                and abs(a["max_y"] - b["max_y"]) <= tolerance
+            )
+            same_x_span = (
+                abs(a["min_x"] - b["min_x"]) <= tolerance
+                and abs(a["max_x"] - b["max_x"]) <= tolerance
+            )
+
+            if same_z_span and abs(a["max_x"] - b["min_x"]) <= tolerance:
+                compatible = (
+                    a["rows"] == b["rows"]
+                    and abs(a["dz"] - b["dz"]) <= tolerance
+                    and a["rows"] == b["rows"]
                 )
-                maximum_error = max(differences, default=None)
-                diagnostics.append({
-                    "tiles": (a["name"], b["name"]),
-                    "side": side,
-                    "valid": bool(compatible and maximum_error is not None and maximum_error <= tolerance),
-                    "sample_count": len(differences),
-                    "max_error": maximum_error,
-                    "reason": None if compatible else "Touching tile edges use different sample lattices",
-                })
+                record_edge(
+                    a, b, "EAST/WEST", compatible,
+                    (row[-1] for row in a["grid"]),
+                    (row[0] for row in b["grid"]),
+                )
+            if same_z_span and abs(b["max_x"] - a["min_x"]) <= tolerance:
+                compatible = (
+                    a["rows"] == b["rows"]
+                    and abs(a["dz"] - b["dz"]) <= tolerance
+                )
+                record_edge(
+                    a, b, "WEST/EAST", compatible,
+                    (row[0] for row in a["grid"]),
+                    (row[-1] for row in b["grid"]),
+                )
+            if same_x_span and abs(a["max_y"] - b["min_y"]) <= tolerance:
+                compatible = (
+                    a["columns"] == b["columns"]
+                    and abs(a["dx"] - b["dx"]) <= tolerance
+                )
+                record_edge(a, b, "NORTH/SOUTH", compatible, a["grid"][-1], b["grid"][0])
+            if same_x_span and abs(b["max_y"] - a["min_y"]) <= tolerance:
+                compatible = (
+                    a["columns"] == b["columns"]
+                    and abs(a["dx"] - b["dx"]) <= tolerance
+                )
+                record_edge(a, b, "SOUTH/NORTH", compatible, a["grid"][0], b["grid"][-1])
+
     return {
         "valid": all(item["valid"] for item in diagnostics),
         "shared_edge_count": len(diagnostics),
