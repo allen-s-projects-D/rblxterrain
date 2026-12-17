@@ -439,3 +439,472 @@ def simulate_2d_surface_hydrology(
         "eroded_or_deposited_cell_count": len(changed_cells),
         "open_boundary": bool(open_boundary),
     }
+
+
+def analyze_watersheds(grid):
+    """Return deterministic D8 watersheds, basin IDs, flow accumulation and stream order."""
+    rows = len(grid)
+    columns = len(grid[0]) if rows else 0
+    if rows < 3 or columns < 3 or any(len(row) != columns for row in grid):
+        raise ValueError("Watershed analysis requires a rectangular heightfield of at least 3 x 3")
+    elevations = [[float(value) for value in row] for row in grid]
+    if not all(math.isfinite(value) for row in elevations for value in row):
+        raise ValueError("Watershed analysis requires finite elevations")
+
+    filled, flood_receiver = _priority_flood(elevations)
+    count = rows * columns
+    receivers = [-1] * count
+    directions = [[-1] * columns for _ in range(rows)]
+    direction_lookup = {(ox, oy): index for index, (ox, oy, _d) in enumerate(_NEIGHBORS)}
+
+    for y in range(rows):
+        for x in range(columns):
+            index = y * columns + x
+            if x == 0 or x == columns - 1 or y == 0 or y == rows - 1:
+                continue
+            best = None
+            best_slope = -1.0
+            for ox, oy, distance in _NEIGHBORS:
+                nx, ny = x + ox, y + oy
+                drop = filled[y][x] - filled[ny][nx]
+                if drop <= 0.0:
+                    continue
+                slope = drop / distance
+                candidate = (ny * columns + nx, ox, oy)
+                if (
+                    slope > best_slope + 1e-15
+                    or (abs(slope - best_slope) <= 1e-15 and
+                        (best is None or candidate[0] < best[0]))
+                ):
+                    best_slope, best = slope, candidate
+            if best is None:
+                parent = flood_receiver[y][x]
+                if parent >= 0:
+                    py, px = divmod(parent, columns)
+                    best = (parent, px - x, py - y)
+            if best is not None:
+                receivers[index] = int(best[0])
+                directions[y][x] = direction_lookup.get((best[1], best[2]), -1)
+
+    order = sorted(
+        range(count),
+        key=lambda index: (filled[index // columns][index % columns], index),
+        reverse=True,
+    )
+    accumulation = [1.0] * count
+    mfd_accumulation = _multiple_flow_accumulation(elevations, filled, flood_receiver)
+    stream_order = [1] * count
+    maximum_upstream_order = [0] * count
+    maximum_upstream_count = [0] * count
+    for index in order:
+        if maximum_upstream_order[index] > 0:
+            stream_order[index] = maximum_upstream_order[index] + (
+                1 if maximum_upstream_count[index] >= 2 else 0
+            )
+        target = receivers[index]
+        if target >= 0:
+            accumulation[target] += accumulation[index]
+            upstream_order = stream_order[index]
+            if upstream_order > maximum_upstream_order[target]:
+                maximum_upstream_order[target] = upstream_order
+                maximum_upstream_count[target] = 1
+            elif upstream_order == maximum_upstream_order[target]:
+                maximum_upstream_count[target] += 1
+
+    outlet_for = [-1] * count
+    for index in range(count):
+        if outlet_for[index] >= 0:
+            continue
+        path = []
+        current = index
+        while outlet_for[current] < 0 and receivers[current] >= 0:
+            path.append(current)
+            current = receivers[current]
+        outlet = current if receivers[current] < 0 else outlet_for[current]
+        outlet_for[current] = outlet
+        for item in reversed(path):
+            outlet_for[item] = outlet
+
+    terminal_indices = sorted(set(outlet_for))
+    outlet_ids = {index: number + 1 for number, index in enumerate(terminal_indices)}
+    basin_ids = [
+        [outlet_ids[outlet_for[y * columns + x]] for x in range(columns)]
+        for y in range(rows)
+    ]
+    accumulation_grid = [
+        [accumulation[y * columns + x] for x in range(columns)]
+        for y in range(rows)
+    ]
+    stream_order_grid = [
+        [stream_order[y * columns + x] for x in range(columns)]
+        for y in range(rows)
+    ]
+    mfd_grid = [[float(value) for value in row] for row in mfd_accumulation]
+    outlets = []
+    for index in terminal_indices:
+        y, x = divmod(index, columns)
+        outlets.append({
+            "basin_id": outlet_ids[index], "x": x, "y": y,
+            "area_cells": float(accumulation[index]),
+            "stream_order": int(stream_order[index]),
+        })
+    outlets.sort(key=lambda item: (-item["area_cells"], item["basin_id"]))
+    return {
+        "width": columns, "height": rows, "filled_grid": filled,
+        "receivers": receivers, "flow_directions": directions,
+        "accumulation": accumulation_grid, "mfd_accumulation": mfd_grid,
+        "stream_order": stream_order_grid, "basin_ids": basin_ids,
+        "outlets": outlets, "basin_count": len(outlets), "order": order,
+    }
+
+
+def trace_downstream(analysis, start_x, start_y, max_steps=None):
+    """Trace a sample downstream to its boundary outlet as (x, y) cell pairs."""
+    width, height = int(analysis["width"]), int(analysis["height"])
+    x, y = int(start_x), int(start_y)
+    if not (0 <= x < width and 0 <= y < height):
+        raise ValueError("Downstream start cell is outside the analysed heightfield")
+    receivers = analysis["receivers"]
+    limit = height * width if max_steps is None else max(1, int(max_steps))
+    path, visited = [], set()
+    current = y * width + x
+    while current >= 0 and len(path) < limit:
+        if current in visited:
+            raise RuntimeError("Watershed receiver graph contains a cycle")
+        visited.add(current)
+        cy, cx = divmod(current, width)
+        path.append((cx, cy))
+        current = int(receivers[current])
+    if current >= 0:
+        raise RuntimeError("Downstream path exceeded its safe traversal limit")
+    return path
+
+
+def extract_river_network(analysis, minimum_accumulation_cells=24, minimum_order=1, basin_id=None):
+    """Extract connected channel reaches; confluences split reaches but share endpoints."""
+    width, height = int(analysis["width"]), int(analysis["height"])
+    minimum_accumulation = float(minimum_accumulation_cells)
+    minimum_order = int(minimum_order)
+    if not math.isfinite(minimum_accumulation) or minimum_accumulation < 1.0:
+        raise ValueError("Minimum river accumulation must be at least one cell")
+    if minimum_order < 1 or minimum_order > 32:
+        raise ValueError("Minimum Strahler order must be from 1 to 32")
+    accumulation, orders, basins = (
+        analysis["accumulation"], analysis["stream_order"], analysis["basin_ids"]
+    )
+    receivers = analysis["receivers"]
+    channel = [False] * (width * height)
+    upstream_count = [0] * (width * height)
+    for y in range(height):
+        for x in range(width):
+            if (float(accumulation[y][x]) >= minimum_accumulation
+                    and int(orders[y][x]) >= minimum_order
+                    and (basin_id is None or int(basins[y][x]) == int(basin_id))):
+                channel[y * width + x] = True
+    channel_cells = [index for index, included in enumerate(channel) if included]
+    for index in channel_cells:
+        target = int(receivers[index])
+        if target >= 0 and channel[target]:
+            upstream_count[target] += 1
+
+    starts = [
+        index for index in channel_cells
+        if upstream_count[index] != 1 or receivers[index] < 0
+        or not channel[int(receivers[index])]
+    ]
+    starts.sort(key=lambda index: (
+        -float(accumulation[index // width][index % width]), index
+    ))
+    visited, reaches = set(), []
+    for start in starts:
+        if start in visited:
+            continue
+        path = [start]
+        current = start
+        while True:
+            target = int(receivers[current])
+            if target < 0 or not channel[target]:
+                break
+            if upstream_count[target] != 1:
+                path.append(target)
+                break
+            if target in visited:
+                break
+            path.append(target)
+            current = target
+        if len(path) >= 2:
+            for item in path:
+                if item == path[-1] and upstream_count[item] > 1:
+                    continue
+                visited.add(item)
+            cells = [(item % width, item // width) for item in path]
+            reaches.append({
+                "id": "reach_%04d" % (len(reaches) + 1),
+                "cells": cells,
+                "upstream_count": int(upstream_count[path[0]]),
+                "downstream_cell": list(cells[-1]),
+                "basin_id": int(basins[cells[0][1]][cells[0][0]]),
+                "maximum_accumulation_cells": max(
+                    float(accumulation[y][x]) for x, y in cells
+                ),
+                "stream_order": max(int(orders[y][x]) for x, y in cells),
+            })
+
+    for start in channel_cells:
+        if start in visited:
+            continue
+        cells = [
+            cell for cell in trace_downstream(
+                analysis, start % width, start // width
+            ) if channel[cell[1] * width + cell[0]]
+        ]
+        if len(cells) >= 2:
+            reaches.append({
+                "id": "reach_%04d" % (len(reaches) + 1),
+                "cells": cells, "upstream_count": int(upstream_count[start]),
+                "downstream_cell": list(cells[-1]),
+                "basin_id": int(basins[cells[0][1]][cells[0][0]]),
+                "maximum_accumulation_cells": max(
+                    float(accumulation[y][x]) for x, y in cells
+                ),
+                "stream_order": max(int(orders[y][x]) for x, y in cells),
+            })
+            visited.update(cell[1] * width + cell[0] for cell in cells)
+
+    reaches.sort(key=lambda item: (
+        item["basin_id"], -item["stream_order"],
+        -item["maximum_accumulation_cells"],
+        item["cells"][0][1], item["cells"][0][0],
+    ))
+    for index, reach in enumerate(reaches, 1):
+        reach["id"] = "reach_%04d" % index
+    return {
+        "reaches": reaches,
+        "channel_cell_count": len(channel_cells),
+        "confluence_count": sum(1 for index in channel_cells if upstream_count[index] > 1),
+        "headwater_count": sum(1 for index in channel_cells if upstream_count[index] == 0),
+        "maximum_order": max((reach["stream_order"] for reach in reaches), default=0),
+    }
+
+
+def carve_river_network(
+    grid, reaches, spacing_x_studs, spacing_y_studs, vertical_range_studs,
+    *, channel_width_studs=10.0, channel_depth_studs=5.0,
+    valley_width_studs=96.0, valley_depth_studs=12.0,
+):
+    """Carve channel beds and broad valleys around extracted D8 reaches."""
+    rows, columns = len(grid), len(grid[0]) if grid else 0
+    if rows < 2 or columns < 2 or any(len(row) != columns for row in grid):
+        raise ValueError("River-network carving needs a rectangular heightfield")
+    sx, sy = float(spacing_x_studs), float(spacing_y_studs)
+    vertical = float(vertical_range_studs)
+    width, depth = float(channel_width_studs), float(channel_depth_studs)
+    valley_width, valley_depth = float(valley_width_studs), float(valley_depth_studs)
+    numeric = (sx, sy, vertical, width, depth, valley_width, valley_depth)
+    if not all(math.isfinite(value) for value in numeric) or min(sx, sy, vertical) <= 0:
+        raise ValueError("River-network dimensions and scales must be finite and positive")
+    if min(width, depth, valley_width, valley_depth) < 0 or width <= 0 or valley_width < width:
+        raise ValueError("River channel/valley widths and depths are invalid")
+    maximum_order = max((int(reach.get("stream_order", 1)) for reach in reaches), default=1)
+    changed, total_carve = set(), 0.0
+    for reach in reaches:
+        cells = reach.get("cells", ())
+        if len(cells) < 2:
+            continue
+        order_scale = min(2.5, 1.0 + 0.22 * (max(1, int(reach.get("stream_order", 1))) - 1))
+        reach_width, reach_depth = width * order_scale, depth * order_scale
+        reach_valley_width = valley_width * order_scale
+        reach_valley_depth = valley_depth * min(1.8, order_scale)
+        for first, second in zip(cells, cells[1:]):
+            ax, ay = float(first[0]) * sx, float(first[1]) * sy
+            bx, by = float(second[0]) * sx, float(second[1]) * sy
+            dx, dy = bx - ax, by - ay
+            length_sq = dx * dx + dy * dy
+            if length_sq <= 1e-12:
+                continue
+            radius = reach_valley_width * 0.5
+            x0 = max(0, int(math.floor((min(ax, bx) - radius) / sx)))
+            x1 = min(columns - 1, int(math.ceil((max(ax, bx) + radius) / sx)))
+            y0 = max(0, int(math.floor((min(ay, by) - radius) / sy)))
+            y1 = min(rows - 1, int(math.ceil((max(ay, by) + radius) / sy)))
+            for y in range(y0, y1 + 1):
+                pz = y * sy
+                for x in range(x0, x1 + 1):
+                    px = x * sx
+                    amount = max(0.0, min(1.0, ((px-ax)*dx + (pz-ay)*dy) / length_sq))
+                    distance = math.hypot(px-(ax+amount*dx), pz-(ay+amount*dy))
+                    if distance > radius:
+                        continue
+                    channel_factor = max(
+                        0.0, 1.0-distance/max(reach_width*0.5, 1e-6)
+                    ) ** 2
+                    valley_factor = math.exp(
+                        -2.75 * (distance/max(radius, 1e-6)) ** 2
+                    )
+                    removal = (
+                        reach_depth * channel_factor
+                        + reach_valley_depth * valley_factor
+                    ) / vertical
+                    if removal > 0.0:
+                        grid[y][x] = float(grid[y][x]) - removal
+                        changed.add((x, y))
+                        total_carve += removal * vertical
+    return {
+        "changed_cells": len(changed), "total_carve_studs_sample": total_carve,
+        "maximum_order": maximum_order, "river_reach_count": len(reaches),
+    }
+
+
+def _coastal_distance_field(grid, sea_level_studs, spacing_x_studs, spacing_y_studs):
+    """Distance from land samples to the nearest shoreline, restricted to land."""
+    import heapq
+    rows, columns = len(grid), len(grid[0]) if grid else 0
+    sx, sy, sea = float(spacing_x_studs), float(spacing_y_studs), float(sea_level_studs)
+    distances = [[float("inf")] * columns for _ in range(rows)]
+    queue = []
+    neighbors = ((-1, 0, sx), (1, 0, sx), (0, -1, sy), (0, 1, sy))
+    for y in range(rows):
+        for x in range(columns):
+            if float(grid[y][x]) <= sea:
+                continue
+            if any(
+                0 <= x+ox < columns and 0 <= y+oy < rows
+                and float(grid[y+oy][x+ox]) <= sea
+                for ox, oy, _ in neighbors
+            ):
+                distances[y][x] = 0.0
+                heapq.heappush(queue, (0.0, y, x))
+    while queue:
+        distance, y, x = heapq.heappop(queue)
+        if distance != distances[y][x]:
+            continue
+        for ox, oy, step in neighbors:
+            nx, ny = x+ox, y+oy
+            if not (0 <= nx < columns and 0 <= ny < rows):
+                continue
+            if float(grid[ny][nx]) <= sea:
+                continue
+            candidate = distance + step
+            if candidate < distances[ny][nx]:
+                distances[ny][nx] = candidate
+                heapq.heappush(queue, (candidate, ny, nx))
+    return distances
+
+
+def apply_coastal_shaping(
+    grid, spacing_x_studs, spacing_y_studs, sea_level_studs,
+    *, beach_width_studs=48.0, beach_height_studs=2.0,
+    tidal_flat_width_studs=36.0, tidal_flat_depth_studs=1.25,
+    cliff_band_width_studs=24.0, cliff_lip_height_studs=18.0,
+    island_spacing_studs=900.0, island_radius_studs=72.0,
+    island_peak_height_studs=28.0, island_seed=42, generate_islands=True,
+):
+    """Shape beaches, shallow tidal shelves, cliff lips and seeded offshore islets."""
+    rows, columns = len(grid), len(grid[0]) if grid else 0
+    if rows < 3 or columns < 3 or any(len(row) != columns for row in grid):
+        raise ValueError("Coastal shaping requires a rectangular heightfield of at least 3 x 3")
+    sx, sy, sea = float(spacing_x_studs), float(spacing_y_studs), float(sea_level_studs)
+    beach_width, beach_height = float(beach_width_studs), float(beach_height_studs)
+    tidal_width, tidal_depth = float(tidal_flat_width_studs), float(tidal_flat_depth_studs)
+    cliff_width, cliff_lip = float(cliff_band_width_studs), float(cliff_lip_height_studs)
+    island_spacing, island_radius = float(island_spacing_studs), float(island_radius_studs)
+    island_peak = float(island_peak_height_studs)
+    numeric = (
+        sx, sy, sea, beach_width, beach_height, tidal_width, tidal_depth,
+        cliff_width, cliff_lip, island_spacing, island_radius, island_peak,
+    )
+    if not all(math.isfinite(value) for value in numeric) or min(sx, sy) <= 0:
+        raise ValueError("Coastal shaping values must be finite and sample spacing positive")
+    if min(beach_width, tidal_width, cliff_width, island_spacing, island_radius) < 0:
+        raise ValueError("Coastal widths and island spacing cannot be negative")
+    if min(beach_height, tidal_depth, cliff_lip, island_peak) < 0:
+        raise ValueError("Coastal elevation values cannot be negative")
+
+    distances = _coastal_distance_field(grid, sea, sx, sy)
+    changed = set()
+    for y in range(rows):
+        for x in range(columns):
+            value = float(grid[y][x])
+            distance = distances[y][x]
+            if not math.isfinite(distance):
+                continue
+            if beach_width > 0.0 and distance <= beach_width:
+                t = max(0.0, min(1.0, distance / beach_width))
+                smooth = t*t*(3.0-2.0*t)
+                target = sea + beach_height*smooth
+                blend = 0.8*(1.0-smooth) + 0.35*smooth
+                revised = value*(1.0-blend) + target*blend
+                if abs(revised-value) > 1e-9:
+                    grid[y][x] = revised
+                    changed.add((x, y))
+            if cliff_width > 0.0 and cliff_lip > 0.0:
+                center = beach_width + cliff_width*0.5
+                band = math.exp(
+                    -2.5*((distance-center)/max(cliff_width*0.5, 1e-6))**2
+                )
+                if band > 0.01:
+                    grid[y][x] = float(grid[y][x]) + cliff_lip*band
+                    changed.add((x, y))
+
+    if tidal_width > 0.0 and tidal_depth > 0.0:
+        for y in range(rows):
+            for x in range(columns):
+                if float(grid[y][x]) >= sea:
+                    continue
+                nearest = float("inf")
+                for oy in (-1, 0, 1):
+                    for ox in (-1, 0, 1):
+                        nx, ny = x+ox, y+oy
+                        if 0 <= nx < columns and 0 <= ny < rows:
+                            nearest = min(nearest, distances[ny][nx])
+                if math.isfinite(nearest) and nearest <= tidal_width:
+                    target = sea - tidal_depth * (
+                        0.35 + 0.65*nearest/max(tidal_width, 1e-6)
+                    )
+                    if float(grid[y][x]) < target:
+                        grid[y][x] = target
+                        changed.add((x, y))
+
+    islands = []
+    if generate_islands and island_spacing > 0.0 and island_radius > 0.0 and island_peak > 0.0:
+        cells_x = max(1, int(round(island_spacing/sx)))
+        cells_y = max(1, int(round(island_spacing/sy)))
+        rx = max(1, int(math.ceil(island_radius/sx)))
+        ry = max(1, int(math.ceil(island_radius/sy)))
+        for lattice_y in range(-1, math.ceil(rows/cells_y)+1):
+            for lattice_x in range(-1, math.ceil(columns/cells_x)+1):
+                token = (
+                    lattice_x*73856093 ^ lattice_y*19349663 ^ int(island_seed)*83492791
+                ) & 0xFFFFFFFF
+                token ^= token >> 13
+                token = (token*1274126177) & 0xFFFFFFFF
+                jitter_x = ((token & 0xFFFF)/65535.0 - 0.5)*0.5
+                jitter_y = (((token >> 16) & 0xFFFF)/65535.0 - 0.5)*0.5
+                cx = int(round((lattice_x+0.5+jitter_x)*cells_x))
+                cy = int(round((lattice_y+0.5+jitter_y)*cells_y))
+                if not (0 <= cx < columns and 0 <= cy < rows):
+                    continue
+                base = float(grid[cy][cx])
+                if not sea-island_peak*1.25 <= base <= sea-1.0:
+                    continue
+                islands.append((cx, cy))
+                for y in range(max(0, cy-ry), min(rows, cy+ry+1)):
+                    for x in range(max(0, cx-rx), min(columns, cx+rx+1)):
+                        distance = math.hypot((x-cx)*sx, (y-cy)*sy)
+                        if distance > island_radius*2.2:
+                            continue
+                        mound = island_peak*math.exp(-2.5*(distance/island_radius)**2)
+                        if mound > 1e-8:
+                            grid[y][x] = float(grid[y][x]) + mound
+                            changed.add((x, y))
+    return {
+        "changed_cells": len(changed),
+        "beach_cells": sum(
+            1 for row in distances for value in row
+            if math.isfinite(value) and value <= beach_width
+        ),
+        "tidal_flat_depth_studs": tidal_depth,
+        "cliff_lip_height_studs": cliff_lip,
+        "offshore_islands": len(islands),
+        "island_centers": islands,
+    }
