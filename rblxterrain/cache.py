@@ -16,7 +16,7 @@ def grid_digest(grid):
     """Hash a rectangular numeric grid without retaining a duplicate field."""
     try:
         import numpy as np
-        array = np.ascontiguousarray(grid, dtype=np.float32)
+        array = np.ascontiguousarray(grid, dtype=np.float64)
         rows, columns = array.shape
         payload = array.tobytes(order="C")
     except (ImportError, TypeError, ValueError):
