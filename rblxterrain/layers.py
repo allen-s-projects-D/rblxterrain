@@ -357,6 +357,7 @@ def evaluate_layer_stack_steps(layers, handlers, *, mask_builder=None):
             raise ValueError("Terrain layer %s returned no elevation field" % layer.get("name", kind))
         if hasattr(candidate, "__next__"):
             candidate_steps = candidate
+            nested_progress_max = 0.0
             while True:
                 try:
                     update = next(candidate_steps)
@@ -367,9 +368,10 @@ def evaluate_layer_stack_steps(layers, handlers, *, mask_builder=None):
                     yield update
                 elif isinstance(update, dict):
                     nested_progress = max(0.0, min(1.0, float(update.get("progress", 0.0))))
+                    nested_progress_max = max(nested_progress_max, nested_progress)
                     translated = dict(update)
                     translated["stage"] = "layer"
-                    translated["progress"] = (index + nested_progress) / float(total)
+                    translated["progress"] = (index + nested_progress_max) / float(total)
                     yield translated
                 else:
                     yield update
