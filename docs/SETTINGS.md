@@ -22,7 +22,7 @@ World Designer region settings are stored on editable Blender Poly/Bezier bounda
 
 Region mask/noise sampling is world-coordinate anchored. Keep the same seed and world envelope on adjoining tiles. Higher-priority regions are applied after lower-priority regions. Manual biome painting takes precedence over regional biome layers.
 
-Local region updates require an unchunked World Designer-enabled regular grid. They reuse the stored RBLX_WorldBaseElevation, update terrain vertices inside the changed region bounds plus transition feather, and preserve sculpt offsets. When region overlaps affect climate/biome assignment, regional masks are reevaluated in priority order to keep field attributes consistent.
+Region updates require an unchunked generated terrain mesh. With the procedural layer stack present, updating or deleting a region reruns the ordered layer evaluator so downstream erosion, thermal and biome stages remain consistent. The generator captures and reapplies manual sculpt offsets, material paint and manual biome overrides separately.
 
 Lake basin elevation and biome fields flow through the terrain exporter. Lake water surfaces, islands, rivers, waterfalls and runoff sheets are separate meshes exported with **Export Hydrology Water Package**; see [HYDROLOGY.md](HYDROLOGY.md).
 
