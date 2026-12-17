@@ -106,38 +106,54 @@ def _write_watershed_attributes(mosaic, analysis):
 
 
 def _create_watershed_divides(scene, mosaic, analysis):
+    """Create a bounded visual divide overlay; point attributes retain full detail."""
     collection_name = "RBLX Hydrology Analysis"
     group = "WATERSHED_DIVIDES"
     _clear_group(scene, collection_name, group)
-    vertices, edges = [], []
     grid = mosaic["grid"]
     basins = analysis["basin_ids"]
     rows, columns = len(grid), len(grid[0])
     min_x, min_y = mosaic["min_x"], mosaic["min_y"]
     sx, sy = mosaic["spacing_x"], mosaic["spacing_y"]
+    candidate_count = 0
     for y in range(rows):
         for x in range(columns):
             current = int(basins[y][x])
             if x + 1 < columns and current != int(basins[y][x + 1]):
-                boundary_x = min_x + (x + 0.5) * sx
-                center_y = min_y + y * sy
-                elevation = (float(grid[y][x]) + float(grid[y][x + 1])) * 0.5 + 0.35
-                start = len(vertices)
-                vertices.extend((
-                    (boundary_x, center_y - sy * 0.5, elevation),
-                    (boundary_x, center_y + sy * 0.5, elevation),
-                ))
-                edges.append((start, start + 1))
+                candidate_count += 1
             if y + 1 < rows and current != int(basins[y + 1][x]):
-                boundary_y = min_y + (y + 0.5) * sy
-                center_x = min_x + x * sx
-                elevation = (float(grid[y][x]) + float(grid[y + 1][x])) * 0.5 + 0.35
-                start = len(vertices)
-                vertices.extend((
-                    (center_x - sx * 0.5, boundary_y, elevation),
-                    (center_x + sx * 0.5, boundary_y, elevation),
-                ))
-                edges.append((start, start + 1))
+                candidate_count += 1
+    maximum_segments = 200000
+    stride = max(1, int(math.ceil(candidate_count / float(maximum_segments))))
+    vertices, edges = [], []
+    segment_index = 0
+    for y in range(rows):
+        for x in range(columns):
+            current = int(basins[y][x])
+            if x + 1 < columns and current != int(basins[y][x + 1]):
+                if segment_index % stride == 0:
+                    boundary_x = min_x + (x + 0.5) * sx
+                    center_y = min_y + y * sy
+                    elevation = (float(grid[y][x]) + float(grid[y][x + 1])) * 0.5 + 0.35
+                    start = len(vertices)
+                    vertices.extend((
+                        (boundary_x, center_y - sy * 0.5, elevation),
+                        (boundary_x, center_y + sy * 0.5, elevation),
+                    ))
+                    edges.append((start, start + 1))
+                segment_index += 1
+            if y + 1 < rows and current != int(basins[y + 1][x]):
+                if segment_index % stride == 0:
+                    boundary_y = min_y + (y + 0.5) * sy
+                    center_x = min_x + x * sx
+                    elevation = (float(grid[y][x]) + float(grid[y + 1][x])) * 0.5 + 0.35
+                    start = len(vertices)
+                    vertices.extend((
+                        (center_x - sx * 0.5, boundary_y, elevation),
+                        (center_x + sx * 0.5, boundary_y, elevation),
+                    ))
+                    edges.append((start, start + 1))
+                segment_index += 1
     if not edges:
         return None
     mesh = bpy.data.meshes.new("RBLX_WatershedDivides_Mesh")
@@ -152,6 +168,9 @@ def _create_watershed_divides(scene, mosaic, analysis):
     obj["rblxterrain_hydrology_group"] = group
     obj["rblxterrain_hydrology_kind"] = "WATERSHED_DIVIDES"
     obj["rblxterrain_basin_count"] = int(analysis["basin_count"])
+    obj["rblxterrain_divide_segments_total"] = int(candidate_count)
+    obj["rblxterrain_divide_segments_displayed"] = int(len(edges))
+    obj["rblxterrain_divide_display_stride"] = int(stride)
     return obj
 
 
