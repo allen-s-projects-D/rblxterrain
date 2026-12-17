@@ -255,5 +255,36 @@ class LayerEvaluationTests(unittest.TestCase):
         self.assertAlmostEqual(result[2][3], 0.2)
 
 
+    def test_continental_mountains_are_a_separate_deterministic_layer(self):
+        from dataclasses import replace
+        from rblxterrain.engine import (
+            TerrainConfig,
+            apply_continental_mountains,
+            generate_heightfield,
+        )
+
+        config = TerrainConfig(
+            width=2048.0,
+            depth=2048.0,
+            world_span=8192.0,
+            resolution=33,
+            seed=42,
+            mountain_amplitude=0.85,
+        )
+        base = generate_heightfield(replace(config, mountain_amplitude=0.0))
+        before = base.tolist() if hasattr(base, "tolist") else copy.deepcopy(base)
+        first = apply_continental_mountains(base, config, strength=1.0)
+        second = apply_continental_mountains(base, config, strength=1.0)
+        unchanged = apply_continental_mountains(base, config, strength=0.0)
+        first_values = first.tolist() if hasattr(first, "tolist") else first
+        second_values = second.tolist() if hasattr(second, "tolist") else second
+        unchanged_values = unchanged.tolist() if hasattr(unchanged, "tolist") else unchanged
+        self.assertEqual(first_values, second_values)
+        self.assertEqual(before, unchanged_values)
+        self.assertNotEqual(before, first_values)
+        self.assertEqual(before, base.tolist() if hasattr(base, "tolist") else base)
+
+
+
 if __name__ == "__main__":
     unittest.main()
