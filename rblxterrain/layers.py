@@ -173,7 +173,7 @@ def build_region_mask_grid(
         raise ValueError("Unsupported region mask mode: " + mode)
     if mode == "NONE":
         return None
-    from .regions import region_weight, signed_distance_to_polygon
+    from .regions import region_weight, signed_distance_to_polygon, validate_polygon
 
     names = {
         item.strip().casefold()
@@ -199,23 +199,82 @@ def build_region_mask_grid(
     origin_y = _finite(origin_y, "World origin Y")
     if min(width, depth) <= 0:
         raise ValueError("Layer mask world dimensions must be positive")
-    dx, dy = width / (columns - 1), depth / (rows - 1)
-    result = [[0.0] * columns for _ in range(rows)]
-    for z in range(rows):
-        world_y = origin_y - depth * 0.5 + z * dy
-        for x in range(columns):
-            world_x = origin_x - width * 0.5 + x * dx
-            amount = 0.0
-            for region in selected:
-                distance = signed_distance_to_polygon(
-                    world_x, world_y, region["polygon"]
+
+    try:
+        import numpy as np
+        if int(rows) < 2 or int(columns) < 2:
+            raise ValueError("Layer mask grids must be at least 2 x 2")
+        x_values = origin_x - width * 0.5 + (
+            np.arange(columns, dtype=np.float64) / float(columns - 1)
+        ) * width
+        y_values = origin_y - depth * 0.5 + (
+            np.arange(rows, dtype=np.float64) / float(rows - 1)
+        ) * depth
+        xx, yy = np.meshgrid(x_values, y_values)
+        combined = np.zeros((rows, columns), dtype=np.float32)
+        for region in selected:
+            polygon = validate_polygon(region["polygon"])
+            inside = np.zeros((rows, columns), dtype=bool)
+            minimum_sq = np.full((rows, columns), np.inf, dtype=np.float64)
+            for index, (x1, y1) in enumerate(polygon):
+                x2, y2 = polygon[(index + 1) % len(polygon)]
+                dx, dy = x2 - x1, y2 - y1
+                length_sq = dx * dx + dy * dy
+                if length_sq > 1.0e-12:
+                    amount = np.clip(
+                        ((xx - x1) * dx + (yy - y1) * dy) / length_sq,
+                        0.0, 1.0,
+                    )
+                    nearest_x = x1 + amount * dx
+                    nearest_y = y1 + amount * dy
+                    distance_sq = (xx - nearest_x) ** 2 + (yy - nearest_y) ** 2
+                    np.minimum(minimum_sq, distance_sq, out=minimum_sq)
+                if (y1 > y_values[:, None]) .any() or (y2 > y_values[:, None]).any():
+                    crossing_rows = (y1 > yy) != (y2 > yy)
+                    if abs(dy) > 1.0e-12:
+                        crossing_x = x1 + (yy - y1) * dx / dy
+                        inside ^= crossing_rows & (xx < crossing_x)
+            signed_distance = np.sqrt(minimum_sq)
+            signed_distance = np.where(inside, signed_distance, -signed_distance)
+            transition = max(
+                0.0, _finite(
+                    region.get("transition_distance", 0.0),
+                    "Region transition distance",
                 )
-                amount = max(
-                    amount,
-                    region_weight(distance, float(region.get("transition_distance", 0.0))),
+            )
+            if transition <= 1.0e-9:
+                weights = (signed_distance >= 0.0).astype(np.float32)
+            else:
+                amount = np.clip(
+                    (signed_distance + transition) / (2.0 * transition),
+                    0.0, 1.0,
                 )
-            result[z][x] = 1.0 - amount if mode == "EXCLUDE" else amount
-    return result
+                weights = (amount * amount * (3.0 - 2.0 * amount)).astype(np.float32)
+            np.maximum(combined, weights, out=combined)
+        result = 1.0 - combined if mode == "EXCLUDE" else combined
+        return result.astype(np.float32, copy=False)
+    except ImportError:
+        dx, dy = width / (columns - 1), depth / (rows - 1)
+        result = [[0.0] * columns for _ in range(rows)]
+        for z in range(rows):
+            world_y = origin_y - depth * 0.5 + z * dy
+            for x in range(columns):
+                world_x = origin_x - width * 0.5 + x * dx
+                amount = 0.0
+                for region in selected:
+                    polygon = validate_polygon(region["polygon"])
+                    distance = signed_distance_to_polygon(
+                        world_x, world_y, polygon
+                    )
+                    amount = max(
+                        amount,
+                        region_weight(
+                            distance,
+                            float(region.get("transition_distance", 0.0)),
+                        ),
+                    )
+                result[z][x] = 1.0 - amount if mode == "EXCLUDE" else amount
+        return result
 
 
 def evaluate_layer_stack(layers, handlers, *, mask_builder=None):
