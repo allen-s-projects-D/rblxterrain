@@ -595,8 +595,18 @@ def trace_downstream(analysis, start_x, start_y, max_steps=None):
     return path
 
 
-def extract_river_network(analysis, minimum_accumulation_cells=24, minimum_order=1, basin_id=None):
-    """Extract connected channel reaches; confluences split reaches but share endpoints."""
+def extract_river_network(
+    analysis,
+    minimum_accumulation_cells=24,
+    minimum_order=1,
+    basin_id=None,
+    mandatory_paths=None,
+):
+    """Extract connected channel reaches; confluences split reaches but share endpoints.
+
+    ``mandatory_paths`` may contain traced D8 cell paths, such as a lake spillway.
+    Those cells are included even when they do not meet the normal flow threshold.
+    """
     width, height = int(analysis["width"]), int(analysis["height"])
     minimum_accumulation = float(minimum_accumulation_cells)
     minimum_order = int(minimum_order)
@@ -616,6 +626,21 @@ def extract_river_network(analysis, minimum_accumulation_cells=24, minimum_order
                     and int(orders[y][x]) >= minimum_order
                     and (basin_id is None or int(basins[y][x]) == int(basin_id))):
                 channel[y * width + x] = True
+    for path in mandatory_paths or ():
+        previous = None
+        for cell in path:
+            if len(cell) != 2:
+                raise ValueError("Mandatory hydrology paths must contain (x, y) cell pairs")
+            x, y = int(cell[0]), int(cell[1])
+            if not (0 <= x < width and 0 <= y < height):
+                raise ValueError("Mandatory hydrology path contains an out-of-range cell")
+            index = y * width + x
+            if basin_id is not None and int(basins[y][x]) != int(basin_id):
+                raise ValueError("Mandatory hydrology path leaves the selected watershed basin")
+            if previous is not None and int(receivers[previous]) != index:
+                raise ValueError("Mandatory hydrology path must follow the D8 downstream receiver graph")
+            channel[index] = True
+            previous = index
     channel_cells = [index for index, included in enumerate(channel) if included]
     for index in channel_cells:
         target = int(receivers[index])
