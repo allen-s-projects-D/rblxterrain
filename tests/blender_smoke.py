@@ -141,6 +141,7 @@ try:
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
     obj = bpy.data.objects.get(settings.output_name)
+    paint = obj.data.attributes.get("RBLX_MaterialPaint")
     original_base = obj.data.attributes.get("RBLX_BaseElevation").data[0].value
     obj.data.vertices[0].co.z += 12.5
     paint.data[0].color = (0.1, 0.2, 0.3, 1.0)
