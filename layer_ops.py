@@ -177,7 +177,7 @@ def save_layer_version(settings, scene, name):
     if bpy.data.texts.get(text_name) is not None:
         raise ValueError("A layer version named '%s' already exists; choose a different name" % name)
     ensure_default_layer_stack(settings)
-    from .layers import validate_layer_stack
+    from .rblxterrain.layers import validate_layer_stack
     specifications = serialize_layer_stack(settings)
     validate_layer_stack(specifications)
     snapshot = {
@@ -212,7 +212,7 @@ def restore_layer_version(settings, name):
     layers = snapshot.get("layers")
     if not isinstance(layers, list):
         raise ValueError("Saved layer version has no valid layer list")
-    from .layers import validate_layer_stack
+    from .rblxterrain.layers import validate_layer_stack
     validate_layer_stack(layers)
     for key, value in snapshot.get("scene_settings", {}).items():
         if key in VERSIONED_SCENE_PROPERTIES and hasattr(settings, key):
