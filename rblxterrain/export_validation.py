@@ -301,6 +301,155 @@ def _check_png(path, expected_width, expected_height, bit_depth, color_type, lab
         )
 
 
+
+def audit_mesh_chunk_package(package_directory):
+    """Validate mesh LOD, RGBA texture and watertight collision payload references."""
+    package_path = os.path.join(package_directory, "MeshPackage.json")
+    if not os.path.isfile(package_path):
+        return None
+    errors, warnings, checked_files = [], [], []
+    try:
+        with open(package_path, "r", encoding="utf-8") as stream:
+            package = json.load(stream)
+    except (OSError, ValueError) as exc:
+        return {"valid": False, "errors": ["MeshPackage.json cannot be read: %s" % exc],
+                "warnings": [], "checked_file_count": 0, "chunk_count": 0}
+
+    limits = package.get("limits", {})
+    maximum_chunks = int(limits.get("maximum_chunks", 1000))
+    maximum_triangles = int(limits.get("maximum_triangles_per_mesh", 19998))
+    maximum_collision_pieces = int(limits.get("maximum_collision_pieces_per_chunk", 128))
+    maximum_package_bytes = int(limits.get("maximum_package_bytes", 128 * 1024 * 1024))
+    maximum_texture_bytes = int(limits.get("maximum_texture_bytes", 64 * 1024 * 1024))
+    chunks = package.get("chunks", [])
+    if not isinstance(chunks, list):
+        errors.append("MeshPackage.json chunks field is not a list")
+        chunks = []
+    if len(chunks) > maximum_chunks:
+        errors.append("Mesh package exceeds its declared chunk limit")
+    seen_ids, seen_files = set(), set()
+    mesh_bytes = 0
+    texture_bytes = 0
+
+    def check_binary(relative, record_size, expected_vertices, expected_triangles, label):
+        nonlocal mesh_bytes
+        try:
+            path = _safe_package_path(package_directory, relative)
+            if not os.path.isfile(path):
+                raise ValueError("referenced binary is missing: " + str(relative))
+            with open(path, "rb") as stream:
+                header = stream.read(20)
+            if len(header) != 20:
+                raise ValueError("binary header is truncated: " + str(relative))
+            magic, version, vertices, triangles = struct.unpack("<8sIII", header)
+            size = os.path.getsize(path)
+            actual_record_size = 23 if record_size == 23 else 15
+            expected_size = 20 + vertices * actual_record_size + triangles * 12
+            if magic != b"RBLXMESH" or version != 2:
+                raise ValueError("unsupported mesh binary magic/version: " + str(relative))
+            if vertices != int(expected_vertices) or triangles != int(expected_triangles):
+                raise ValueError("manifest vertex/triangle counts do not match binary header: " + str(relative))
+            if size != expected_size:
+                raise ValueError("binary byte length does not match its header: " + str(relative))
+            if vertices < 3 or vertices > 30000 or triangles < 1 or triangles > maximum_triangles:
+                raise ValueError("mesh payload exceeds Studio vertex/triangle limits: " + str(relative))
+            if relative in seen_files:
+                raise ValueError("mesh package reuses a binary file reference: " + str(relative))
+            seen_files.add(relative)
+            mesh_bytes += size
+            checked_files.append({
+                "path": os.path.relpath(path, package_directory).replace("\\", "/"),
+                "bytes": size,
+                "kind": label,
+            })
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            errors.append("%s: %s" % (label, exc))
+
+    def check_texture(relative, width, height, declared_bytes, label):
+        nonlocal texture_bytes
+        try:
+            path = _safe_package_path(package_directory, relative)
+            if not os.path.isfile(path):
+                raise ValueError("referenced texture is missing: " + str(relative))
+            size = os.path.getsize(path)
+            expected = int(width) * int(height) * 4
+            if int(width) < 1 or int(height) < 1 or size != expected:
+                raise ValueError("RGBA dimensions do not match texture byte length: " + str(relative))
+            if declared_bytes is not None and int(declared_bytes) != size:
+                raise ValueError("texture byte count does not match manifest: " + str(relative))
+            if relative in seen_files:
+                raise ValueError("mesh package reuses a texture file reference: " + str(relative))
+            seen_files.add(relative)
+            texture_bytes += size
+            checked_files.append({
+                "path": os.path.relpath(path, package_directory).replace("\\", "/"),
+                "bytes": size,
+                "kind": label,
+            })
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            errors.append("%s: %s" % (label, exc))
+
+    for chunk in chunks:
+        chunk_id = chunk.get("id")
+        if chunk_id in seen_ids:
+            errors.append("Duplicate mesh chunk ID: %s" % chunk_id)
+        seen_ids.add(chunk_id)
+        lods = chunk.get("lods", {})
+        if not isinstance(lods, dict) or not lods:
+            errors.append("Mesh chunk %s has no LOD payloads" % chunk_id)
+        for lod_id, lod in (lods.items() if isinstance(lods, dict) else []):
+            check_binary(
+                lod.get("file"), 23, lod.get("vertex_count", 0),
+                lod.get("triangle_count", 0), "render LOD%s" % lod_id,
+            )
+        texture = chunk.get("texture")
+        if texture:
+            check_texture(
+                texture.get("file"), texture.get("width", 0), texture.get("height", 0),
+                texture.get("bytes"), "color texture",
+            )
+        for map_name, pbr_map in chunk.get("pbr", {}).get("maps", {}).items():
+            check_texture(
+                pbr_map.get("file"), pbr_map.get("width", 0), pbr_map.get("height", 0),
+                pbr_map.get("bytes"), "PBR %s texture" % map_name,
+            )
+        collision = chunk.get("collision")
+        if package.get("collision", {}).get("enabled"):
+            if not isinstance(collision, dict):
+                errors.append("Mesh chunk %s is missing collision metadata" % chunk_id)
+                continue
+            pieces = collision.get("pieces", [])
+            if (
+                not isinstance(pieces, list)
+                or len(pieces) < 1
+                or len(pieces) > maximum_collision_pieces
+                or int(collision.get("piece_count", -1)) != len(pieces)
+            ):
+                errors.append("Mesh chunk %s has an invalid collision piece count" % chunk_id)
+                continue
+            for piece in pieces:
+                check_binary(
+                    piece.get("file"), 15, piece.get("vertex_count", 0),
+                    piece.get("triangle_count", 0), "collision piece",
+                )
+    if mesh_bytes > maximum_package_bytes:
+        errors.append("Mesh binaries exceed the declared total package byte budget")
+    if texture_bytes > maximum_texture_bytes:
+        errors.append("Mesh textures exceed the declared total texture byte budget")
+    return {
+        "valid": not errors,
+        "errors": errors,
+        "warnings": warnings,
+        "chunk_count": len(chunks),
+        "collision_enabled": bool(package.get("collision", {}).get("enabled")),
+        "mesh_payload_bytes": mesh_bytes,
+        "texture_payload_bytes": texture_bytes,
+        "total_payload_bytes": mesh_bytes + texture_bytes,
+        "checked_file_count": len(checked_files),
+        "checked_files": checked_files,
+    }
+
+
 def audit_export_package(output_dir, manifest=None):
     """Inspect a completed export and identify missing, duplicate or mismatched tiles."""
     root = os.path.abspath(output_dir)
@@ -513,6 +662,21 @@ def audit_export_package(output_dir, manifest=None):
         except (OSError, ValueError, TypeError) as exc:
             errors.append("Hydrology package cannot be validated: %s" % exc)
 
+    mesh_package = None
+    for relative_directory in ("MeshChunks", "."):
+        candidate_directory = root if relative_directory == "." else os.path.join(root, relative_directory)
+        if os.path.isfile(os.path.join(candidate_directory, "MeshPackage.json")):
+            mesh_package = audit_mesh_chunk_package(candidate_directory)
+            if mesh_package:
+                errors.extend(
+                    "MeshPackage: " + item for item in mesh_package.get("errors", [])
+                )
+                if mesh_package.get("warnings"):
+                    warnings.extend(
+                        "MeshPackage: " + item for item in mesh_package["warnings"]
+                    )
+            break
+
     if not tiles:
         errors.append("The package contains no exported terrain tiles")
     valid = not errors
@@ -530,6 +694,7 @@ def audit_export_package(output_dir, manifest=None):
         "checked_files": checked_files,
         "tiles": tile_results,
         "hydrology": hydrology_result,
+        "mesh_package": mesh_package,
     }
 
 
@@ -604,6 +769,12 @@ def write_export_artifacts(output_dir, manifest, audit, estimate,
             "environment_instance_count": tile.get("environment_instance_count", 0),
         })
 
+    mesh_package_relative = None
+    mesh_directory = os.path.join(root, "MeshChunks")
+    if os.path.isfile(os.path.join(mesh_directory, "MeshPackage.json")):
+        mesh_package_relative = "MeshChunks/MeshPackage.json"
+    elif os.path.isfile(os.path.join(root, "MeshPackage.json")):
+        mesh_package_relative = "MeshPackage.json"
     handoff = {
         "format": "RBLX Terrain Studio Handoff",
         "format_version": 1,
@@ -638,6 +809,11 @@ def write_export_artifacts(output_dir, manifest, audit, estimate,
                 "note": "For tiles with Instances.json, create or supply the referenced templates under ServerStorage/RBLXTerrainAssets.",
             },
         ],
+        "mesh_package": mesh_package_relative,
+        "mesh_package_note": (
+            "Select the mesh MeshPackage.json, every referenced .meshbin file and every referenced .rgba texture sidecar."
+            if mesh_package_relative else "No separate custom MeshPart package was found."
+        ),
         "hydrology_package": water_manifest_path,
         "hydrology_note": (
             "Select the hydrology MeshPackage.json and every referenced mesh binary in the companion; "

@@ -26,7 +26,7 @@ from .rblxterrain.mesh_export import (
     MAX_MESH_PACKAGE_BYTES, MAX_MESH_PACKAGE_TEXTURE_BYTES,
     validate_mesh_package_budgets,
 )
-from .rblxterrain.mesh_volume import build_collision_volume, rasterize_displaced_heightfield
+from .rblxterrain.mesh_volume import build_collision_volume, rasterize_displaced_heightfield, MAX_VOLUME_GRID_POINTS
 from .rblxterrain.pbr import bake_pbr_texture_maps
 from .rblxterrain.caves import build_geology_features, clip_manual_cave_features
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MAX_MESH_CHUNKS
@@ -38,7 +38,7 @@ from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid, resa
 from .rblxterrain.materials import load_palette, classify_material_name, palette_color_linear, paint_color_grid_to_material_names
 from .rblxterrain.biomes import build_biome_fields, paint_colors_from_material_grid, BIOME_IDS
 from .rblxterrain.regions import apply_region_layers, combine_biome_overrides
-from .world_designer import collect_world_region_specs, stamp_region_bounds
+from .world_designer import collect_world_region_specs, collect_world_export_specs, stamp_region_bounds
 
 _PAINT_ITEM_CACHE = []
 
@@ -2691,6 +2691,9 @@ class RBLX_OT_preflight(bpy.types.Operator):
         errors, warnings = [], []
         try:
             palette = _palette_for_settings(context.scene.rblx_terrain)
+            material_compatibility = validate_roblox_material_compatibility(palette)
+            errors.extend(material_compatibility["errors"])
+            warnings.extend(material_compatibility["warnings"])
             known_names = {entry["name"] for entry in palette["materials"]}
         except (OSError, ValueError) as exc:
             self.report({"ERROR"}, "Invalid Roblox material palette: %s" % exc)
@@ -2705,6 +2708,39 @@ class RBLX_OT_preflight(bpy.types.Operator):
             unknown_slots = [material.name for material in obj.data.materials if material.name not in known_names]
             if unknown_slots:
                 errors.append("%s: unknown Roblox material palette names: %s" % (obj.name, ", ".join(unknown_slots)))
+            if context.scene.rblx_terrain.mesh_collision_enabled:
+                samples_x = int(obj.get("rblxterrain_chunk_samples_x", 0))
+                samples_z = int(obj.get("rblxterrain_chunk_samples_z", 0))
+                if samples_x >= 2 and samples_z >= 2:
+                    width_studs = float(obj.get("rblxterrain_chunk_width_studs", obj.dimensions.x))
+                    depth_studs = float(obj.get("rblxterrain_chunk_depth_studs", obj.dimensions.y))
+                    sample_x = width_studs / float(samples_x - 1)
+                    sample_z = depth_studs / float(samples_z - 1)
+                    voxel_size = min(
+                        128.0,
+                        max(float(context.scene.rblx_terrain.mesh_collision_voxel_size), sample_x, sample_z),
+                    )
+                    bottom_depth = float(context.scene.rblx_terrain.mesh_collision_bottom_depth)
+                    vertical_span = max(1.0, float(obj.dimensions.z)) + bottom_depth
+                    grid_x = max(3, int(math.ceil(width_studs / voxel_size)) + 3)
+                    grid_z = max(3, int(math.ceil(depth_studs / voxel_size)) + 3)
+                    grid_y = max(3, int(math.ceil(vertical_span / voxel_size)) + 3)
+                    volume_points = grid_x * grid_z * grid_y
+                    if volume_points > MAX_VOLUME_GRID_POINTS:
+                        errors.append(
+                            "%s: estimated collision field has %d points; the per-chunk limit is %d. Increase collision voxel size or reduce bottom depth."
+                            % (obj.name, volume_points, MAX_VOLUME_GRID_POINTS)
+                        )
+                    elif volume_points > MAX_VOLUME_GRID_POINTS * 0.8:
+                        warnings.append(
+                            "%s: estimated collision field uses %d/%d permitted points; consider a coarser collision voxel size."
+                            % (obj.name, volume_points, MAX_VOLUME_GRID_POINTS)
+                        )
+                else:
+                    warnings.append(
+                        "%s: no regular chunk sample metadata; collision volume is validated during mesh-package export."
+                        % obj.name
+                    )
             if not obj.data.materials:
                 warnings.append("%s: no Blender material slots; RBLX_MaterialPaint is used for colormap export" % obj.name)
             if abs(float(obj.dimensions.x) / 4.0 - round(float(obj.dimensions.x) / 4.0)) > 1e-4 or abs(float(obj.dimensions.y) / 4.0 - round(float(obj.dimensions.y) / 4.0)) > 1e-4:

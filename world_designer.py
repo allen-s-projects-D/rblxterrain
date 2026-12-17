@@ -614,11 +614,30 @@ def collect_world_region_specs(scene):
             "ridge_sharpness": settings.ridge_sharpness,
             "valley_strength": settings.valley_strength,
             "seed_offset": settings.seed_offset,
-            "export_caves": settings.export_caves,
-            "export_environment": settings.export_environment,
-            "export_water": settings.export_water,
         })
     specs.sort(key=lambda item: (item["priority"], item["name"].casefold()))
+    return specs
+
+
+
+def collect_world_export_specs(scene):
+    """Collect export-only region policies without changing terrain generation signatures."""
+    specs = collect_world_region_specs(scene)
+    objects = {
+        obj.name: obj for obj in scene.objects
+        if obj.type == "CURVE"
+        and getattr(obj, "rblx_world_region", None)
+        and obj.rblx_world_region.is_region
+        and obj.rblx_world_region.enabled
+    }
+    for spec in specs:
+        obj = objects.get(spec["name"])
+        if obj is None:
+            continue
+        settings = obj.rblx_world_region
+        spec["export_caves"] = bool(settings.export_caves)
+        spec["export_environment"] = bool(settings.export_environment)
+        spec["export_water"] = bool(settings.export_water)
     return specs
 
 
