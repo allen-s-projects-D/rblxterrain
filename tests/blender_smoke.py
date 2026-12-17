@@ -427,6 +427,9 @@ try:
     assert abs((self_region_base - world_base_attr.data[region_center].value) - 20.0) < 1e-3
     assert abs((obj.data.vertices[region_center].co.z - self_region_base) - 2.0) < 1e-3
 
+    bpy.ops.object.select_all(action="DESELECT")
+    region.select_set(True)
+    bpy.context.view_layer.objects.active = region
     result = bpy.ops.rblx_terrain.delete_world_region()
     assert "FINISHED" in result, result
     obj = bpy.data.objects.get("RBLX_Terrain")
