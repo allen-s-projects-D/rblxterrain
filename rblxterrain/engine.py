@@ -228,8 +228,9 @@ def apply_continental_mountains(
         raise ValueError("Mountain layer strength and frequency must be finite")
     if strength < 0.0 or not 0.05 <= frequency <= 16.0:
         raise ValueError("Mountain layer strength must be non-negative and frequency must be between 0.05 and 16")
-    seed = int(cfg.seed) + int(seed_offset)
-    result = clone = None
+    base_seed = int(cfg.seed)
+    ridge_seed = base_seed + int(seed_offset)
+    result = None
     try:
         import numpy as np
         result = np.array(grid, dtype=np.float32, copy=True)
@@ -261,16 +262,16 @@ def apply_continental_mountains(
             xx, yy = np.meshgrid(xrow, yrow)
             wx = xx + _np_fbm(
                 xx * cfg.warp_scale + 17.3, yy * cfg.warp_scale - 9.1,
-                seed + 71, np, 3,
+                base_seed + 71, np, 3,
             ) * cfg.warp_strength
             wy = yy + _np_fbm(
                 xx * cfg.warp_scale - 31.7, yy * cfg.warp_scale + 23.9,
-                seed + 193, np, 3,
+                base_seed + 193, np, 3,
             ) * cfg.warp_strength
             radial = np.sqrt((wx * 0.92) ** 2 + (wy * 1.04) ** 2)
             continent_noise = _np_fbm(
                 wx * cfg.continent_scale + 8, wy * cfg.continent_scale - 4,
-                seed + 3, np, 5,
+                base_seed + 3, np, 5,
             )
             land = np.clip(
                 (cfg.landmass + continent_noise * 0.22 - radial * 0.62 + 0.38)
@@ -280,9 +281,9 @@ def apply_continental_mountains(
             rx = (wx * ca + wy * sa) * cfg.range_frequency * frequency
             ry = (-wx * sa + wy * ca) * cfg.range_frequency * frequency
             ridge_field = _np_ridged(
-                rx * cfg.mountain_scale * frequency,
-                ry * cfg.mountain_scale * frequency,
-                seed + 47, np, 6,
+                rx * cfg.mountain_scale,
+                ry * cfg.mountain_scale,
+                ridge_seed + 47, np, 6,
             )
             ridge_mask = np.clip(
                 (_np_fbm(rx * 1.4, ry * 1.4, seed + 59, np, 4) - 0.12)
@@ -295,7 +296,7 @@ def apply_continental_mountains(
                 max(0.25, float(cfg.mountain_ridge_width)),
             ) * ridge_mask
             valley = np.abs(_np_fbm(
-                rx * 1.2 + 9, ry * 1.2 - 6, seed + 67, np, 4,
+                rx * 1.2 + 9, ry * 1.2 - 6, ridge_seed + 67, np, 4,
             ))
             mountain = (
                 ridge * float(cfg.mountain_amplitude) * strength
@@ -335,12 +336,12 @@ def apply_continental_mountains(
                     ) * float(cfg.width)
                 nx = world_x / max(1.0, float(cfg.world_span) * 0.5)
                 wx, wy = domain_warp(
-                    nx, y, seed, cfg.warp_strength, cfg.warp_scale
+                    nx, y, base_seed, cfg.warp_strength, cfg.warp_scale
                 )
                 radial = math.sqrt((wx * 0.92) ** 2 + (wy * 1.04) ** 2)
                 continent_noise = fbm(
                     wx * cfg.continent_scale + 8,
-                    wy * cfg.continent_scale - 4, seed + 3, 5,
+                    wy * cfg.continent_scale - 4, base_seed + 3, 5,
                 )
                 land = _clamp(
                     (cfg.landmass + continent_noise * 0.22 - radial * 0.62 + 0.38)
@@ -349,14 +350,14 @@ def apply_continental_mountains(
                 rx = (wx * ca + wy * sa) * cfg.range_frequency * frequency
                 ry = (-wx * sa + wy * ca) * cfg.range_frequency * frequency
                 ridge_field = ridged(
-                    rx * cfg.mountain_scale * frequency,
-                    ry * cfg.mountain_scale * frequency, seed + 47, 6,
+                    rx * cfg.mountain_scale,
+                    ry * cfg.mountain_scale, ridge_seed + 47, 6,
                 )
                 ridge_mask = _smoothstep(
-                    0.12, 0.78, fbm(rx * 1.4, ry * 1.4, seed + 59, 4)
+                    0.12, 0.78, fbm(rx * 1.4, ry * 1.4, ridge_seed + 59, 4)
                 )
                 ridge = ridge_field ** max(0.25, float(cfg.mountain_ridge_width)) * ridge_mask
-                valley = abs(fbm(rx * 1.2 + 9, ry * 1.2 - 6, seed + 67, 4))
+                valley = abs(fbm(rx * 1.2 + 9, ry * 1.2 - 6, ridge_seed + 67, 4))
                 mountain = (
                     ridge * float(cfg.mountain_amplitude) * strength
                     * _clamp(1.0 - valley * cfg.valley_strength) * land
