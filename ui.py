@@ -7,6 +7,7 @@ from .operators import CLASSES
 from .blender_compat import register_classes, unregister_classes
 from .world_designer import CLASSES as WORLD_DESIGNER_CLASSES, RBLX_PG_WorldRegion
 from .hydrology_ops import CLASSES as HYDROLOGY_CLASSES
+from .landform_ops import CLASSES as LANDFORM_CLASSES, RBLX_PG_LandformGuide
 
 
 # Each feature group is a native Blender layout panel. Keeping the descriptions
@@ -79,6 +80,30 @@ _SECTIONS = (
         "properties": (
             "mountain_amplitude", "mountain_scale", "mountain_ridge_width",
             "range_angle", "range_frequency", "valley_strength",
+        ),
+    },
+    {
+        "id": "landform_sculpting",
+        "title": "Advanced Landform Sculpting",
+        "icon": "MOD_DISPLACE",
+        "keywords": (
+            "landform", "large scale sculpt", "ridge generator", "mountain ridge",
+            "branching spurs", "mountain massif", "peaks", "saddles", "valley generator",
+            "plateau generator", "cliff generator", "escarpment", "glacier", "cirque",
+            "moraine", "volcano", "crater", "lava field", "barrier", "mountain wall",
+            "editable guide", "landform guide",
+        ),
+        "actions": (
+            ("rblx_terrain.add_landform_guide", "Add Landform Guide", "CURVE_BEZCURVE",
+             ("create", "ridge", "massif", "valley", "plateau", "cliff", "glacier", "volcano", "barrier")),
+            ("rblx_terrain.update_landform_from_guide", "Update Terrain from Guide", "FILE_REFRESH",
+             ("update", "rebuild", "regenerate", "apply", "guide")),
+            ("rblx_terrain.remove_landform_guide", "Remove Landform", "TRASH",
+             ("remove", "delete", "reverse", "guide")),
+        ),
+        "notes": (
+            "Select the guide and every affected unchunked terrain tile before updating or removing it.",
+            "Move/edit the curve or change its per-guide settings, then update it. Other edit layers are preserved.",
         ),
     },
     {
@@ -579,6 +604,64 @@ def _draw_world_designer(layout, context, query=None, actions=None):
         column.prop(region_settings, identifier)
 
 
+
+def _draw_landform_section(layout, context, actions=None, show_notes=True):
+    section = next(item for item in _SECTIONS if item["id"] == "landform_sculpting")
+    _draw_section_contents(
+        layout, context.scene.rblx_terrain, section,
+        actions=actions, show_notes=show_notes,
+    )
+    active = context.view_layer.objects.active
+    if not (
+        active is not None and active.type == "CURVE"
+        and active.get("rblxterrain_landform_guide", False)
+        and getattr(active, "rblx_landform", None)
+        and active.rblx_landform.is_guide
+    ):
+        layout.label(text="Select a landform guide to edit its settings.", icon="INFO")
+        return
+    props = active.rblx_landform
+    layout.separator(factor=0.8)
+    layout.label(text=active.name, icon="OUTLINER_OB_CURVE")
+    column = layout.column(align=True)
+    column.use_property_split = True
+    column.use_property_decorate = False
+    column.prop(props, "kind")
+    column.prop(props, "width_studs")
+    column.prop(props, "height_studs")
+    column.prop(props, "depth_studs")
+    column.prop(props, "shoulder_studs")
+    column.prop(props, "transition_studs")
+    if props.kind == "RIDGE":
+        column.prop(props, "branch_spurs")
+        column.prop(props, "branch_length_studs")
+    elif props.kind == "MASSIF":
+        column.prop(props, "peak_count")
+    elif props.kind == "CLIFF":
+        column.prop(props, "cliff_side")
+        column.prop(props, "cliff_face_width_studs")
+    elif props.kind == "GLACIER":
+        column.prop(props, "moraine_height_studs")
+    elif props.kind == "VOLCANO":
+        column.prop(props, "crater_radius")
+        column.prop(props, "crater_depth_studs")
+        column.prop(props, "lava_channels")
+    elif props.kind == "BARRIER":
+        column.prop(props, "barrier_gap_spacing_studs")
+        column.prop(props, "barrier_gap_width_studs")
+    column.prop(props, "seed_offset")
+    row = layout.row(align=True)
+    row.operator("rblx_terrain.update_landform_from_guide", text="Update Terrain", icon="FILE_REFRESH")
+    row.operator("rblx_terrain.remove_landform_guide", text="Remove", icon="TRASH")
+    if active.get("rblxterrain_landform_applied", False):
+        layout.label(
+            text="%s samples updated on %s tile(s)" % (
+                int(active.get("rblxterrain_landform_last_changed_samples", 0)),
+                int(active.get("rblxterrain_landform_last_tile_count", 0)),
+            ),
+            icon="CHECKMARK",
+        )
+
 def _matching_section_entries(settings, section, query):
     section_match = _matches_query(query, section["title"])
     properties = [
@@ -689,6 +772,10 @@ class RBLX_PT_terrain(bpy.types.Panel):
                             _draw_world_designer(
                                 body, context, query=query, actions=actions
                             )
+                        elif section["id"] == "landform_sculpting":
+                            _draw_landform_section(
+                                body, context, actions=actions, show_notes=False
+                            )
                         else:
                             _draw_section_contents(
                                 body,
@@ -712,13 +799,16 @@ class RBLX_PT_terrain(bpy.types.Panel):
             if body is not None:
                 if section["id"] == "world_designer":
                     _draw_world_designer(body, context)
+                elif section["id"] == "landform_sculpting":
+                    _draw_landform_section(body, context)
                 else:
                     _draw_section_contents(body, settings, section)
 
 
 def register():
-    register_classes(CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))
+    register_classes(CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))
     bpy.types.Object.rblx_world_region = bpy.props.PointerProperty(type=RBLX_PG_WorldRegion)
+    bpy.types.Object.rblx_landform = bpy.props.PointerProperty(type=RBLX_PG_LandformGuide)
     bpy.types.Scene.rblx_terrain_search = bpy.props.StringProperty(
         name="Search RBLX Terrain",
         description="Filter terrain settings and tools by name or keyword",
@@ -734,10 +824,12 @@ def register():
 
 
 def unregister():
+    if hasattr(bpy.types.Object, "rblx_landform"):
+        del bpy.types.Object.rblx_landform
     if hasattr(bpy.types.Object, "rblx_world_region"):
         del bpy.types.Object.rblx_world_region
     if hasattr(bpy.types.Scene, "rblx_terrain"):
         del bpy.types.Scene.rblx_terrain
     if hasattr(bpy.types.Scene, "rblx_terrain_search"):
         del bpy.types.Scene.rblx_terrain_search
-    unregister_classes(CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))
+    unregister_classes(CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))
