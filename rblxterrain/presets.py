@@ -322,7 +322,7 @@ def validate_preset(preset):
     normalized_payload = dict(payload)
     if category == "MOUNTAIN_FORMATION":
         kind = payload["kind"]
-        if not isinstance(kind, str) or kind not in LANDform_KINDS:
+        if not isinstance(kind, str) or kind not in LANDFORM_KINDS:
             raise ValueError("Unsupported mountain formation type")
         normalized_payload["parameters"] = _validate_parameter_map(
             payload["parameters"], CATEGORY_PARAMETER_KEYS[category], "Mountain parameters"

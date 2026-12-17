@@ -466,12 +466,15 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         )
 
     def test_environment_collection_rejects_empty_duplicate_and_unknown_keys(self):
-        height, slope, biome = sample_fields(0, 0, 144, 144, 36, 36)
+        height, slope, biome = sample_fields(0, 0, 320, 320, 36, 36)
         for keys in ([], ["tree_pine", "tree_pine"], ["not_a_real_asset"]):
             with self.subTest(keys=keys):
                 with self.assertRaisesRegex(ValueError, "unique supported"):
-                    scatter(height, slope, biome, 16, 16, 0, 0, 144, 144,
-                            allowed_asset_keys=keys)
+                    scatter(
+                        height, slope, biome, 16, 16, 0, 0, 320, 320,
+                        allowed_asset_keys=keys,
+                        sample_width_studs=320, sample_depth_studs=320,
+                    )
 
     def test_invalid_environment_grids_and_scatter_controls_are_rejected(self):
         height = [[0.5, 0.5], [0.5, 0.5]]
