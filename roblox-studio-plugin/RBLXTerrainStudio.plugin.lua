@@ -388,6 +388,37 @@ local function prepareMeshPackage(files)
             error("MeshPackage.json contains an invalid or duplicate chunk descriptor")
         end
         seenIds[chunk.id] = true
+        if chunk.water ~= nil then
+            local water = chunk.water
+            local allowedMaterials = {Glass = true, Grass = true, SmoothPlastic = true}
+            local transparency = type(water) == "table" and tonumber(water.transparency) or nil
+            local reflectance = type(water) == "table" and tonumber(water.reflectance) or nil
+            local basinId = type(water) == "table" and tonumber(water.basin_id) or nil
+            local streamOrder = type(water) == "table" and tonumber(water.stream_order) or nil
+            local materialName = type(water) == "table" and tostring(water.material or "") or ""
+            if type(water) ~= "table" or type(water.is_water) ~= "boolean" or
+                type(water.kind) ~= "string" or water.kind == "" or
+                not allowedMaterials[materialName] or
+                not meshIsFinite(transparency) or transparency < 0 or transparency > 0.8 or
+                not meshIsFinite(reflectance) or reflectance < 0 or reflectance > 1 or
+                type(water.can_collide) ~= "boolean" or
+                type(water.cast_shadows) ~= "boolean" or
+                not meshIsFinite(basinId) or basinId < 0 or basinId % 1 ~= 0 or
+                not meshIsFinite(streamOrder) or streamOrder < 0 or streamOrder % 1 ~= 0 then
+                error("Mesh chunk " .. tostring(chunk.id) .. " has invalid water appearance or routing metadata")
+            end
+            for _, field in ipairs({"reach_id", "source_lake"}) do
+                if water[field] ~= nil and type(water[field]) ~= "string" then
+                    error("Mesh chunk " .. tostring(chunk.id) .. " has an invalid water " .. field)
+                end
+            end
+            if water.drop_studs ~= nil then
+                local drop = tonumber(water.drop_studs)
+                if not meshIsFinite(drop) or drop < 0 then
+                    error("Mesh chunk " .. tostring(chunk.id) .. " has an invalid waterfall drop")
+                end
+            end
+        end
         for _, coordinate in ipairs(chunk.origin) do
             if type(coordinate) ~= "number" or not meshIsFinite(coordinate) then
                 error("Mesh chunk origin must contain finite coordinates")
