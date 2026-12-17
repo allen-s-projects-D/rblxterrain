@@ -25,7 +25,7 @@ For a feature crossing tile boundaries, select all adjoining unchunked terrain m
 | Plateau | Closed polygon | Grades terrain toward an absolute plateau elevation, feathering the footprint edge. Set Target Elevation in absolute world studs and Edge Transition; reshape the closed curve to change its footprint. |
 | Cliff / Escarpment | Open spline | Produces a noisy, steep one-sided drop rather than a symmetric trench. Set Lower Side, Feature Width, Cut / Depression Depth, Cliff Face Width and Shoulder Width. |
 | Glacier | Open spline | Builds an elevated ice-field accumulation zone at the head, overdeepens a broad glacial trough/cirque and raises moraine ridges. Set Feature Width, Cut / Depression Depth, Shoulder Width, Ice-field Height and Moraine Height. |
-| Volcano | Closed polygon | Builds a radial cone, crater depression and rim, with deterministic radial lava-channel grooves. Set Feature Height, Crater Radius, Crater Depth and Lava Channels. Shape the closed guide to set the volcano footprint. |
+| Volcano | Closed polygon | Builds a radial cone, crater depression and rim, with deterministic lobed lava-flow fields flanking carved radial channels. Set Cone Height, Crater Radius, Crater Depth, Lava Channels and Lava Field Relief. Shape the closed guide to set the volcano footprint. |
 | Barrier / Wall | Open spline | Raises a continuous ridge or wall along a path. Optional periodic passes create broken sections. Set Feature Height, Feature Width, Shoulder Width, Pass Spacing and Pass Width. |
 
 All dimensional values are in world studs. Guide control points define geometry in Blender world X/Y; vertical relief is applied to terrain elevation. The generator uses the terrain's current sample spacing and does not rebuild the procedural noise or erosion baseline.
@@ -45,7 +45,7 @@ All dimensional values are in world studs. Guide control points define geometry 
 
 These are heightfield sculpting generators. They change the regular terrain mesh elevation field and therefore flow through the existing sculpt-delta capture and Roblox terrain/mesh export paths. They do not create arbitrary underground geometry, true vertical overhangs, or independently exported cliff/ice/lava assets. A cliff is represented as a steep surface transition; use the existing native voxel cave/overhang workflow when you need geometry that cannot be represented by one height per X/Z sample.
 
-The massif, volcano, ridge and barrier shapes are deterministic procedural approximations intended for authoring. They are not calibrated geological simulations. For finished geography, combine guide generators with World Designer regions, connected erosion, watershed/river tools, and manual Blender sculpting.
+Volcanic lava fields are represented as raised, lobed terrain flows with adjacent radial grooves; they do not create a lava material, emissive surface or fluid simulation. The massif, volcano, ridge and barrier shapes are deterministic procedural approximations intended for authoring. They are not calibrated geological simulations. For finished geography, combine guide generators with World Designer regions, connected erosion, watershed/river tools, and manual Blender sculpting.
 
 ## Validation
 
