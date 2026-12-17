@@ -281,6 +281,17 @@ try:
     lake_layer = next(
         layer for layer in settings.layers if layer.kind == "LAKE_BASIN"
     )
+    lake_layer.mask_mode = "EXCLUDE"
+    lake_layer.mask_regions = lake_region.name
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name) is None
+    assert bpy.data.objects.get("RBLX_LakeIslands_" + lake_region.name) is None
+    lake_layer.mask_mode = "NONE"
+    lake_layer.mask_regions = ""
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name) is not None
     lake_layer.enabled = False
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
