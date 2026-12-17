@@ -107,6 +107,25 @@ The cave/overhang/strata path is Studio-validated only after the six-file import
 5. Undo the local registry operation and verify the StringValue changes revert. Confirm the already-uploaded assets remain in the creator inventory; asset uploads are external side effects and are not undone with the place.
 6. Test with asset-creation permission unavailable. The plugin must show the AssetService error, retain any previously registered IDs, avoid claiming that publishing completed, and remain usable for binary-only placement.
 
+## Hydrology water mesh package
+
+1. In Blender, create a small connected river network and at least one waterfall. Create a Lake region with an island and a below-water spillway; run **Generate Lake Outlet & River Network**. Optionally run the 2D runoff solver with **Generate Water Geometry** enabled.
+2. Export using **Export Hydrology Water Package**. Confirm the directory contains `MeshPackage.json`, `README.txt` and the referenced `Water_*.meshbin` files.
+3. In Studio, select `MeshPackage.json` and every referenced binary in the RBLX Terrain Studio companion. Use **Place mesh chunks**.
+4. Inspect rivers, waterfall curtains, lake surface/shoreline, islands and runoff. Confirm the stream does not have visible gaps at reach junctions or mesh chunk boundaries.
+5. Confirm river/lake/waterfall/runoff MeshParts use a translucent water-like material, do not collide with characters, and expose their water-kind, basin, stream-order and reach Attributes.
+6. Confirm lake-island MeshParts use land material, remain collidable and are distinct from water surfaces.
+7. Save, close and reopen the place. Confirm the water Models and Attributes persist, and that one Studio Undo removes a placed water package as a single import operation.
+8. Verify the water package does not modify native voxel Terrain or the Terrain Editor sea-level water. It is a separate MeshPart package with single-tier rendering and no collision proxies.
+
+## Hydrology and watershed results
+
+1. Compare the Blender `RBLX_WatershedId` and `RBLX_StreamOrder` attributes with the generated watershed-divide overlay and river-guide curves.
+2. Verify the selected tile mosaic is large enough to include the full catchment; changing the selected mosaic boundary should change terminal outlets and basin IDs.
+3. Place the lake outlet mode at **Lowest Shoreline** and then **Near 3D Cursor**. Confirm the resulting route begins at the expected shoreline region and follows the selected basin downstream.
+4. Test multiple channel-accumulation thresholds and minimum Strahler orders. Lower thresholds should add smaller headwaters; higher orders should retain the larger river hierarchy.
+5. Inspect river-valley carving and waterfall curtains across reach confluences and steep elevation changes. Re-run after changing the terrain to confirm generated hydrology objects are replaced rather than duplicated.
+
 ## Performance acceptance
 
 Test on the lowest target device class and record chunk count, active render MeshParts (one per chunk in asset-backed mode; three in visibility fallback mode), collision piece count, total triangles, EditableMesh creation failures, asset loading failures, memory use, collision fidelity and frame time. Compare the dynamic-LOD result with a single-tier package. A successful plugin build or Python test suite is not a substitute for these real Studio and client runtime checks.
