@@ -101,3 +101,14 @@ The mesh exporter reads post-sculpt Blender chunk meshes, validates regular-grid
 Collision is generated independently from the render meshes. A sampled signed-distance volume closes the heightfield with top, bottom and side boundaries, subtracts generated cave tunnels/chambers, and unions generated cliff shelves. The marching-tetrahedra surface is split into multiple MeshPart payloads under vertex/triangle limits. The volume uses the edited vertical heightfield but requires regular X/Z sample positions; arbitrary underground mesh edits are not inferred. Roblox still approximates each MeshPart collider according to CollisionFidelity, so collision seams and cave passages require Studio runtime acceptance.
 
 The Studio companion optionally publishes every render/collision payload as a reusable Roblox Mesh asset through the current AssetService asset-creation APIs. It stores the resulting IDs and version metadata in a marked ReplicatedStorage registry, reuses registered IDs for placement, and falls back to package binaries when appropriate. Publishing is an explicit operation; it requires a locally loaded Studio plugin and currently supported asset-publishing capabilities/permissions. Already-uploaded inventory assets are not reverted by Studio Undo. Studio placement is batched, cancellable and recorded as one undoable package operation.
+
+
+## Performance and cooperative generation
+
+`rblxterrain/engine.py` exposes `generate_heightfield_steps()`, `iter_hydraulic_erosion()` and `iter_thermal_erosion()` as Blender-independent generators. The interactive generation operator consumes their progress events from a modal timer, so the UI can process cancellation and status updates between bounded row/droplet batches. Synchronous compatibility wrappers remain for tests, scripts and export operations.
+
+`rblxterrain/performance.py` centralizes adaptive authoring resolution, conservative RAM estimates and adjacent tile edge diagnostics. `rblxterrain/cache.py` holds a three-entry, 48-MiB serialized cache for Priority-Flood/MFD drainage outputs. `rblxterrain/noise.py` bounds scalar lattice-hash reuse to 262,144 LRU entries. Cached analysis data are keyed by source grid content and returned as detached values.
+
+Blender data-block construction, object updates and final terrain replacement stay on the main thread. The modal scheduler cooperatively slices pure calculations rather than accessing `bpy` from persistent Python worker threads. The generated mesh is staged separately; the prior terrain and its mesh-chunk collection are retained until the new mesh and attributes are ready to commit.
+
+World Designer retains its localized update contract: changed-region bounds and the feather are used for mesh writes, while the ordered region stack is recomputed to preserve overlaps and downstream layer behavior. Multi-tile shaping now attaches automatic shared-edge diagnostics to the assembled mosaic before any edits are scattered back.
