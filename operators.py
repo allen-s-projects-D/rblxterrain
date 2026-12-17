@@ -448,7 +448,8 @@ def _capture_sculpt_delta_grid(source, samples_x, samples_z):
     """Capture edited local-Z offsets from the master mesh or its Roblox chunks.
 
     The result is a row-major field in world studs relative to
-    RBLX_BaseElevation. Shared chunk-border samples are averaged.
+    RBLX_WorldBaseElevation when present, including all region and sculpt deltas.
+    Older projects fall back to RBLX_BaseElevation. Shared chunk-border samples are averaged.
     """
     if source is None or source.type != "MESH" or samples_x < 2 or samples_z < 2:
         return None
@@ -461,7 +462,9 @@ def _capture_sculpt_delta_grid(source, samples_x, samples_z):
         for obj in candidates:
             if obj.type != "MESH":
                 continue
-            base_attr = obj.data.attributes.get("RBLX_BaseElevation")
+            base_attr = obj.data.attributes.get("RBLX_WorldBaseElevation")
+            if base_attr is None:
+                base_attr = obj.data.attributes.get("RBLX_BaseElevation")
             if (base_attr is None or base_attr.domain != "POINT" or
                     base_attr.data_type != "FLOAT"):
                 continue
@@ -1210,7 +1213,13 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                 mesh.update()
                 for material in source.data.materials:
                     mesh.materials.append(material)
-                for attr_name in ("RBLX_Elevation", "RBLX_BaseElevation", "RBLX_Slope", "RBLX_BiomeOverride", "RBLX_BiomeOverrideStrength", "RBLX_MaterialPaint"):
+                for attr_name in (
+                    "RBLX_Elevation", "RBLX_BaseElevation", "RBLX_WorldBaseElevation",
+                    "RBLX_Slope", "RBLX_BiomeId", "RBLX_Temperature", "RBLX_Moisture",
+                    "RBLX_BiomeOverride", "RBLX_BiomeOverrideStrength",
+                    "RBLX_ManualBiomeOverride", "RBLX_ManualBiomeOverrideStrength",
+                    "RBLX_MaterialPaint",
+            ):
                     indices = [z * nx + x for z in range(z0, z1 + 1) for x in range(x0, x1 + 1)]
                     copy_point_attribute(source.data, mesh, attr_name, indices)
                 paint_attr = mesh.color_attributes.get("RBLX_MaterialPaint")
