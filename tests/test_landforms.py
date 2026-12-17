@@ -61,9 +61,10 @@ class LandformGeneratorTests(unittest.TestCase):
             "width_studs": 220.0,
             "depth_studs": 55.0,
             "shoulder_studs": 100.0,
+            "valley_bank_lift_studs": 16.0,
         })
         self.assertLess(delta[40][40], -50.0)
-        self.assertGreater(delta[53][40], 0.0)
+        self.assertGreater(delta[53][40], 10.0)
         self.assertEqual(delta[0][0], 0.0)
 
     def test_plateau_grades_to_absolute_top_and_feathers_edge(self):
