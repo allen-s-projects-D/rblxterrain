@@ -432,7 +432,7 @@ def sync_region_water_surfaces(scene):
         for index in range(point_count):
             following = (index + 1) % point_count
             faces.append((
-                index, following, point_count + following, point_count + index
+                following, index, point_count + index, point_count + following
             ))
         mesh = bpy.data.meshes.new(water_name + "_Mesh")
         mesh.from_pydata(vertices, [], faces)
