@@ -8,6 +8,7 @@ RBLX Terrain Studio separates the procedural field, Blender authoring, Roblox pa
 - `rblxterrain/engine.py`: rectangular signed heightfields, continent masks, coherent mountain ranges, coastal shelves and bathymetry. NumPy generation is processed in row slabs to cap temporary memory; a pure-Python fallback is available.
 - `rblxterrain/hydrology.py`: Priority-Flood depression routing, multiple-flow-direction runoff accumulation and widened drainage carving.
 - `rblxterrain/overrides.py`: resampling of persistent sculpt and material-paint edit fields.
+- `rblxterrain/layers.py`: validated ordered layer schemas, elevation blend modes, region-mask rasterization and Blender-independent layer evaluation.
 - `rblxterrain/materials.py`: editable stock/custom material palette, exact RGB validation and Blender-linear/sRGB conversion.
 - `rblxterrain/pbr.py`: deterministic palette-driven tangent-space normal, roughness and metalness map baking for mesh chunks.
 - `rblxterrain/biomes.py`: world-coordinate temperature/moisture fields, deterministic nine-biome classification, palette mapping and Blender color conversion.
@@ -23,6 +24,7 @@ RBLX Terrain Studio separates the procedural field, Blender authoring, Roblox pa
 - `rblxterrain/shaping.py`: Blender-independent multi-tile mosaics, building pads, constrained road-grade profiles with vertical-curve smoothing, river reach hydraulics and sediment transport, deformation brushes, slope recomputation and connected erosion.
 - `rblxterrain/landforms.py`: Blender-independent, deterministic ridge, massif, valley, plateau, cliff, glacier, volcano and barrier elevation-delta generators.
 - `landform_ops.py`: editable Blender landform guide curves, per-guide settings and replaceable point-attribute edit layers.
+- `layer_ops.py`: persistent Blender layer PropertyGroups, stack editing operators and project-local JSON version snapshots stored as Text datablocks.
 - `blender_compat.py`: the only location for Blender version checks and small API adapters.
 
 The procedural engine does not require `bpy`. NumPy is used by the fast Blender path when available; the pure-Python generator remains available for standalone tests and portability.
@@ -30,6 +32,10 @@ The procedural engine does not require `bpy`. NumPy is used by the fast Blender 
 ## Edit preservation
 
 Generated mesh vertices store the procedural baseline in `RBLX_BaseElevation`. The difference between the current vertex Z and that baseline is the sculpt delta. On regeneration, the procedural field is rebuilt, the stored delta is resampled and applied, and a new baseline is written.
+
+Procedural generation itself runs through the ordered scene layer stack. Each layer handler starts from the accumulated field and returns a candidate heightfield; opacity, blend mode and an optional world-space World Designer region mask are applied before the next layer. The Base Landmass is required and must remain first. The default stack separates mountain relief from the base continent, hydraulic erosion, river carving, lake and non-lake regional shaping, thermal relaxation and biome classification. World Designer region updates trigger the full ordered evaluator so downstream layers are not bypassed.
+
+The procedural stack is separate from mesh edits. After all procedural layers evaluate, the existing sculpt-delta field is reapplied. Material paint and manual biome overrides are likewise captured and restored independently. Named versions serialize the ordered layer properties plus generation controls to JSON in Blender Text datablocks, so snapshots persist inside the .blend project.
 
 Material painting is stored in the point-domain color attribute `RBLX_MaterialPaint`. It is captured before regeneration, resampled to the new grid and copied into mesh chunks. During export, the linear paint color is converted to sRGB bytes and quantized to the nearest configured palette key. NumPy and scalar conversion paths use the same sRGB-byte distance metric. Paint data with missing chunk coverage is rejected rather than silently filled with a default color. Dyntopo and remeshing change the regular grid topology and therefore are not supported by this preservation workflow.
 
