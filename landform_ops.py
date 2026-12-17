@@ -51,6 +51,7 @@ class RBLX_PG_LandformGuide(bpy.types.PropertyGroup):
     barrier_gap_spacing_studs: FloatProperty(name="Pass Spacing (0 = continuous)", default=0.0, min=0.0, max=8192.0)
     barrier_gap_width_studs: FloatProperty(name="Pass Width", default=24.0, min=0.0, max=1024.0)
     lava_channels: IntProperty(name="Lava Channels", default=5, min=0, max=16)
+    lava_field_relief_studs: FloatProperty(name="Lava Field Relief", default=12.0, min=0.0, max=256.0)
     seed_offset: IntProperty(name="Seed Offset", default=0, min=-2147483647, max=2147483647)
 
 
@@ -154,6 +155,7 @@ def _guide_parameters(props):
         "barrier_gap_spacing_studs": props.barrier_gap_spacing_studs,
         "barrier_gap_width_studs": props.barrier_gap_width_studs,
         "lava_channels": props.lava_channels,
+        "lava_field_relief_studs": props.lava_field_relief_studs,
         "seed_offset": props.seed_offset,
     }
 
