@@ -636,10 +636,174 @@ class RBLX_OT_refresh_lake_surfaces(bpy.types.Operator):
             return {"CANCELLED"}
 
 
+def _midpoint3(a, b):
+    return tuple((float(a[index]) + float(b[index])) * 0.5 for index in range(3))
+
+
+def _subdivide_export_triangle(triangle, max_span=512.0, depth=0):
+    """Split oversized water triangles to keep Roblox water chunks spatially bounded."""
+    xs = [point[0] for point in triangle]
+    zs = [point[2] for point in triangle]
+    span = max(max(xs)-min(xs), max(zs)-min(zs))
+    if span <= max_span:
+        return [triangle]
+    if depth >= 8:
+        raise ValueError("Water mesh has a triangle too large to split safely for Roblox")
+    a, b, c = triangle
+    ab, bc, ca = _midpoint3(a, b), _midpoint3(b, c), _midpoint3(c, a)
+    children = (
+        (a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca),
+    )
+    output = []
+    for child in children:
+        output.extend(_subdivide_export_triangle(child, max_span, depth+1))
+    return output
+
+
+def _water_export_chunks(objects, directory):
+    """Write water geometry as standard Studio MeshPackage LOD0 payloads."""
+    from collections import defaultdict
+
+    spatial_groups = defaultdict(list)
+    group_metadata = {}
+    max_triangles = 8000
+    spatial_size = 1024.0
+
+    for obj in objects:
+        kind = str(
+            obj.get("rblxterrain_hydrology_kind")
+            or obj.get("rblxterrain_water_kind")
+            or ("LAKE" if obj.get("rblx_world_designer_water", False) else "WATER")
+        )
+        source_lake = str(
+            obj.get("rblxterrain_source_lake")
+            or obj.get("rblxterrain_lake_region")
+            or ""
+        )
+        color = tuple(
+            int(max(0, min(255, round(float(channel)*255.0))))
+            for channel in obj.color[:3]
+        )
+        for polygon in obj.data.polygons:
+            indices = list(polygon.vertices)
+            if len(indices) < 3:
+                continue
+            world_points = []
+            for index in indices:
+                world = obj.matrix_world @ obj.data.vertices[index].co
+                # Blender X/Y/Z maps to Roblox X/Z/Y.
+                world_points.append((
+                    float(world.x), float(world.z), float(world.y)
+                ))
+            for index in range(1, len(world_points)-1):
+                triangle = (
+                    world_points[0], world_points[index], world_points[index+1]
+                )
+                for piece in _subdivide_export_triangle(triangle):
+                    center_x = sum(point[0] for point in piece) / 3.0
+                    center_z = sum(point[2] for point in piece) / 3.0
+                    bucket = (
+                        math.floor(center_x/spatial_size),
+                        math.floor(center_z/spatial_size),
+                        kind,
+                        source_lake,
+                    )
+                    spatial_groups[bucket].append((piece, color))
+                    group_metadata[bucket] = {
+                        "kind": kind,
+                        "source_lake": source_lake,
+                        "stream_order": int(obj.get("rblxterrain_stream_order", 0)),
+                        "basin_id": int(obj.get("rblxterrain_basin_id", 0)),
+                        "reach_id": str(obj.get("rblxterrain_river_reach_id", "")),
+                        "drop_studs": float(obj.get("rblxterrain_drop_studs", 0.0)),
+                        "object_name": obj.name,
+                    }
+
+    chunks = []
+    chunk_id = 0
+    for bucket in sorted(spatial_groups):
+        triangles = spatial_groups[bucket]
+        for offset in range(0, len(triangles), max_triangles):
+            batch = triangles[offset:offset+max_triangles]
+            vertex_indices = {}
+            vertices, colors, faces = [], [], []
+            for triangle, color in batch:
+                face = []
+                for point in triangle:
+                    key = tuple(round(float(value), 5) for value in point)
+                    index = vertex_indices.get(key)
+                    if index is None:
+                        index = len(vertices)
+                        vertex_indices[key] = index
+                        vertices.append(point)
+                        colors.append(color)
+                    face.append(index)
+                faces.append(tuple(face))
+            if len(vertices) > 30000:
+                raise ValueError("Hydrology chunk exceeds Roblox's 30,000 vertex limit")
+            if len(faces) > 19998:
+                raise ValueError("Hydrology chunk exceeds Roblox's triangle limit")
+            minima = tuple(
+                min(point[axis] for point in vertices) for axis in range(3)
+            )
+            maxima = tuple(
+                max(point[axis] for point in vertices) for axis in range(3)
+            )
+            if maxima[0]-minima[0] > 2048.1 or maxima[2]-minima[2] > 2048.1:
+                raise ValueError("Hydrology chunk exceeds Studio's 2,048-stud horizontal bounds")
+            origin = tuple((minima[axis]+maxima[axis])*0.5 for axis in range(3))
+            local_vertices = [
+                tuple(point[axis]-origin[axis] for axis in range(3))
+                for point in vertices
+            ]
+            filename = "Water_%04d.meshbin" % chunk_id
+            stats = write_mesh_binary(
+                os.path.join(directory, filename),
+                local_vertices, faces, colors,
+            )
+            metadata = group_metadata[bucket]
+            is_island = metadata["kind"] == "LAKE_ISLAND"
+            water = {
+                "is_water": not is_island,
+                "kind": metadata["kind"],
+                "material": "Grass" if is_island else "Glass",
+                "transparency": 0.0 if is_island else (
+                    0.38 if metadata["kind"] == "OVERLAND_RUNOFF" else
+                    0.24 if metadata["kind"] == "WATERFALL" else 0.2
+                ),
+                "reflectance": 0.0 if is_island else 0.05,
+                "can_collide": bool(is_island),
+                "cast_shadows": bool(is_island),
+                "basin_id": metadata["basin_id"],
+                "stream_order": metadata["stream_order"],
+                "reach_id": metadata["reach_id"],
+                "source_lake": metadata["source_lake"],
+                "drop_studs": metadata["drop_studs"],
+            }
+            chunks.append({
+                "id": chunk_id,
+                "name": "%s_%04d" % (metadata["object_name"], chunk_id),
+                "origin": list(origin),
+                "bounds": list(minima+maxima),
+                "lods": {
+                    "0": {
+                        "file": filename,
+                        "vertex_count": stats["vertex_count"],
+                        "triangle_count": stats["triangle_count"],
+                    }
+                },
+                "water": water,
+            })
+            chunk_id += 1
+            if chunk_id > 1000:
+                raise ValueError("Hydrology export exceeds the Studio limit of 1,000 mesh chunks")
+    return chunks
+
+
 class RBLX_OT_export_hydrology_package(bpy.types.Operator):
     bl_idname = "rblx_terrain.export_hydrology_package"
     bl_label = "Export Hydrology Water Package"
-    bl_description = "Export generated river, waterfall, lake and runoff water meshes as binary waterway assets"
+    bl_description = "Export connected rivers, waterfalls, lakes, runoff sheets and islands for the Roblox Studio mesh importer"
     bl_options = {"REGISTER"}
 
     directory: StringProperty(name="Waterway Package Directory", subtype="DIR_PATH")
@@ -656,82 +820,52 @@ class RBLX_OT_export_hydrology_package(bpy.types.Operator):
         for obj in context.scene.objects:
             if obj.type != "MESH":
                 continue
-            is_water = bool(
+            if (
                 obj.get("rblxterrain_water_volume", False)
                 or obj.get("rblx_world_designer_water", False)
                 or obj.get("rblxterrain_water_kind") == "LAKE_ISLAND"
-            )
-            if is_water:
+            ):
                 objects.append(obj)
         if not objects:
             self.report({"ERROR"}, "Generate river, lake, waterfall or runoff water geometry before exporting")
             return {"CANCELLED"}
         try:
             os.makedirs(self.directory, exist_ok=True)
-            records = []
-            for index, obj in enumerate(sorted(objects, key=lambda item: item.name.casefold())):
-                world_positions = []
-                for vertex in obj.data.vertices:
-                    world = obj.matrix_world @ vertex.co
-                    # Roblox XYZ: Blender X/Z/Y.
-                    world_positions.append((float(world.x), float(world.z), float(world.y)))
-                if not all(math.isfinite(value) for point in world_positions for value in point):
-                    raise ValueError("%s contains a non-finite water vertex" % obj.name)
-                minima = tuple(min(point[axis] for point in world_positions) for axis in range(3))
-                maxima = tuple(max(point[axis] for point in world_positions) for axis in range(3))
-                origin = tuple((minima[axis] + maxima[axis]) * 0.5 for axis in range(3))
-                local = [
-                    tuple(point[axis] - origin[axis] for axis in range(3))
-                    for point in world_positions
-                ]
-                triangles = [tuple(int(value) for value in poly.vertices) for poly in obj.data.polygons]
-                color = tuple(
-                    int(max(0, min(255, round(float(channel) * 255))))
-                    for channel in obj.color[:3]
-                )
-                colors = [color] * len(local)
-                filename = "Water_%04d.meshbin" % index
-                stats = write_mesh_binary(
-                    os.path.join(self.directory, filename),
-                    local, triangles, colors,
-                )
-                records.append({
-                    "id": index,
-                    "name": obj.name,
-                    "kind": str(obj.get("rblxterrain_hydrology_kind", "LAKE")),
-                    "file": filename,
-                    "origin": list(origin),
-                    "bounds": list(minima + maxima),
-                    "vertex_count": stats["vertex_count"],
-                    "triangle_count": stats["triangle_count"],
-                    "bytes": stats["bytes"],
-                    "stream_order": int(obj.get("rblxterrain_stream_order", 0)),
-                    "basin_id": int(obj.get("rblxterrain_basin_id", 0)),
-                })
+            chunks = _water_export_chunks(
+                sorted(objects, key=lambda item: item.name.casefold()),
+                self.directory,
+            )
+            if not chunks:
+                raise ValueError("No exportable water triangles were found")
             package = {
-                "format": "RBLX Terrain Studio Hydrology Water Package",
-                "format_version": 1,
-                "coordinate_system": "Roblox XYZ studs; Blender X/Z/Y mapped to Roblox X/Y/Z",
-                "binary_format": {
-                    "magic": "RBLXMESH",
-                    "version": 2,
-                    "header_bytes": 20,
-                    "vertex_record_bytes": 15,
-                    "triangle_record_bytes": 12,
-                    "position_encoding": "little-endian float32 local XYZ",
-                    "color_encoding": "sRGB uint8 RGB per vertex",
-                    "triangle_encoding": "little-endian uint32 zero-based indices",
-                },
-                "mesh_count": len(records),
-                "meshes": records,
+                "format": "RBLX Terrain Studio Mesh Chunk Package",
+                "format_version": 2,
+                "source_name": "RBLX_Hydrology_Water",
+                "purpose": "HYDROLOGY_WATER",
+                "chunk_count": len(chunks),
+                "chunks": chunks,
+                "lod": {"enabled": False},
+                "collision": {"enabled": False},
+                "render": {"fidelity": "PERFORMANCE", "cast_shadows": False},
             }
-            manifest = os.path.join(self.directory, "HydrologyPackage.json")
+            manifest = os.path.join(self.directory, "MeshPackage.json")
             with open(manifest, "w", encoding="utf-8") as stream:
                 json.dump(package, stream, indent=2, allow_nan=False)
                 stream.write("\n")
-            self.report({"INFO"}, "Exported %d water mesh(es) and HydrologyPackage.json to %s" % (
-                len(records), self.directory
-            ))
+            instructions = os.path.join(self.directory, "README.txt")
+            with open(instructions, "w", encoding="utf-8") as stream:
+                stream.write(
+                    "RBLX Terrain Studio Hydrology Water Package\n"
+                    "1. Open the RBLX Terrain Studio plugin in Roblox Studio.\n"
+                    "2. Select MeshPackage.json and every referenced Water_*.meshbin file.\n"
+                    "3. Place mesh chunks. Water surfaces are non-collidable; lake islands are collidable.\n"
+                    "The package uses the standard RBLX Terrain Studio Mesh Chunk Package format.\n"
+                )
+            self.report(
+                {"INFO"},
+                "Exported %d water mesh chunk(s) for Roblox Studio to %s"
+                % (len(chunks), self.directory),
+            )
             return {"FINISHED"}
         except (OSError, ValueError, RuntimeError, TypeError) as exc:
             self.report({"ERROR"}, "Hydrology export failed: %s" % exc)
