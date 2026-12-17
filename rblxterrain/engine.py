@@ -208,6 +208,165 @@ def generate_heightfield(cfg, progress=None):
     except ImportError:
         return _generate_heightfield_python(cfg,nx,ny,progress)
 
+def apply_continental_mountains(
+    grid, cfg, strength=1.0, frequency=1.0, seed_offset=0,
+):
+    """Add a deterministic world-anchored continental ridge system to a heightfield.
+
+    This is the separable mountain layer used by the procedural layer stack.
+    The base generator can therefore retain its continent, macro and hill
+    components while mountain relief can be independently enabled, tuned,
+    masked, blended and reordered.
+    """
+    rows = len(grid)
+    columns = len(grid[0]) if rows else 0
+    if rows < 2 or columns < 2 or any(len(row) != columns for row in grid):
+        raise ValueError("Continental mountain shaping needs a rectangular grid of at least 2 x 2")
+    strength = float(strength)
+    frequency = float(frequency)
+    if not math.isfinite(strength) or not math.isfinite(frequency):
+        raise ValueError("Mountain layer strength and frequency must be finite")
+    if strength < 0.0 or not 0.05 <= frequency <= 16.0:
+        raise ValueError("Mountain layer strength must be non-negative and frequency must be between 0.05 and 16")
+    seed = int(cfg.seed) + int(seed_offset)
+    result = clone = None
+    try:
+        import numpy as np
+        result = np.array(grid, dtype=np.float32, copy=True)
+        if not np.isfinite(result).all():
+            raise ValueError("Mountain layer input contains non-finite elevations")
+        if strength == 0.0 or float(cfg.mountain_amplitude) == 0.0:
+            return result
+        angle = math.radians(float(cfg.range_angle))
+        ca, sa = math.cos(angle), math.sin(angle)
+        batch_rows = max(8, min(64, 262144 // max(1, columns)))
+        if float(cfg.sample_spacing) > 0.0:
+            xv = float(cfg.origin_x) - float(cfg.width) * 0.5 + (
+                np.arange(columns, dtype=np.float64) + 0.5
+            ) * float(cfg.sample_spacing)
+            yv = float(cfg.origin_y) - float(cfg.depth) * 0.5 + (
+                np.arange(rows, dtype=np.float64) + 0.5
+            ) * float(cfg.sample_spacing)
+        else:
+            xv = float(cfg.origin_x) + (
+                np.arange(columns, dtype=np.float64) / max(1, columns - 1) - 0.5
+            ) * float(cfg.width)
+            yv = float(cfg.origin_y) + (
+                np.arange(rows, dtype=np.float64) / max(1, rows - 1) - 0.5
+            ) * float(cfg.depth)
+        xrow = xv / max(1.0, float(cfg.world_span) * 0.5)
+        for row_start in range(0, rows, batch_rows):
+            row_end = min(rows, row_start + batch_rows)
+            yrow = yv[row_start:row_end] / max(1.0, float(cfg.world_span) * 0.5)
+            xx, yy = np.meshgrid(xrow, yrow)
+            wx = xx + _np_fbm(
+                xx * cfg.warp_scale + 17.3, yy * cfg.warp_scale - 9.1,
+                seed + 71, np, 3,
+            ) * cfg.warp_strength
+            wy = yy + _np_fbm(
+                xx * cfg.warp_scale - 31.7, yy * cfg.warp_scale + 23.9,
+                seed + 193, np, 3,
+            ) * cfg.warp_strength
+            radial = np.sqrt((wx * 0.92) ** 2 + (wy * 1.04) ** 2)
+            continent_noise = _np_fbm(
+                wx * cfg.continent_scale + 8, wy * cfg.continent_scale - 4,
+                seed + 3, np, 5,
+            )
+            land = np.clip(
+                (cfg.landmass + continent_noise * 0.22 - radial * 0.62 + 0.38)
+                * cfg.continent_power,
+                0.0, 1.0,
+            )
+            rx = (wx * ca + wy * sa) * cfg.range_frequency * frequency
+            ry = (-wx * sa + wy * ca) * cfg.range_frequency * frequency
+            ridge_field = _np_ridged(
+                rx * cfg.mountain_scale * frequency,
+                ry * cfg.mountain_scale * frequency,
+                seed + 47, np, 6,
+            )
+            ridge_mask = np.clip(
+                (_np_fbm(rx * 1.4, ry * 1.4, seed + 59, np, 4) - 0.12)
+                / (0.78 - 0.12),
+                0.0, 1.0,
+            )
+            ridge_mask = ridge_mask * ridge_mask * (3.0 - 2.0 * ridge_mask)
+            ridge = np.power(
+                np.maximum(ridge_field, 0.0),
+                max(0.25, float(cfg.mountain_ridge_width)),
+            ) * ridge_mask
+            valley = np.abs(_np_fbm(
+                rx * 1.2 + 9, ry * 1.2 - 6, seed + 67, np, 4,
+            ))
+            mountain = (
+                ridge * float(cfg.mountain_amplitude) * strength
+                * np.clip(1.0 - valley * cfg.valley_strength, 0.0, 1.0)
+                * land
+            )
+            result[row_start:row_end, :] += mountain.astype(np.float32, copy=False)
+        if not np.isfinite(result).all():
+            raise ValueError("Mountain layer produced non-finite elevations")
+        return result
+    except ImportError:
+        result = [[float(value) for value in row] for row in grid]
+        if any(not math.isfinite(value) for row in result for value in row):
+            raise ValueError("Mountain layer input contains non-finite elevations")
+        if strength == 0.0 or float(cfg.mountain_amplitude) == 0.0:
+            return result
+        angle = math.radians(float(cfg.range_angle))
+        ca, sa = math.cos(angle), math.sin(angle)
+        for z in range(rows):
+            if float(cfg.sample_spacing) > 0.0:
+                world_y = float(cfg.origin_y) - float(cfg.depth) * 0.5 + (
+                    z + 0.5
+                ) * float(cfg.sample_spacing)
+            else:
+                world_y = float(cfg.origin_y) + (
+                    z / max(1, rows - 1) - 0.5
+                ) * float(cfg.depth)
+            y = world_y / max(1.0, float(cfg.world_span) * 0.5)
+            for x in range(columns):
+                if float(cfg.sample_spacing) > 0.0:
+                    world_x = float(cfg.origin_x) - float(cfg.width) * 0.5 + (
+                        x + 0.5
+                    ) * float(cfg.sample_spacing)
+                else:
+                    world_x = float(cfg.origin_x) + (
+                        x / max(1, columns - 1) - 0.5
+                    ) * float(cfg.width)
+                nx = world_x / max(1.0, float(cfg.world_span) * 0.5)
+                wx, wy = domain_warp(
+                    nx, y, seed, cfg.warp_strength, cfg.warp_scale
+                )
+                radial = math.sqrt((wx * 0.92) ** 2 + (wy * 1.04) ** 2)
+                continent_noise = fbm(
+                    wx * cfg.continent_scale + 8,
+                    wy * cfg.continent_scale - 4, seed + 3, 5,
+                )
+                land = _clamp(
+                    (cfg.landmass + continent_noise * 0.22 - radial * 0.62 + 0.38)
+                    * cfg.continent_power
+                )
+                rx = (wx * ca + wy * sa) * cfg.range_frequency * frequency
+                ry = (-wx * sa + wy * ca) * cfg.range_frequency * frequency
+                ridge_field = ridged(
+                    rx * cfg.mountain_scale * frequency,
+                    ry * cfg.mountain_scale * frequency, seed + 47, 6,
+                )
+                ridge_mask = _smoothstep(
+                    0.12, 0.78, fbm(rx * 1.4, ry * 1.4, seed + 59, 4)
+                )
+                ridge = ridge_field ** max(0.25, float(cfg.mountain_ridge_width)) * ridge_mask
+                valley = abs(fbm(rx * 1.2 + 9, ry * 1.2 - 6, seed + 67, 4))
+                mountain = (
+                    ridge * float(cfg.mountain_amplitude) * strength
+                    * _clamp(1.0 - valley * cfg.valley_strength) * land
+                )
+                result[z][x] += mountain
+        if any(not math.isfinite(value) for row in result for value in row):
+            raise ValueError("Mountain layer produced non-finite elevations")
+        return result
+
+
 def _sample_height_bilinear(grid, x, y):
     """Bilinearly sample a row-major heightfield at floating grid coordinates."""
     height = len(grid)
