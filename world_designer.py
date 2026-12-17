@@ -72,6 +72,21 @@ class RBLX_PG_WorldRegion(bpy.types.PropertyGroup):
         name="Lake Depth", default=32.0, min=4.0, max=1024.0, unit="LENGTH",
     )
     lake_outlet_enabled: BoolProperty(
+        name="Generate Downstream Outlet", default=True,
+    )
+    lake_shoreline_inset_studs: FloatProperty(
+        name="Shoreline Inset", default=0.0, min=0.0, max=512.0, unit="LENGTH",
+    )
+    lake_island_count: IntProperty(
+        name="Lake Islands", default=0, min=0, max=16,
+    )
+    lake_island_radius_studs: FloatProperty(
+        name="Lake Island Radius", default=18.0, min=4.0, max=256.0, unit="LENGTH",
+    )
+    lake_island_height_studs: FloatProperty(
+        name="Lake Island Height", default=12.0, min=0.0, max=256.0, unit="LENGTH",
+    )
+    lake_outlet_enabled: BoolProperty(
         name="Generate Downstream Outlet", description="Allow the hydrology tools to route a river from this lake",
         default=True,
     )
@@ -335,9 +350,11 @@ def _lake_island_geometry(region_object, polygon, surface_z):
                     outer + next_segment, inner + next_segment,
                 ))
         outer_start = base + 1 + (len(ring_scales) - 1) * segments
+        bottom_center = len(vertices)
+        vertices.append((center_x, center_y, surface_z - 4.0))
         for segment in range(segments):
             next_segment = (segment + 1) % segments
-            faces.append((base, outer_start + next_segment, outer_start + segment))
+            faces.append((bottom_center, outer_start + next_segment, outer_start + segment))
     return vertices, faces
 
 
@@ -388,9 +405,16 @@ def sync_region_water_surfaces(scene):
             continue
 
         polygon = _curve_world_polygon(region_object)
-        water_polygon = _inset_water_polygon(
-            polygon, settings.lake_shoreline_inset_studs
-        )
+        inset_error = ""
+        try:
+            water_polygon = _inset_water_polygon(
+                polygon, settings.lake_shoreline_inset_studs
+            )
+        except ValueError as exc:
+            # Keep the lake surface valid if an artist requests an inset that
+            # cannot be represented by this particular concave boundary.
+            water_polygon = polygon
+            inset_error = str(exc)
         faces = _triangulate_simple_polygon(water_polygon)
         sea_level = float(scene.rblx_terrain.sea_level_y)
         surface_z = sea_level + float(settings.lake_level_offset_studs)
@@ -422,6 +446,7 @@ def sync_region_water_surfaces(scene):
         water_object["rblxterrain_lake_region"] = region_object.name
         water_object["rblxterrain_lake_outlet_enabled"] = bool(settings.lake_outlet_enabled)
         water_object["rblxterrain_lake_shoreline_inset_studs"] = float(settings.lake_shoreline_inset_studs)
+        water_object["rblxterrain_lake_shoreline_inset_warning"] = inset_error
         mesh.materials.clear()
         mesh.materials.append(_water_material())
 
