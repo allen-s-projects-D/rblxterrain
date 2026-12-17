@@ -343,6 +343,30 @@ try:
     assert "FINISHED" in result, result
     assert bpy.data.objects.get("RBLX_Terrain_SlopeOverlay") is not None
 
+    # Interactive analysis fields reuse the generated point attributes.
+    analysis_settings = bpy.context.scene.rblx_terrain_analysis
+    result = bpy.ops.rblx_terrain.update_analysis_statistics()
+    assert "FINISHED" in result, result
+    assert "Average slope:" in analysis_settings.statistics_text
+    assert "Estimated raster payload:" in analysis_settings.statistics_text
+    for mode, expected_name in (
+        ("ELEVATION", "RBLX_Elevation_Analysis"),
+        ("SLOPE", "RBLX_Slope_Analysis"),
+        ("BIOME", "RBLX_Biome_Analysis"),
+        ("MATERIAL", "RBLX_Material_Analysis"),
+    ):
+        analysis_settings.visualization = mode
+        result = bpy.ops.rblx_terrain.create_analysis_overlay()
+        assert "FINISHED" in result, (mode, result)
+        assert bpy.data.objects.get(expected_name) is not None
+
+    analysis_settings.contour_interval = 10.0
+    result = bpy.ops.rblx_terrain.create_contour_overlay()
+    assert "FINISHED" in result, result
+    contour_object = bpy.data.objects.get("RBLX_TerrainContours")
+    assert contour_object is not None
+    assert contour_object.get("rblxterrain_contour_segments", 0) > 0
+
     result = bpy.ops.rblx_terrain.create_scale_dummy()
     assert "FINISHED" in result, result
     dummy = bpy.data.objects.get("RBLX_CharacterScaleDummy")
@@ -384,6 +408,15 @@ try:
     assert "FINISHED" in result, result
     assert curve_obj.get("rblxterrain_conformed_to") == "RBLX_Terrain"
     assert curve_data.bevel_depth == 6.0
+
+    # The selected route is sampled into a vertical profile and separate
+    # exported-strata depth guides without changing the source terrain.
+    analysis_settings.cross_section_spacing = 8.0
+    result = bpy.ops.rblx_terrain.create_terrain_cross_section()
+    assert "FINISHED" in result, result
+    assert bpy.data.objects.get("RBLX_TerrainCrossSection") is not None
+    assert bpy.data.objects.get("RBLX_CrossSection_TOPSOIL_BASE") is not None
+    assert bpy.data.objects.get("RBLX_CrossSection_FRACTURED_ROCK_BASE") is not None
 
     # Build a second adjacent terrain mesh and exercise edits across their shared edge.
     settings.output_name = "RBLX_Terrain_East"
@@ -577,12 +610,26 @@ try:
     assert source.data.attributes.get("RBLX_MFDFlowAccumulation") is not None
     assert source.data.attributes.get("RBLX_StreamOrder") is not None
     assert source.data.attributes.get("RBLX_WatershedId") is not None
+    analysis_settings.visualization = "FLOW"
+    result = bpy.ops.rblx_terrain.create_analysis_overlay()
+    assert "FINISHED" in result, result
+    assert bpy.data.objects.get("RBLX_Flow_Analysis") is not None
+    analysis_settings.visualization = "WATERSHED"
+    result = bpy.ops.rblx_terrain.create_analysis_overlay()
+    assert "FINISHED" in result, result
+    assert bpy.data.objects.get("RBLX_Watershed_Analysis") is not None
+    if source.get("rblxterrain_watershed_count", 0) > 1:
+        assert bpy.data.objects.get("RBLX_WatershedBoundaryLines") is not None
     result = bpy.ops.rblx_terrain.generate_river_network()
     assert "FINISHED" in result, result
     guide_collection = bpy.data.collections.get("RBLX Hydrology Guides")
     water_collection = bpy.data.collections.get("RBLX Hydrology Water")
     assert guide_collection is not None and len(guide_collection.objects) > 0
     assert water_collection is not None and len(water_collection.objects) > 0
+    analysis_settings.visualization = "WATER_DEPTH"
+    result = bpy.ops.rblx_terrain.create_analysis_overlay()
+    assert "FINISHED" in result, result
+    assert bpy.data.objects.get("RBLX_Water_Depth_Analysis") is not None
     assert all(
         obj.get("rblxterrain_water_volume", False)
         for obj in water_collection.objects

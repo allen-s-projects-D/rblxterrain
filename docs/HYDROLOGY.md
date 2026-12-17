@@ -141,3 +141,7 @@ python -m unittest discover -s tests -v
 ~~~
 
 The Blender compatibility matrix runs the Blender smoke test, including watershed attributes, automatic river generation, lake-volume/island creation, coastal shaping and the water-package export. The Roblox Studio companion workflow compiles the modified Luau importer and builds the plugin model.
+
+## Interactive drainage visualization
+
+After **Analyze Watersheds**, select **Flow Accumulation** or **Watershed Basins** in the Interactive Analysis & Visualization panel. The flow overlay uses log-scaled MFD contributing area (falling back to D8 if the MFD attribute is absent). The watershed overlay colors the basin ID assigned to each sample and draws a line wherever adjacent samples drain to different boundary outlets. These views visualize the existing deterministic Priority-Flood/D8/MFD analysis; they do not add a separate hydrology simulation or alter the analyzed terrain.
