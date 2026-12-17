@@ -707,6 +707,7 @@ def _water_export_chunks(objects, directory):
                         math.floor(center_z/spatial_size),
                         kind,
                         source_lake,
+                        obj.name,
                     )
                     spatial_groups[bucket].append((piece, color))
                     group_metadata[bucket] = {
