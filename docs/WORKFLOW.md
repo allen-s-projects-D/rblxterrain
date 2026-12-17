@@ -29,6 +29,24 @@ Use the built-in region profiles as starting points, not as finished hand-author
 
 Use range direction to establish coherent connected mountain systems before changing fine detail. Keep the same seed when generating adjoining tiles.
 
+## Reusable terrain presets
+
+Open **Terrain Presets & Asset Library** in the RBLX Terrain sidebar. Choose one of the eight preset categories, select a built-in or user preset and click **Apply Selected Preset**.
+
+- **Mountain Formations** create editable landform guide curves. Edit the guide and run **Update Terrain from Guide** after selecting every affected terrain tile.
+- **River Configurations** apply channel, valley, discharge, sediment and water-generation settings; draw a river path or run the automatic river-network tools separately.
+- **Lake Configurations** and **Regional Terrain** create editable World Designer polygon boundaries at the 3D cursor. Inspect the region settings, select the source terrain and use **Update Selected Region** or regenerate.
+- **Biome Configurations** apply the climate profile and temperature/moisture offsets.
+- **Environmental Asset Collections** choose the supported asset keys and scatter settings used by Roblox export. An empty key list retains the full built-in biome-to-asset mapping.
+- **Cave Configurations** apply cave count, radius, overhang and subsurface strata settings.
+- **Material Profiles** install a palette JSON in the user preset folder and switch the active terrain palette.
+
+Use **Save Current as JSON Preset** with a selected guide/region or the relevant settings category to store a user preset. **Export Selected Preset JSON** creates a shareable file; **Import Preset JSON** validates a file and assigns it a new local ID. The schema accepts only known parameter names, numeric bounds, enums, palette structures and supported environment keys. Presets never execute embedded code.
+
+**Refresh Asset Browser** rebuilds the local Asset Browser directory from the current built-in and user presets. In the Asset Browser, drag a categorized RBLX Terrain preset proxy into the scene, then use **Apply Active Asset Browser Item**. Proxies hold the JSON preset ID; they are not the underlying Roblox environment Models.
+
+See [PRESETS.md](PRESETS.md) for storage locations, JSON structure, Asset Browser setup and sharing details.
+
 ## Recommended stages
 
 1. Preview the overall region at 129 or 257 mesh samples. For a small area, create the exact 4-stud stepped preview and compare the scale dummy and slope overlay.

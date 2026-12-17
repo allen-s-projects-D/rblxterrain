@@ -5,6 +5,7 @@ import importlib
 import importlib.util
 import json
 import math
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -23,6 +24,165 @@ try:
     scene = bpy.context.scene
     settings = scene.rblx_terrain
     ui_module = importlib.import_module("rblx_terrain_studio.ui")
+    # Versioned JSON presets are applied through the existing authoring systems.
+    preset_ops = importlib.import_module("rblx_terrain_studio.preset_ops")
+    preset_settings = scene.rblx_terrain_presets
+    assert len(preset_ops._presets_for_ui()) >= 20
+    result = bpy.ops.rblx_terrain.refresh_terrain_presets()
+    assert "FINISHED" in result, result
+    asset_library_path = preset_ops.preset_asset_library_path()
+    assert (Path(asset_library_path) / "blender_assets.cats.txt").is_file()
+    assert len([
+        path for path in Path(asset_library_path).glob("rblx_preset_*.blend")
+    ]) >= 20
+    registered_asset_library = any(
+        os.path.realpath(bpy.path.abspath(library.path)) == os.path.realpath(asset_library_path)
+        for library in bpy.context.preferences.filepaths.asset_libraries
+    )
+    assert registered_asset_library
+
+    # A .blend asset-browser proxy retains its JSON preset identity when appended.
+    alpine_asset_file = Path(asset_library_path) / "rblx_preset_builtin_biome_alpine.blend"
+    assert alpine_asset_file.is_file()
+    with bpy.data.libraries.load(str(alpine_asset_file), link=False) as (data_from, data_to):
+        data_to.objects = list(data_from.objects)
+    proxy_objects = [obj for obj in data_to.objects if obj is not None]
+    assert len(proxy_objects) == 1
+    preset_proxy = proxy_objects[0]
+    scene.collection.objects.link(preset_proxy)
+    bpy.ops.object.select_all(action="DESELECT")
+    preset_proxy.select_set(True)
+    bpy.context.view_layer.objects.active = preset_proxy
+    original_climate = settings.biome
+    result = bpy.ops.rblx_terrain.apply_terrain_preset(use_active_asset=True)
+    assert "FINISHED" in result, result
+    assert settings.biome == "ALPINE"
+    proxy_mesh = preset_proxy.data
+    proxy_type = preset_proxy.type
+    bpy.data.objects.remove(preset_proxy, do_unlink=True)
+    if proxy_mesh.users == 0:
+        if proxy_type == "MESH":
+            bpy.data.meshes.remove(proxy_mesh)
+        elif proxy_type == "CURVE":
+            bpy.data.curves.remove(proxy_mesh)
+    settings.biome = original_climate
+
+    original_climate = settings.biome
+    preset_settings.category = "BIOME_CONFIGURATION"
+    preset_settings.selected_preset = "builtin_biome_alpine"
+    result = bpy.ops.rblx_terrain.apply_terrain_preset()
+    assert "FINISHED" in result, result
+    assert settings.biome == "ALPINE"
+    settings.biome = original_climate
+
+    original_environment_keys = settings.environment_asset_keys
+    preset_settings.category = "ENVIRONMENT_COLLECTION"
+    preset_settings.selected_preset = "builtin_environment_alpine"
+    result = bpy.ops.rblx_terrain.apply_terrain_preset()
+    assert "FINISHED" in result, result
+    assert set(settings.environment_asset_keys.split(",")) == {
+        "tree_pine", "rock_scree", "rock_boulder", "vegetation_alpine", "vegetation_grass"
+    }
+    settings.environment_asset_keys = original_environment_keys
+
+    original_cave_count = settings.cave_count
+    preset_settings.category = "CAVE_CONFIGURATION"
+    preset_settings.selected_preset = "builtin_cave_extensive"
+    result = bpy.ops.rblx_terrain.apply_terrain_preset()
+    assert "FINISHED" in result, result
+    assert settings.cave_count == 6
+    settings.cave_count = original_cave_count
+
+    original_river_width = settings.hydrology_channel_width_studs
+    preset_settings.category = "RIVER_CONFIGURATION"
+    preset_settings.selected_preset = "builtin_river_major"
+    result = bpy.ops.rblx_terrain.apply_terrain_preset()
+    assert "FINISHED" in result, result
+    assert settings.hydrology_channel_width_studs == 38.0
+    captured_river = preset_ops._capture_current_preset(
+        bpy.context, "RIVER_CONFIGURATION"
+    )
+    preset_ops.create_preset("RIVER_CONFIGURATION", "Smoke River", captured_river)
+    settings.hydrology_channel_width_studs = original_river_width
+
+    original_palette_path = settings.palette_file
+    preset_settings.category = "MATERIAL_PROFILE"
+    preset_settings.selected_preset = "builtin_material_alpine"
+    result = bpy.ops.rblx_terrain.apply_terrain_preset()
+    assert "FINISHED" in result, result
+    assert settings.palette_file and Path(bpy.path.abspath(settings.palette_file)).is_file()
+    settings.palette_file = original_palette_path
+
+    preset_settings.category = "MOUNTAIN_FORMATION"
+    preset_settings.selected_preset = "builtin_mountain_massif"
+    result = bpy.ops.rblx_terrain.apply_terrain_preset()
+    assert "FINISHED" in result, result
+    mountain_guide = bpy.context.view_layer.objects.active
+    assert mountain_guide is not None and mountain_guide.get("rblxterrain_landform_guide", False)
+    assert mountain_guide.rblx_landform.kind == "MASSIF"
+    captured_mountain = preset_ops._capture_current_preset(
+        bpy.context, "MOUNTAIN_FORMATION"
+    )
+    normalized_mountain = preset_ops.create_preset(
+        "MOUNTAIN_FORMATION", "Smoke Massif", captured_mountain
+    )
+    assert normalized_mountain["payload"]["geometry"]["cyclic"]
+    mountain_curve = mountain_guide.data
+    bpy.data.objects.remove(mountain_guide, do_unlink=True)
+    if mountain_curve.users == 0:
+        bpy.data.curves.remove(mountain_curve)
+
+    preset_settings.category = "LAKE_CONFIGURATION"
+    preset_settings.selected_preset = "builtin_lake_alpine"
+    result = bpy.ops.rblx_terrain.apply_terrain_preset()
+    assert "FINISHED" in result, result
+    lake_region = bpy.context.view_layer.objects.active
+    assert lake_region is not None and lake_region.rblx_world_region.is_region
+    assert lake_region.rblx_world_region.feature_type == "LAKE"
+    captured_lake = preset_ops._capture_current_preset(
+        bpy.context, "LAKE_CONFIGURATION"
+    )
+    normalized_lake = preset_ops.create_preset(
+        "LAKE_CONFIGURATION", "Smoke Lake", captured_lake
+    )
+    assert normalized_lake["payload"]["region_parameters"]["feature_type"] == "LAKE"
+    captured_region = preset_ops._capture_current_preset(
+        bpy.context, "REGIONAL_TERRAIN"
+    )
+    normalized_region = preset_ops.create_preset(
+        "REGIONAL_TERRAIN", "Smoke Region", captured_region
+    )
+    assert normalized_region["payload"]["geometry"]["cyclic"]
+    lake_curve = lake_region.data
+    bpy.data.objects.remove(lake_region, do_unlink=True)
+    if lake_curve.users == 0:
+        bpy.data.curves.remove(lake_curve)
+
+    preset_settings.category = "BIOME_CONFIGURATION"
+    preset_settings.preset_name = "Smoke User Preset"
+    preset_settings.preset_description = "Preset JSON round-trip smoke fixture"
+    preset_settings.preset_author = "CI"
+    result = bpy.ops.rblx_terrain.save_current_terrain_preset()
+    assert "FINISHED" in result, result
+    saved_preset_id = preset_settings.selected_preset
+    assert saved_preset_id.startswith("user_")
+    custom_path = preset_ops.find_user_preset_path(
+        preset_ops.preset_storage_root(), saved_preset_id
+    )
+    assert custom_path and Path(custom_path).is_file()
+    with tempfile.TemporaryDirectory() as preset_directory:
+        exported_preset = Path(preset_directory) / "smoke_preset.json"
+        result = bpy.ops.rblx_terrain.export_terrain_preset(filepath=str(exported_preset))
+        assert "FINISHED" in result, result
+        imported = preset_ops.load_preset_json(str(exported_preset))
+        assert imported["id"] == saved_preset_id
+        result = bpy.ops.rblx_terrain.import_terrain_preset(filepath=str(exported_preset))
+        assert "FINISHED" in result, result
+        imported_id = preset_settings.selected_preset
+        assert imported_id.startswith("user_") and imported_id != saved_preset_id
+        preset_ops.delete_user_preset(preset_ops.preset_storage_root(), imported_id)
+    preset_ops.delete_user_preset(preset_ops.preset_storage_root(), saved_preset_id)
+
     assert hasattr(scene, "rblx_terrain_search")
     assert ui_module._matches_query("river flow", "River Flow")
     assert ui_module._property_matches(settings, "river_discharge_m3_s", "river discharge")

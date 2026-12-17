@@ -10,11 +10,26 @@ from .hydrology_ops import CLASSES as HYDROLOGY_CLASSES
 from .layer_ops import CLASSES as LAYER_CLASSES, ensure_default_layer_stack
 from .landform_ops import CLASSES as LANDFORM_CLASSES, RBLX_PG_LandformGuide
 from .analysis_ops import CLASSES as ANALYSIS_CLASSES, RBLX_PG_AnalysisSettings
+from .preset_ops import CLASSES as PRESET_CLASSES, RBLX_PG_TerrainPresetSettings, draw_terrain_preset_panel
 
 
 # Each feature group is a native Blender layout panel. Keeping the descriptions
 # and aliases alongside the controls makes the search index easy to maintain.
 _SECTIONS = (
+    {
+        "id": "terrain_presets",
+        "title": "Terrain Presets & Asset Library",
+        "icon": "ASSET_MANAGER",
+        "keywords": (
+            "preset", "presets", "asset library", "asset browser", "mountain formation",
+            "river configuration", "lake configuration", "regional terrain",
+            "biome configuration", "environment collection", "cave configuration",
+            "material profile", "import json", "export json", "share preset",
+        ),
+        "notes": (
+            "JSON presets are portable between users. The local Asset Browser library stores reusable .blend proxy objects linked to the JSON preset IDs.",
+        ),
+    },
     {
         "id": "procedural_layers",
         "title": "Procedural Layer Stack",
@@ -181,9 +196,9 @@ _SECTIONS = (
         "id": "environment",
         "title": "Environmental Generation",
         "icon": "OUTLINER_OB_GROUP_INSTANCE",
-        "keywords": ("environment", "vegetation", "tree", "forest", "rock", "grass", "scatter", "ecology", "lod"),
+        "keywords": ("environment", "vegetation", "tree", "forest", "rock", "grass", "scatter", "ecology", "lod", "asset collection", "asset keys", "asset browser"),
         "properties": (
-            "environment_enabled", "tree_density", "tree_spacing_studs",
+            "environment_enabled", "environment_asset_keys", "tree_density", "tree_spacing_studs",
             "rock_density", "rock_spacing_studs", "vegetation_density",
             "vegetation_spacing_studs", "environment_min_scale",
             "environment_max_scale", "environment_max_instances_per_tile",
@@ -744,6 +759,10 @@ def _draw_world_designer(layout, context, query=None, actions=None):
 
 
 
+def _draw_terrain_preset_section(layout, context):
+    draw_terrain_preset_panel(layout, context)
+
+
 def _draw_landform_section(layout, context, actions=None, show_notes=True):
     section = next(item for item in _SECTIONS if item["id"] == "landform_sculpting")
     _draw_section_contents(
@@ -926,7 +945,9 @@ class RBLX_PT_terrain(bpy.types.Panel):
                 else:
                     for section, properties, actions in matches:
                         body.label(text=section["title"], icon=section["icon"])
-                        if section["id"] == "world_designer":
+                        if section["id"] == "terrain_presets":
+                            _draw_terrain_preset_section(body, context)
+                        elif section["id"] == "world_designer":
                             _draw_world_designer(
                                 body, context, query=query, actions=actions
                             )
@@ -959,7 +980,9 @@ class RBLX_PT_terrain(bpy.types.Panel):
             )
             header.label(text=section["title"], icon=section["icon"])
             if body is not None:
-                if section["id"] == "world_designer":
+                if section["id"] == "terrain_presets":
+                    _draw_terrain_preset_section(body, context)
+                elif section["id"] == "world_designer":
                     _draw_world_designer(body, context)
                 elif section["id"] == "procedural_layers":
                     _draw_terrain_layer_stack(body, context)
@@ -970,7 +993,7 @@ class RBLX_PT_terrain(bpy.types.Panel):
 
 
 def register():
-    register_classes(LAYER_CLASSES + CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain) + ANALYSIS_CLASSES)
+    register_classes(LAYER_CLASSES + CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain) + ANALYSIS_CLASSES + PRESET_CLASSES)
     bpy.types.Object.rblx_world_region = bpy.props.PointerProperty(type=RBLX_PG_WorldRegion)
     bpy.types.Object.rblx_landform = bpy.props.PointerProperty(type=RBLX_PG_LandformGuide)
     bpy.types.Scene.rblx_terrain_search = bpy.props.StringProperty(
@@ -980,6 +1003,7 @@ def register():
         options={"TEXTEDIT_UPDATE"},
     )
     bpy.types.Scene.rblx_terrain_analysis = bpy.props.PointerProperty(type=RBLX_PG_AnalysisSettings)
+    bpy.types.Scene.rblx_terrain_presets = bpy.props.PointerProperty(type=RBLX_PG_TerrainPresetSettings)
     bpy.types.Scene.rblx_terrain = bpy.props.PointerProperty(
         type=__import__(
             __package__ + ".operators",
@@ -993,10 +1017,12 @@ def unregister():
         del bpy.types.Object.rblx_landform
     if hasattr(bpy.types.Object, "rblx_world_region"):
         del bpy.types.Object.rblx_world_region
+    if hasattr(bpy.types.Scene, "rblx_terrain_presets"):
+        del bpy.types.Scene.rblx_terrain_presets
     if hasattr(bpy.types.Scene, "rblx_terrain_analysis"):
         del bpy.types.Scene.rblx_terrain_analysis
     if hasattr(bpy.types.Scene, "rblx_terrain"):
         del bpy.types.Scene.rblx_terrain
     if hasattr(bpy.types.Scene, "rblx_terrain_search"):
         del bpy.types.Scene.rblx_terrain_search
-    unregister_classes(LAYER_CLASSES + CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain) + ANALYSIS_CLASSES)
+    unregister_classes(LAYER_CLASSES + CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain) + ANALYSIS_CLASSES + PRESET_CLASSES)
