@@ -286,7 +286,7 @@ def _safe_package_path(root, relative_path):
 def _check_png(path, expected_width, expected_height, bit_depth, color_type, label):
     with open(path, "rb") as stream:
         header = stream.read(26)
-    if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+    if len(header) != 26 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
         raise ValueError("%s is not a valid PNG header" % label)
     width, height, actual_depth, actual_type = struct.unpack(">IIBB", header[16:26])
     if (width, height, actual_depth, actual_type) != (
