@@ -95,9 +95,11 @@ class LandformGeneratorTests(unittest.TestCase):
             "depth_studs": 70.0,
             "shoulder_studs": 100.0,
             "moraine_height_studs": 35.0,
+            "ice_field_height_studs": 120.0,
         })
         self.assertLess(delta[40][40], -60.0)
         self.assertGreater(delta[49][40], 0.0)
+        self.assertGreater(delta[40][8], 0.0)
 
     def test_volcano_has_a_crater_rim_and_radial_lava_channels(self):
         polygon = [(-210.0, -210.0), (210.0, -210.0),
