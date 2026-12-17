@@ -4,6 +4,17 @@
 
 Do not generate a very large region as one dense Blender mesh. Generate low-resolution previews first, then export the production region as 4-stud heightmap tiles. Use one seed and one world envelope for all adjoining tiles; set each tile's world-space center in the origin fields. The exporter balances tile dimensions to multiples of 4 studs and keeps images below the 4096-pixel per-axis limit.
 
+## World Designer workflow
+
+1. Generate the overall base terrain once at preview resolution.
+2. Use the **World Designer** sidebar to add a polygon, Bezier or freehand boundary. Freehand drawing uses the horizontal plane at the 3D cursor height.
+3. Select each region boundary from the World Designer region list and set its regional feature, terrain profile, climate, biome, priority, elevation, transition and noise values.
+4. Update a selected region to apply its changed mesh footprint. The operation reuses the stored procedural/erosion source and preserves existing sculpt deltas.
+5. Use priority values to control overlapping features. Higher-priority regions blend over lower-priority relief and biome choices in their active cores.
+6. Use Lake regions for basin shaping and a separate Blender water-surface preview; use the existing path and hydrology tools for connected rivers. Lake water surfaces still require separate Roblox placement and are not yet part of the terrain package manifest.
+
+See [WORLD_DESIGNER.md](WORLD_DESIGNER.md) for feature details, settings and current export boundaries.
+
 ## Regional presets
 
 Use the built-in region profiles as starting points, not as finished hand-authored geography:

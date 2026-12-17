@@ -77,6 +77,119 @@ try:
     assert abs((obj.data.vertices[0].co.z - base) - 12.5) < 1e-4
     paint = obj.data.attributes.get("RBLX_MaterialPaint")
     assert all(abs(paint.data[0].color[i] - (0.1, 0.2, 0.3, 1.0)[i]) < 1e-4 for i in range(4))
+    assert obj.data.attributes.get("RBLX_WorldBaseElevation") is not None
+
+    # World Designer: editable polygon regions layer over the immutable world
+    # base, carry regional climate/biome settings, and update locally.
+    scene.cursor.location = (128.0, -256.0, 0.0)
+    result = bpy.ops.rblx_terrain.add_world_region(
+        shape="POLYGON", width_studs=48.0, depth_studs=48.0
+    )
+    assert "FINISHED" in result, result
+    region = bpy.context.view_layer.objects.active
+    assert region.type == "CURVE"
+    assert region.rblx_world_region.is_region
+    region_collection = bpy.data.collections.get("RBLX World Regions")
+    assert region_collection is not None and region in region_collection.objects[:]
+    assert "feature_type" in region.rblx_world_region.bl_rna.properties
+    assert "lake_depth_studs" in region.rblx_world_region.bl_rna.properties
+    region_properties = ui_module._matching_region_properties(
+        region.rblx_world_region, "lake depth"
+    )
+    assert "lake_depth_studs" in region_properties
+    region.rblx_world_region.region_profile = "SNOWY_MOUNTAINS"
+    region.rblx_world_region.climate_profile = "ALPINE"
+    region.rblx_world_region.biome = "ALPINE"
+    region.rblx_world_region.elevation_offset_studs = 12.0
+    region.rblx_world_region.noise_amplitude_studs = 0.0
+    region.rblx_world_region.transition_distance_studs = 8.0
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    obj = bpy.data.objects.get("RBLX_Terrain")
+    base_attr = obj.data.attributes.get("RBLX_BaseElevation")
+    world_base_attr = obj.data.attributes.get("RBLX_WorldBaseElevation")
+    region_center = 16 * 33 + 16
+    initial_world_base = world_base_attr.data[region_center].value
+    self_region_base = base_attr.data[region_center].value
+    assert abs((self_region_base - initial_world_base) - 12.0) < 1e-3
+    region_override = obj.data.attributes.get("RBLX_BiomeOverride")
+    assert region_override.data[region_center].value == 6
+
+    # Regeneration must not accumulate the same region offset twice.
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    obj = bpy.data.objects.get("RBLX_Terrain")
+    base_attr = obj.data.attributes.get("RBLX_BaseElevation")
+    world_base_attr = obj.data.attributes.get("RBLX_WorldBaseElevation")
+    self_region_base = base_attr.data[region_center].value
+    assert abs((self_region_base - world_base_attr.data[region_center].value) - 12.0) < 1e-3
+
+    # Local region updates preserve a hand-sculpted offset and only replace
+    # the regional layer above the stored base.
+    obj.data.vertices[region_center].co.z += 2.0
+    region.rblx_world_region.elevation_offset_studs = 20.0
+    bpy.ops.object.select_all(action="DESELECT")
+    region.select_set(True)
+    bpy.context.view_layer.objects.active = region
+    result = bpy.ops.rblx_terrain.update_world_region()
+    assert "FINISHED" in result, result
+    obj = bpy.data.objects.get("RBLX_Terrain")
+    base_attr = obj.data.attributes.get("RBLX_BaseElevation")
+    world_base_attr = obj.data.attributes.get("RBLX_WorldBaseElevation")
+    self_region_base = base_attr.data[region_center].value
+    assert abs((self_region_base - world_base_attr.data[region_center].value) - 20.0) < 1e-3
+    assert abs((obj.data.vertices[region_center].co.z - self_region_base) - 2.0) < 1e-3
+
+    result = bpy.ops.rblx_terrain.delete_world_region()
+    assert "FINISHED" in result, result
+    obj = bpy.data.objects.get("RBLX_Terrain")
+    base_attr = obj.data.attributes.get("RBLX_BaseElevation")
+    world_base_attr = obj.data.attributes.get("RBLX_WorldBaseElevation")
+    assert abs(base_attr.data[region_center].value - world_base_attr.data[region_center].value) < 1e-3
+    assert abs((obj.data.vertices[region_center].co.z - base_attr.data[region_center].value) - 2.0) < 1e-3
+
+    # Bezier boundaries are also sampled as editable region geometry.
+    result = bpy.ops.rblx_terrain.add_world_region(
+        shape="BEZIER", width_studs=32.0, depth_studs=32.0
+    )
+    assert "FINISHED" in result, result
+    bezier_region = bpy.context.view_layer.objects.active
+    world_designer_module = importlib.import_module("rblx_terrain_studio.world_designer")
+    assert len(world_designer_module._curve_world_polygon(bezier_region)) >= 24
+    result = bpy.ops.rblx_terrain.select_world_region(object_name=bezier_region.name)
+    assert "FINISHED" in result
+    assert bpy.context.view_layer.objects.active == bezier_region
+    bpy.data.objects.remove(bezier_region, do_unlink=True)
+
+    # Lake regions carve a basin, create a separate Blender water surface,
+    # and remove that water surface when the region is deleted.
+    result = bpy.ops.rblx_terrain.add_world_region(
+        shape="POLYGON", width_studs=32.0, depth_studs=32.0
+    )
+    assert "FINISHED" in result, result
+    lake_region = bpy.context.view_layer.objects.active
+    lake_region.rblx_world_region.feature_type = "LAKE"
+    lake_region.rblx_world_region.lake_level_offset_studs = 20.0
+    lake_region.rblx_world_region.lake_depth_studs = 30.0
+    lake_region.rblx_world_region.flatten_strength = 1.0
+    lake_region.rblx_world_region.noise_amplitude_studs = 0.0
+    lake_region.rblx_world_region.transition_distance_studs = 8.0
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    water_surface = bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name)
+    assert water_surface is not None and water_surface.type == "MESH"
+    assert len(water_surface.data.polygons) >= 2
+    assert abs(float(water_surface.data.vertices[0].co.z) - 20.0) < 1e-5
+    obj = bpy.data.objects.get("RBLX_Terrain")
+    lake_probe = 16 * 33 + 16
+    assert obj.data.attributes.get("RBLX_BiomeOverride").data[lake_probe].value == 9
+
+    bpy.ops.object.select_all(action="DESELECT")
+    lake_region.select_set(True)
+    bpy.context.view_layer.objects.active = lake_region
+    result = bpy.ops.rblx_terrain.delete_world_region()
+    assert "FINISHED" in result, result
+    assert bpy.data.objects.get("RBLX_WaterSurface_" + lake_region.name) is None
 
     # Export capture must read the same edit field used by regeneration.
     operator_module = importlib.import_module("rblx_terrain_studio.operators")

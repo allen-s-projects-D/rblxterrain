@@ -137,6 +137,8 @@ def build_biome_fields(
     palette=None,
     biome_override_grid=None,
     biome_override_strength_grid=None,
+    temperature_bias_grid=None,
+    moisture_bias_grid=None,
 ):
     """Return temperature, moisture, biome IDs/names and surface material keys.
 
@@ -169,6 +171,16 @@ def build_biome_fields(
                     numeric = float(value)
                     if not math.isfinite(numeric) or not 0.0 <= numeric <= 1.0:
                         raise ValueError("Biome override strengths must be between zero and one")
+    for label, field in (
+        ("Temperature bias", temperature_bias_grid),
+        ("Moisture bias", moisture_bias_grid),
+    ):
+        if field is not None:
+            if len(field) != rows or any(len(row) != columns for row in field):
+                raise ValueError("%s grid must match the terrain dimensions" % label)
+            for row in field:
+                if any(not math.isfinite(float(value)) for value in row):
+                    raise ValueError("%s grid contains non-finite values" % label)
     world_span = float(world_span)
     width_studs = float(width_studs if width_studs is not None else world_span)
     depth_studs = float(depth_studs if depth_studs is not None else world_span)
@@ -212,12 +224,22 @@ def build_biome_fields(
             + temperature_noise * 0.13 + temperature_offset,
             0.0, 1.0,
         )
+        if temperature_bias_grid is not None:
+            temperature = np.clip(
+                temperature + np.asarray(temperature_bias_grid, dtype=np.float64),
+                0.0, 1.0,
+            )
         valley_wetness = np.clip(0.55 - np.maximum(heights, 0.0) * 0.32, 0.0, 0.55)
         moisture = np.clip(
             base_moisture + moisture_noise * 0.24 + valley_wetness
             - np.clip(slopes, 0.0, 1.0) * 0.12 + moisture_offset,
             0.0, 1.0,
         )
+        if moisture_bias_grid is not None:
+            moisture = np.clip(
+                moisture + np.asarray(moisture_bias_grid, dtype=np.float64),
+                0.0, 1.0,
+            )
         volcanic_mask = climate == "VOLCANIC"
         cold = temperature < 0.24
         high_cold = cold & (heights >= 0.56)
@@ -314,6 +336,10 @@ def build_biome_fields(
                 slope = float(slope_grid[y][x])
                 temperature = _clamp(base_temperature - abs(z) * 0.16 - max(elevation, 0.0) * 0.40 + temp_noise * 0.13 + temperature_offset)
                 moisture = _clamp(base_moisture + wet_noise * 0.24 + _clamp(0.55 - max(elevation, 0.0) * 0.32, 0.0, 0.55) - _clamp(slope) * 0.12 + moisture_offset)
+                if temperature_bias_grid is not None:
+                    temperature = _clamp(temperature + float(temperature_bias_grid[y][x]))
+                if moisture_bias_grid is not None:
+                    moisture = _clamp(moisture + float(moisture_bias_grid[y][x]))
                 scalar_rules = dict(rules)
                 scalar_rules.setdefault("water_below", water_threshold)
                 biome_id, _, material = _classify_scalar(

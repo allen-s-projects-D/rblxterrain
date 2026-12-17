@@ -5,11 +5,35 @@ import bpy
 
 from .operators import CLASSES
 from .blender_compat import register_classes, unregister_classes
+from .world_designer import CLASSES as WORLD_DESIGNER_CLASSES, RBLX_PG_WorldRegion
 
 
 # Each feature group is a native Blender layout panel. Keeping the descriptions
 # and aliases alongside the controls makes the search index easy to maintain.
 _SECTIONS = (
+    {
+        "id": "world_designer",
+        "title": "World Designer",
+        "icon": "WORLD",
+        "keywords": (
+            "world designer", "region", "regions", "boundary", "polygon",
+            "bezier", "freehand", "priority", "elevation offset",
+            "transition distance", "region climate", "regional biome",
+            "regional noise", "region profile",
+        ),
+        "actions": (
+            ("rblx_terrain.add_world_region", "Add Polygon Region", "MESH_CIRCLE",
+             ("polygon", "boundary", "region", "create")),
+            ("rblx_terrain.add_world_region", "Add Bezier Region", "CURVE_BEZCURVE",
+             ("bezier", "curve", "boundary", "region", "create")),
+            ("rblx_terrain.draw_freehand_world_region", "Draw Freehand Region", "GREASEPENCIL",
+             ("freehand", "draw", "boundary", "region")),
+            ("rblx_terrain.update_world_region", "Update Selected Region", "FILE_REFRESH",
+             ("update", "regenerate", "selected", "region", "local")),
+            ("rblx_terrain.delete_world_region", "Delete Selected Region", "TRASH",
+             ("delete", "remove", "region", "restore")),
+        ),
+    },
     {
         "id": "world_dimensions",
         "title": "World Dimensions",
@@ -382,6 +406,135 @@ def _draw_action(layout, action):
     layout.operator(operator_id, text=label, icon=icon)
 
 
+_REGION_PROPERTY_ALIASES = {
+    "enabled": ("region enabled", "toggle region"),
+    "region_profile": ("terrain profile", "landform profile", "mountains", "plains", "wetlands"),
+    "climate_profile": ("region climate", "regional climate", "temperature moisture"),
+    "biome": ("region biome", "biome type", "regional biome"),
+    "feature_type": ("regional feature", "mountain range", "lake", "swamp", "forest", "plateau", "coastline"),
+    "lake_level_offset_studs": ("lake level", "water level", "water surface height"),
+    "lake_depth_studs": ("lake depth", "basin depth"),
+    "feature_elevation_studs": ("plateau elevation", "plateau height", "plateau top"),
+    "flatten_strength": ("flatten strength", "basin flatness", "plateau flatness"),
+    "priority": ("region priority", "overlap priority", "layer order"),
+    "elevation_offset_studs": ("elevation offset", "region height", "raise region", "lower region"),
+    "transition_distance_studs": ("transition distance", "blend distance", "feather", "edge blend"),
+    "noise_amplitude_studs": ("noise amplitude", "relief amplitude", "height variation"),
+    "noise_frequency": ("noise frequency", "regional noise scale"),
+    "macro_relief": ("macro relief", "large landforms"),
+    "hill_relief": ("hill relief", "rolling hills"),
+    "mountain_relief": ("mountain relief", "ridge strength"),
+    "ridge_frequency": ("ridge frequency", "mountain spacing"),
+    "range_direction": ("range direction", "ridge direction"),
+    "ridge_sharpness": ("ridge sharpness", "crest sharpness"),
+    "valley_strength": ("valley definition", "valley strength"),
+    "seed_offset": ("seed offset", "region random seed", "noise seed"),
+}
+
+
+def _matching_region_properties(region_settings, query):
+    matches = []
+    for identifier in (
+        "enabled", "feature_type", "region_profile", "climate_profile", "biome",
+        "priority", "elevation_offset_studs", "transition_distance_studs",
+        "lake_level_offset_studs", "lake_depth_studs", "feature_elevation_studs",
+        "flatten_strength", "noise_amplitude_studs", "noise_frequency",
+        "macro_relief", "hill_relief", "mountain_relief", "ridge_frequency",
+        "range_direction", "ridge_sharpness", "valley_strength", "seed_offset",
+    ):
+        descriptor = region_settings.bl_rna.properties.get(identifier)
+        label = descriptor.name if descriptor is not None else identifier
+        current_value = getattr(region_settings, identifier, "")
+        if _matches_query(
+            query, identifier, label, current_value,
+            *_REGION_PROPERTY_ALIASES.get(identifier, ())
+        ):
+            matches.append(identifier)
+    return matches
+
+
+def _draw_world_designer(layout, context, query=None, actions=None):
+    """Draw the World Designer controls and the selected region's settings."""
+    actions = list(
+        _SECTIONS[0].get("actions", ()) if actions is None else actions
+    )
+    action_column = layout.column(align=True)
+    for action in actions:
+        operator_id, label, icon, _keywords = action
+        if label == "Add Polygon Region":
+            operator = action_column.operator(operator_id, text=label, icon=icon)
+            operator.shape = "POLYGON"
+        elif label == "Add Bezier Region":
+            operator = action_column.operator(operator_id, text=label, icon=icon)
+            operator.shape = "BEZIER"
+        else:
+            action_column.operator(operator_id, text=label, icon=icon)
+
+    region_objects = sorted(
+        (
+            obj for obj in context.scene.objects
+            if obj.type == "CURVE"
+            and getattr(obj, "rblx_world_region", None)
+            and obj.rblx_world_region.is_region
+            and (not query or _matches_query(query, obj.name, "world region", "boundary"))
+        ),
+        key=lambda obj: obj.name.casefold(),
+    )
+    if region_objects:
+        layout.separator(factor=0.6)
+        layout.label(text="Regions (%d)" % len(region_objects), icon="OUTLINER_OB_CURVE")
+        for region_object in region_objects:
+            row = layout.row(align=True)
+            select = row.operator(
+                "rblx_terrain.select_world_region",
+                text=region_object.name,
+                icon="RADIOBUT_ON" if region_object == context.view_layer.objects.active else "CURVE_DATA",
+                depress=region_object == context.view_layer.objects.active,
+            )
+            select.object_name = region_object.name
+            row.label(text=str(region_object.rblx_world_region.priority), icon="SORT_ASC")
+    active = context.view_layer.objects.active
+    region_settings = (
+        active.rblx_world_region
+        if active is not None and active.type == "CURVE"
+        and getattr(active, "rblx_world_region", None)
+        and active.rblx_world_region.is_region
+        else None
+    )
+    if region_settings is None:
+        if query:
+            layout.label(text="Select a region boundary to search its settings.", icon="INFO")
+        else:
+            layout.label(text="Select a region curve to edit its profile, climate and blending.", icon="INFO")
+        return
+
+    layout.separator(factor=0.8)
+    layout.label(text=active.name, icon="OUTLINER_OB_CURVE")
+    if query:
+        properties = _matching_region_properties(region_settings, query)
+    else:
+        properties = [
+            "enabled", "feature_type", "region_profile", "climate_profile", "biome",
+            "priority", "elevation_offset_studs", "transition_distance_studs",
+            "noise_amplitude_studs", "noise_frequency", "seed_offset",
+        ]
+        if region_settings.feature_type == "LAKE":
+            properties.extend((
+                "lake_level_offset_studs", "lake_depth_studs", "flatten_strength",
+            ))
+        elif region_settings.feature_type == "PLATEAU":
+            properties.extend(("feature_elevation_studs", "flatten_strength"))
+        properties.extend((
+            "macro_relief", "hill_relief", "mountain_relief", "ridge_frequency",
+            "range_direction", "ridge_sharpness", "valley_strength",
+        ))
+    column = layout.column(align=True)
+    column.use_property_split = True
+    column.use_property_decorate = False
+    for identifier in properties:
+        column.prop(region_settings, identifier)
+
+
 def _matching_section_entries(settings, section, query):
     section_match = _matches_query(query, section["title"])
     properties = [
@@ -461,9 +614,18 @@ class RBLX_PT_terrain(bpy.types.Panel):
                 properties, actions, section_match = _matching_section_entries(
                     settings, section, query
                 )
-                if properties or actions:
+                region_properties = []
+                if section["id"] == "world_designer":
+                    active = context.view_layer.objects.active
+                    if (active is not None and active.type == "CURVE"
+                            and getattr(active, "rblx_world_region", None)
+                            and active.rblx_world_region.is_region):
+                        region_properties = _matching_region_properties(
+                            active.rblx_world_region, query
+                        )
+                if properties or actions or region_properties:
                     matches.append((section, properties, actions))
-                    result_count += len(properties) + len(actions)
+                    result_count += len(properties) + len(actions) + len(region_properties)
 
             header, body = layout.panel(
                 "rblx_terrain_search_results",
@@ -479,14 +641,19 @@ class RBLX_PT_terrain(bpy.types.Panel):
                 else:
                     for section, properties, actions in matches:
                         body.label(text=section["title"], icon=section["icon"])
-                        _draw_section_contents(
-                            body,
-                            settings,
-                            section,
-                            properties=properties,
-                            actions=actions,
-                            show_notes=False,
-                        )
+                        if section["id"] == "world_designer":
+                            _draw_world_designer(
+                                body, context, query=query, actions=actions
+                            )
+                        else:
+                            _draw_section_contents(
+                                body,
+                                settings,
+                                section,
+                                properties=properties,
+                                actions=actions,
+                                show_notes=False,
+                            )
                         body.separator(factor=0.7)
             return
 
@@ -499,11 +666,15 @@ class RBLX_PT_terrain(bpy.types.Panel):
             )
             header.label(text=section["title"], icon=section["icon"])
             if body is not None:
-                _draw_section_contents(body, settings, section)
+                if section["id"] == "world_designer":
+                    _draw_world_designer(body, context)
+                else:
+                    _draw_section_contents(body, settings, section)
 
 
 def register():
-    register_classes(CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))
+    register_classes(CLASSES + WORLD_DESIGNER_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))
+    bpy.types.Object.rblx_world_region = bpy.props.PointerProperty(type=RBLX_PG_WorldRegion)
     bpy.types.Scene.rblx_terrain_search = bpy.props.StringProperty(
         name="Search RBLX Terrain",
         description="Filter terrain settings and tools by name or keyword",
@@ -519,8 +690,10 @@ def register():
 
 
 def unregister():
+    if hasattr(bpy.types.Object, "rblx_world_region"):
+        del bpy.types.Object.rblx_world_region
     if hasattr(bpy.types.Scene, "rblx_terrain"):
         del bpy.types.Scene.rblx_terrain
     if hasattr(bpy.types.Scene, "rblx_terrain_search"):
         del bpy.types.Scene.rblx_terrain_search
-    unregister_classes(CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))
+    unregister_classes(CLASSES + WORLD_DESIGNER_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain))

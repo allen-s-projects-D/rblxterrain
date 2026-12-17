@@ -22,6 +22,8 @@ from .blender_compat import create_point_float_attribute, copy_point_float_attri
 from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid
 from .rblxterrain.materials import load_palette, classify_material_name, palette_color_linear, paint_color_grid_to_material_names
 from .rblxterrain.biomes import build_biome_fields, paint_colors_from_material_grid, BIOME_IDS
+from .rblxterrain.regions import apply_region_layers, combine_biome_overrides
+from .world_designer import collect_world_region_specs, stamp_region_bounds
 
 _PAINT_ITEM_CACHE = []
 
@@ -370,8 +372,10 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
 
 
 
-def _capture_biome_override_grid(source, samples_x, samples_z):
-    """Capture painted biome IDs/strength from master or chunk meshes."""
+def _capture_biome_override_grid(source, samples_x, samples_z, manual=False):
+    """Capture combined region overrides or artist-painted overrides from terrain/chunks."""
+    id_name = "RBLX_ManualBiomeOverride" if manual else "RBLX_BiomeOverride"
+    strength_name = "RBLX_ManualBiomeOverrideStrength" if manual else "RBLX_BiomeOverrideStrength"
     if source is None or source.type != "MESH":
         return None, None
     collection = bpy.data.collections.get(source.name + "_RobloxChunks")
@@ -382,8 +386,11 @@ def _capture_biome_override_grid(source, samples_x, samples_z):
     for obj in candidates:
         if obj.type != "MESH":
             continue
-        id_attr = obj.data.attributes.get("RBLX_BiomeOverride")
-        strength_attr = obj.data.attributes.get("RBLX_BiomeOverrideStrength")
+        id_attr = obj.data.attributes.get(id_name)
+        strength_attr = obj.data.attributes.get(strength_name)
+        if manual and (id_attr is None or strength_attr is None):
+            id_attr = obj.data.attributes.get("RBLX_BiomeOverride")
+            strength_attr = obj.data.attributes.get("RBLX_BiomeOverrideStrength")
         if (id_attr is None or id_attr.domain != "POINT" or id_attr.data_type != "INT" or
                 strength_attr is None or strength_attr.domain != "POINT" or strength_attr.data_type != "FLOAT"):
             continue
@@ -441,7 +448,8 @@ def _capture_sculpt_delta_grid(source, samples_x, samples_z):
     """Capture edited local-Z offsets from the master mesh or its Roblox chunks.
 
     The result is a row-major field in world studs relative to
-    RBLX_BaseElevation. Shared chunk-border samples are averaged.
+    RBLX_WorldBaseElevation when present, including all region and sculpt deltas.
+    Older projects fall back to RBLX_BaseElevation. Shared chunk-border samples are averaged.
     """
     if source is None or source.type != "MESH" or samples_x < 2 or samples_z < 2:
         return None
@@ -454,7 +462,11 @@ def _capture_sculpt_delta_grid(source, samples_x, samples_z):
         for obj in candidates:
             if obj.type != "MESH":
                 continue
-            base_attr = obj.data.attributes.get("RBLX_BaseElevation")
+            base_attr = obj.data.attributes.get("RBLX_WorldBaseElevation")
+            if base_attr is None:
+                base_attr = obj.data.attributes.get("RBLX_WorldBaseElevation")
+            if base_attr is None:
+                base_attr = obj.data.attributes.get("RBLX_BaseElevation")
             if (base_attr is None or base_attr.domain != "POINT" or
                     base_attr.data_type != "FLOAT"):
                 continue
@@ -606,7 +618,7 @@ class RBLX_OT_generate(bpy.types.Operator):
             if compatible_region and old_nx > 1 and old_nz > 1:
                 previous_paint_grid = _capture_vertex_paint_grid(existing, old_nx, old_nz)
                 previous_biome_override_grid, previous_biome_override_strength_grid = (
-                    _capture_biome_override_grid(existing, old_nx, old_nz)
+                    _capture_biome_override_grid(existing, old_nx, old_nz, manual=True)
                 )
                 # Prefer edited chunk meshes when the user sculpted after splitting.
                 chunk_collection = bpy.data.collections.get(existing.name + "_RobloxChunks")
@@ -674,8 +686,28 @@ class RBLX_OT_generate(bpy.types.Operator):
         if s.thermal_iterations:
             apply_thermal_erosion(grid, s.thermal_iterations, s.thermal_talus, s.thermal_strength)
 
-        # Capture the raw procedural base before applying any preserved sculpt edits.
-        base_elevations = [s.sea_level_y + float(value) * s.height for row in grid for value in row]
+        # Keep the unmodified procedural/erosion surface separately from the
+        # regional stack. Local region edits rebuild from this immutable field.
+        if hasattr(grid, "copy"):
+            world_base_grid = grid.copy()
+        else:
+            world_base_grid = [list(row) for row in grid]
+        region_specs = collect_world_region_specs(context.scene)
+        region_fields = apply_region_layers(
+            world_base_grid, region_specs,
+            width=s.width, depth=s.depth,
+            origin_x=s.origin_x, origin_y=s.origin_y,
+            world_span=s.world_span, vertical_range=s.height, seed=s.seed,
+            global_climate=s.biome,
+        )
+        grid = region_fields["height_grid"]
+        world_base_elevations = [
+            s.sea_level_y + float(value) * s.height
+            for row in world_base_grid for value in row
+        ]
+        base_elevations = [
+            s.sea_level_y + float(value) * s.height for row in grid for value in row
+        ]
         if sculpt_delta is not None:
             apply_sculpt_delta(grid, sculpt_delta, s.height)
 
@@ -752,6 +784,14 @@ class RBLX_OT_generate(bpy.types.Operator):
                 slopes.append(min(1.0, math.atan(math.sqrt(gx*gx+gy*gy)) / (math.pi*0.5)))
         slope_grid = [slopes[row * n:(row + 1) * n] for row in range(n)]
         palette = _palette_for_settings(s)
+        manual_ids = _resample_biome_grid_nearest(previous_biome_override_grid, n, n)
+        manual_strengths = _resample_biome_grid_nearest(previous_biome_override_strength_grid, n, n)
+        if manual_ids is None:
+            manual_ids = [[0 for _ in range(n)] for _ in range(n)]
+            manual_strengths = [[0.0 for _ in range(n)] for _ in range(n)]
+        combined_ids, combined_strengths = combine_biome_overrides(
+            region_fields, manual_ids, manual_strengths
+        )
         biome_fields = build_biome_fields(
             grid, slope_grid, seed=s.seed, world_span=s.world_span,
             origin_x=s.origin_x, origin_z=s.origin_y,
@@ -760,6 +800,10 @@ class RBLX_OT_generate(bpy.types.Operator):
             temperature_offset=s.biome_temperature_offset,
             moisture_offset=s.biome_moisture_offset,
             palette=palette,
+            biome_override_grid=combined_ids,
+            biome_override_strength_grid=combined_strengths,
+            temperature_bias_grid=region_fields["temperature_bias"],
+            moisture_bias_grid=region_fields["moisture_bias"],
         )
         automatic_paint = paint_colors_from_material_grid(biome_fields["materials"], palette)
         if previous_paint_grid is not None:
@@ -768,21 +812,24 @@ class RBLX_OT_generate(bpy.types.Operator):
             paint_colors = automatic_paint
         create_point_float_attribute(mesh, "RBLX_Elevation", elevations)
         create_point_float_attribute(mesh, "RBLX_BaseElevation", base_elevations)
+        create_point_float_attribute(mesh, "RBLX_WorldBaseElevation", world_base_elevations)
         create_point_float_attribute(mesh, "RBLX_Slope", slopes)
         create_point_float_attribute(mesh, "RBLX_BiomeId", _flat_numeric(biome_fields["biome_ids"]))
         create_point_float_attribute(mesh, "RBLX_Temperature", _flat_numeric(biome_fields["temperature"]))
         create_point_float_attribute(mesh, "RBLX_Moisture", _flat_numeric(biome_fields["moisture"]))
-        override_ids = _resample_biome_grid_nearest(previous_biome_override_grid, n, n)
-        override_strengths = _resample_biome_grid_nearest(previous_biome_override_strength_grid, n, n)
-        if override_ids is None:
-            override_ids = [[0 for _ in range(n)] for _ in range(n)]
-            override_strengths = [[0.0 for _ in range(n)] for _ in range(n)]
+        manual_id_attribute = mesh.attributes.new("RBLX_ManualBiomeOverride", type="INT", domain="POINT")
+        manual_id_attribute.data.foreach_set("value", [int(value) for row in manual_ids for value in row])
+        manual_strength_attribute = mesh.attributes.new("RBLX_ManualBiomeOverrideStrength", type="FLOAT", domain="POINT")
+        manual_strength_attribute.data.foreach_set("value", [float(value) for row in manual_strengths for value in row])
         id_attribute = mesh.attributes.new("RBLX_BiomeOverride", type="INT", domain="POINT")
-        id_attribute.data.foreach_set("value", [int(value) for row in override_ids for value in row])
+        id_attribute.data.foreach_set("value", [int(value) for row in combined_ids for value in row])
         strength_attribute = mesh.attributes.new("RBLX_BiomeOverrideStrength", type="FLOAT", domain="POINT")
-        strength_attribute.data.foreach_set("value", [float(value) for row in override_strengths for value in row])
+        strength_attribute.data.foreach_set("value", [float(value) for row in combined_strengths for value in row])
+        create_point_color_attribute(mesh, "RBLX_AutomaticMaterialPaint", _flat_rgba(automatic_paint))
         create_point_color_attribute(mesh, "RBLX_MaterialPaint", _flat_rgba(paint_colors))
         mesh.color_attributes.active_color = mesh.color_attributes.get("RBLX_MaterialPaint")
+        stamp_region_bounds(context.scene)
+        obj["rblxterrain_world_region_count"] = len(region_specs)
         bpy.ops.object.select_all(action="DESELECT")
         obj.select_set(True)
         context.view_layer.objects.active = obj
@@ -1169,7 +1216,13 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                 mesh.update()
                 for material in source.data.materials:
                     mesh.materials.append(material)
-                for attr_name in ("RBLX_Elevation", "RBLX_BaseElevation", "RBLX_Slope", "RBLX_BiomeOverride", "RBLX_BiomeOverrideStrength", "RBLX_MaterialPaint"):
+                for attr_name in (
+                    "RBLX_Elevation", "RBLX_BaseElevation", "RBLX_WorldBaseElevation",
+                    "RBLX_Slope", "RBLX_BiomeId", "RBLX_Temperature", "RBLX_Moisture",
+                    "RBLX_BiomeOverride", "RBLX_BiomeOverrideStrength",
+                    "RBLX_ManualBiomeOverride", "RBLX_ManualBiomeOverrideStrength",
+                    "RBLX_AutomaticMaterialPaint", "RBLX_MaterialPaint",
+            ):
                     indices = [z * nx + x for z in range(z0, z1 + 1) for x in range(x0, x1 + 1)]
                     copy_point_attribute(source.data, mesh, attr_name, indices)
                 paint_attr = mesh.color_attributes.get("RBLX_MaterialPaint")
@@ -1641,16 +1694,30 @@ class RBLX_OT_paint_biome_transition(bpy.types.Operator):
         changed = 0
         for obj in objects:
             mesh = obj.data
-            id_attr = mesh.attributes.get("RBLX_BiomeOverride")
-            if id_attr is None:
-                id_attr = mesh.attributes.new("RBLX_BiomeOverride", type="INT", domain="POINT")
-            strength_attr = mesh.attributes.get("RBLX_BiomeOverrideStrength")
-            if strength_attr is None:
-                strength_attr = mesh.attributes.new("RBLX_BiomeOverrideStrength", type="FLOAT", domain="POINT")
-            if (id_attr.domain != "POINT" or id_attr.data_type != "INT" or
-                    strength_attr.domain != "POINT" or strength_attr.data_type != "FLOAT" or
-                    len(id_attr.data) != len(mesh.vertices) or
-                    len(strength_attr.data) != len(mesh.vertices)):
+            combined_id_attr = mesh.attributes.get("RBLX_BiomeOverride")
+            if combined_id_attr is None:
+                combined_id_attr = mesh.attributes.new("RBLX_BiomeOverride", type="INT", domain="POINT")
+            combined_strength_attr = mesh.attributes.get("RBLX_BiomeOverrideStrength")
+            if combined_strength_attr is None:
+                combined_strength_attr = mesh.attributes.new("RBLX_BiomeOverrideStrength", type="FLOAT", domain="POINT")
+            manual_id_attr = mesh.attributes.get("RBLX_ManualBiomeOverride")
+            manual_strength_attr = mesh.attributes.get("RBLX_ManualBiomeOverrideStrength")
+            if manual_id_attr is None:
+                manual_id_attr = mesh.attributes.new("RBLX_ManualBiomeOverride", type="INT", domain="POINT")
+                for index in range(min(len(manual_id_attr.data), len(combined_id_attr.data))):
+                    manual_id_attr.data[index].value = combined_id_attr.data[index].value
+            if manual_strength_attr is None:
+                manual_strength_attr = mesh.attributes.new("RBLX_ManualBiomeOverrideStrength", type="FLOAT", domain="POINT")
+                for index in range(min(len(manual_strength_attr.data), len(combined_strength_attr.data))):
+                    manual_strength_attr.data[index].value = combined_strength_attr.data[index].value
+            if (manual_id_attr.domain != "POINT" or manual_id_attr.data_type != "INT" or
+                    manual_strength_attr.domain != "POINT" or manual_strength_attr.data_type != "FLOAT" or
+                    combined_id_attr.domain != "POINT" or combined_id_attr.data_type != "INT" or
+                    combined_strength_attr.domain != "POINT" or combined_strength_attr.data_type != "FLOAT" or
+                    len(manual_id_attr.data) != len(mesh.vertices) or
+                    len(manual_strength_attr.data) != len(mesh.vertices) or
+                    len(combined_id_attr.data) != len(mesh.vertices) or
+                    len(combined_strength_attr.data) != len(mesh.vertices)):
                 self.report({"ERROR"}, "%s has incompatible biome override attributes" % obj.name)
                 return {"CANCELLED"}
             for index, vertex in enumerate(mesh.vertices):
@@ -1662,10 +1729,16 @@ class RBLX_OT_paint_biome_transition(bpy.types.Operator):
                 stroke = min(1.0, strength * t * t * (3.0 - 2.0 * t))
                 if stroke <= 0.0:
                     continue
-                old = max(0.0, min(1.0, float(strength_attr.data[index].value)))
+                old = max(0.0, min(1.0, float(manual_strength_attr.data[index].value)))
                 if stroke >= old:
-                    id_attr.data[index].value = target_id
-                strength_attr.data[index].value = old + (1.0 - old) * stroke
+                    manual_id_attr.data[index].value = target_id
+                new_strength = old + (1.0 - old) * stroke
+                manual_strength_attr.data[index].value = new_strength
+                # Any positive artist-painted sample takes precedence over a
+                # generated region mask, regardless of its regional blend weight.
+                if new_strength > 0.0:
+                    combined_id_attr.data[index].value = int(manual_id_attr.data[index].value)
+                    combined_strength_attr.data[index].value = new_strength
                 changed += 1
         if changed == 0:
             self.report({"WARNING"}, "Move the 3D cursor over the terrain and retry")

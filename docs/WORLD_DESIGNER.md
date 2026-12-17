@@ -1,0 +1,123 @@
+# World Designer
+
+World Designer adds editable world-space regional layers to the procedural terrain workflow. It is designed for large maps composed of distinct geographic areas rather than one global terrain profile.
+
+## Capabilities
+
+- Editable closed Poly and Bezier boundary curves.
+- Freehand region drawing in the 3D Viewport.
+- Per-region terrain profile, climate, biome, feature type and noise configuration.
+- Regional elevation offsets, lake/plateau elevations, and feathered transition distances.
+- Priority ordering for overlapping regions.
+- Region feature modes for mountain ranges, lakes, swamps, forests, plateaus and coastlines.
+- Local region updates and deletion/reversion without rerunning the base terrain noise or erosion simulation.
+- Region-specific biome and climate fields passed to the existing biome and environmental-scatter pipeline.
+- Separate lake water-surface meshes for Blender inspection.
+
+## First use
+
+1. Set up the overall world dimensions, origin, world envelope, sea level, vertical range and seed in **World Dimensions**.
+2. Generate the base terrain once using **Output & Roblox Export → Generate Terrain**.
+3. Open **World Designer** in the RBLX Terrain sidebar.
+4. Place the 3D cursor at the approximate center of a region.
+5. Choose **Add Polygon Region**, **Add Bezier Region**, or **Draw Freehand Region**.
+6. Edit the boundary curve in Blender Curve Edit Mode. Poly points can be moved individually. Bezier control points and handles can be adjusted to create smooth coastlines and irregular natural borders.
+7. Select the region boundary in the Outliner or the World Designer region list. Configure its feature, profile, climate, biome, priority, elevation, transition and noise settings.
+8. Click **Update Selected Region** to apply the regional settings to the existing terrain.
+
+The default Polygon and Bezier buttons create an editable rectangular starting boundary centered on the 3D cursor. The freehand tool draws a closed Poly boundary on the horizontal plane at the cursor's Z coordinate. Use a top-down orthographic view for map-style drawing.
+
+## Region settings
+
+| Setting | Effect |
+|---|---|
+| Enabled | Include or exclude the region from generation and overlays. |
+| Regional Feature | General Region, Mountain Range, Lake, Swamp, Forest, Plateau or Coastline. |
+| Terrain Profile | Selects the regional relief character, such as Alpine Mountains, Highlands, River Basin, Wetlands or Coastal Lowlands. |
+| Climate | Sets the regional temperature and moisture baseline. |
+| Biome | Automatic classification or an explicit biome override. |
+| Priority | Higher-priority regions replace lower-priority regional layers in overlapping areas. |
+| Elevation Offset | Raises or lowers the regional elevation baseline in studs. |
+| Transition Distance | World-space feather distance on each side of the region boundary. |
+| Noise Amplitude / Frequency | Controls regional height variation. |
+| Macro / Hill / Mountain Relief | Scales broad variation, rolling terrain and ridgeline contribution independently. |
+| Ridge Frequency / Direction / Sharpness | Controls ridge spacing, orientation and crest profile. |
+| Valley Definition | Controls the separation between ridge systems. |
+| Noise Seed Offset | Adds stable per-region variation while preserving shared samples across adjoining tiles. |
+| Lake Water Level Offset / Lake Depth | Sets the lake surface relative to the configured world sea level and the target basin depth. |
+| Plateau Elevation / Flatten Strength | Sets the plateau top relative to sea level and controls how strongly the terrain is graded toward it. |
+
+### Feature modes
+
+**Mountain Range** strengthens directional ridge systems. Choose the range direction, ridge frequency, sharpness, valley definition and mountain relief to create coherent ridgelines.
+
+**Lake** creates a basin by blending the region toward the selected lake-bed elevation. The region also creates a separate water-surface mesh in Blender at the configured lake level. Lake boundaries should be simple, non-self-intersecting closed polygons or Bezier curves so the water surface can be triangulated.
+
+**Swamp** selects wetland relief and the Wetland biome by default. You can override the climate and biome. Existing environment generation then uses the resulting biome and slope suitability when scattering wetland-compatible assets.
+
+**Forest** selects Temperate Forest by default, or Tropical Forest when the regional climate is Tropical. Existing environmental generation uses the resulting biome classification for tree, vegetation and ground-cover suitability.
+
+**Plateau** grades the region toward a configurable elevated surface. It is useful for elevated grasslands and other broad uplands.
+
+**Coastline** selects the Coastal Lowlands profile and Coastal biome by default. Combine it with a lower transition distance for sharper shelves or a larger one for gradual coastal transitions.
+
+Feature modes provide terrain shaping and regional classification. They do not automatically create production art assets such as trees, reeds, waterfalls, cliffs or buildings.
+
+## Overlaps and transitions
+
+Regions are processed from lowest to highest priority. A higher-priority region overlays the lower-priority region's elevation contribution in its active core. The boundary blends smoothly between the surrounding terrain and the region's target terrain using the transition distance.
+
+Region biome overrides follow the same priority order in the active region core. Manually painted biome overrides retain precedence over regional biome values.
+
+The region mask and procedural noise use absolute world coordinates. With the same seed, world envelope, region boundaries and settings, adjoining authoring tiles evaluate matching regional values on shared world coordinates.
+
+## Editing one region
+
+Select a region and use **Update Selected Region** after changing its boundary or properties.
+
+The operation:
+- Reuses the terrain's stored RBLX_WorldBaseElevation.
+- Reapplies all enabled regions in priority order so overlapping regions remain correct.
+- Rewrites terrain vertex elevations only inside the union of that region's previous and current bounds, including the transition feather.
+- Preserves the difference between the current surface and its previous regional base as a sculpt offset.
+- Refreshes slope, biome, climate and generated material fields so the edited region and its overlap transitions remain consistent.
+- Preserves manually painted material colors where they differ from the previous automatic material colors.
+
+The original procedural heightfield and erosion are not regenerated for a local region update. Regional overlays are recomputed over the stored authoring grid to resolve priority and biome overlaps; the terrain mesh elevation vertices outside the changed region bounds are left untouched.
+
+Use **Delete Selected Region** to remove a region. The previous region bounds are restored from the stored world base and all remaining regions are reapplied. Existing sculpt offsets are preserved.
+
+Local region updates require an unchunked regular-grid terrain generated with World Designer support. If the current mesh predates RBLX_WorldBaseElevation, regenerate the source terrain once. If it has already been split into Roblox mesh chunks, regenerate the unchunked source mesh before updating regions.
+
+## Regeneration and export
+
+A normal **Generate Terrain** operation applies every enabled region after the global procedural terrain and configured erosion passes. It also stores:
+- RBLX_WorldBaseElevation: original procedural/erosion source elevation.
+- RBLX_BaseElevation: current regional base elevation before sculpt edits.
+- RBLX_BiomeOverride and RBLX_BiomeOverrideStrength: combined regional and manual biome overrides.
+- RBLX_ManualBiomeOverride and its strength attribute: artist-painted biome overrides kept independently from region layers.
+- RBLX_AutomaticMaterialPaint: generated material colors used to distinguish later manual vertex painting.
+
+The existing Roblox heightmap and mesh export paths capture the regional elevation changes from RBLX_WorldBaseElevation, including after mesh chunking.
+
+### Water and Roblox export boundary
+
+Lake basin elevation and biome data are carried by the existing terrain export. The separate lake water-surface mesh is currently a Blender authoring object; it is **not yet included in the Roblox heightmap package or Studio voxel companion manifest**. It must be exported/placed separately in Roblox Studio until a dedicated water-feature export handoff is implemented. The global ocean's existing sea-level water path is unchanged.
+
+The current World Designer does not automatically create river networks, tributaries, waterfalls, cave geometry, forest assets or ruined structures. Use the existing river/erosion tools and environmental generation features for those workflows.
+
+## Validation
+
+Run the regional engine tests:
+
+~~~bash
+python -m unittest discover -s tests -p 'test_regions.py' -v
+~~~
+
+Run the complete Python suite:
+
+~~~bash
+python -m unittest discover -s tests -v
+~~~
+
+The Blender compatibility workflow runs tests/blender_smoke.py to verify Blender registration, polygon/Bezier authoring, regional generation, local update, deletion, water-surface creation and existing terrain/edit/export workflows.
