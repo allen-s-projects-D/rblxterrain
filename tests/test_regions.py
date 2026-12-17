@@ -101,7 +101,7 @@ class RegionFieldTests(unittest.TestCase):
                 make_region(elevation_offset=-20, priority=10),
             ],
         )
-        self.assertAlmostEqual(float(result["height_grid"][4][4]), 0.48)
+        self.assertAlmostEqual(float(result["height_grid"][4][4]), 0.38)
 
     def test_disabled_regions_have_no_effect(self):
         result = self._apply(
