@@ -622,10 +622,10 @@ def _draw_terrain_layer_stack(layout, context, actions=None, show_notes=True):
             column.prop(layer, "minimum_slope")
             column.prop(layer, "seed_offset")
         elif layer.kind == "RIVER_VALLEYS":
-            column.prop(layer, "strength")
+            column.prop(layer, "river_strength")
             column.prop(layer, "threshold")
         elif layer.kind == "THERMAL_EROSION":
-            column.prop(layer, "iterations")
+            column.prop(layer, "thermal_iterations")
             column.prop(layer, "talus")
             column.prop(layer, "thermal_strength")
         elif layer.kind == "BIOME_DISTRIBUTION":
