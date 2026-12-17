@@ -294,6 +294,8 @@ _SECTIONS = (
         "icon": "VIEW_CAMERA",
         "keywords": ("preview", "analysis", "voxel", "slope", "steep", "scale", "character", "elevation", "flow accumulation", "watershed", "biome overlay", "material overlay", "contours", "cross-section", "water depth", "statistics", "export size"),
         "actions": (
+            ("rblx_terrain.create_lightweight_preview", "Create Adaptive World Preview", "MESH_DATA",
+             ("preview", "large world", "decimate", "low resolution", "fast preview")),
             ("rblx_terrain.create_voxel_preview", "Create 4-Stud Terrain Preview", "MESH_CUBE",
              ("preview", "voxel", "surface")),
             ("rblx_terrain.toggle_slope_overlay", "Toggle Steep-Slope Overlay", "MOD_SMOOTH",
