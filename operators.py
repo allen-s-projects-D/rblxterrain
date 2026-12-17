@@ -1102,9 +1102,20 @@ class RBLX_OT_generate(bpy.types.Operator):
         obj["rblxterrain_layer_stack_version"] = 1
         obj["rblxterrain_layer_stack_json"] = layer_stack_json
         obj["rblxterrain_layer_stack_sha256"] = layer_stack_sha256
+        region_state_json = json.dumps(
+            region_specs,
+            sort_keys=True, separators=(",", ":"), allow_nan=False,
+        )
+        region_state_sha256 = hashlib.sha256(
+            region_state_json.encode("utf-8")
+        ).hexdigest()
+        obj["rblxterrain_region_state_sha256"] = region_state_sha256
         base_field_signature = _terrain_field_signature(cfg, s.sea_level_y)
         obj["rblxterrain_field_signature"] = hashlib.sha256(
-            (base_field_signature + ":" + layer_stack_sha256).encode("ascii")
+            (
+                base_field_signature + ":" + layer_stack_sha256
+                + ":" + region_state_sha256
+            ).encode("ascii")
         ).hexdigest()
         obj["rblxterrain_seed"] = s.seed
         obj["rblxterrain_region_profile"] = s.region_profile
