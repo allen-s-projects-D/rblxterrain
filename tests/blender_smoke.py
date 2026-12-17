@@ -89,6 +89,14 @@ try:
     region = bpy.context.view_layer.objects.active
     assert region.type == "CURVE"
     assert region.rblx_world_region.is_region
+    region_collection = bpy.data.collections.get("RBLX World Regions")
+    assert region_collection is not None and region in region_collection.objects[:]
+    assert "feature_type" in region.rblx_world_region.bl_rna.properties
+    assert "lake_depth_studs" in region.rblx_world_region.bl_rna.properties
+    region_properties = ui_module._matching_region_properties(
+        region.rblx_world_region, "lake depth"
+    )
+    assert "lake_depth_studs" in region_properties
     region.rblx_world_region.region_profile = "SNOWY_MOUNTAINS"
     region.rblx_world_region.climate_profile = "ALPINE"
     region.rblx_world_region.biome = "ALPINE"
@@ -148,6 +156,9 @@ try:
     bezier_region = bpy.context.view_layer.objects.active
     world_designer_module = importlib.import_module("rblx_terrain_studio.world_designer")
     assert len(world_designer_module._curve_world_polygon(bezier_region)) >= 24
+    result = bpy.ops.rblx_terrain.select_world_region(object_name=bezier_region.name)
+    assert "FINISHED" in result
+    assert bpy.context.view_layer.objects.active == bezier_region
     bpy.data.objects.remove(bezier_region, do_unlink=True)
 
     # Lake regions carve a basin, create a separate Blender water surface,
