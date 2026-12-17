@@ -19,7 +19,7 @@ from .rblxterrain.pbr import bake_pbr_texture_maps
 from .rblxterrain.caves import build_geology_features, clip_manual_cave_features
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MAX_MESH_CHUNKS
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute, create_point_color_attribute, copy_point_attribute
-from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid
+from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid, resample_delta_grid
 from .rblxterrain.materials import load_palette, classify_material_name, palette_color_linear, paint_color_grid_to_material_names
 from .rblxterrain.biomes import build_biome_fields, paint_colors_from_material_grid, BIOME_IDS
 from .rblxterrain.regions import apply_region_layers, combine_biome_overrides
@@ -611,6 +611,31 @@ def _capture_sculpt_delta_grid(source, samples_x, samples_z):
         return result
 
 
+def _capture_landform_delta_layers(source, samples_x, samples_z):
+    """Capture guide-owned elevation layers before replacing a generated mesh."""
+    layers = {}
+    if source is None or source.type != "MESH":
+        return layers
+    for attribute in source.data.attributes:
+        if not attribute.name.startswith("RBLX_LF_"):
+            continue
+        if (attribute.domain != "POINT" or attribute.data_type != "FLOAT" or
+                len(attribute.data) != samples_x * samples_z):
+            raise ValueError(
+                "Cannot regenerate while %s has a malformed editable landform layer"
+                % source.name
+            )
+        values = [0.0] * (samples_x * samples_z)
+        attribute.data.foreach_get("value", values)
+        if any(not math.isfinite(value) for value in values):
+            raise ValueError("Landform guide layers contain non-finite elevation deltas")
+        layers[attribute.name] = [
+            values[z * samples_x:(z + 1) * samples_x]
+            for z in range(samples_z)
+        ]
+    return layers
+
+
 def _automatic_paint_colors(height_grid, slope_grid, palette):
     materials = {entry["name"]: palette_color_linear(entry) for entry in palette["materials"]}
     fallback = materials.get("Grass") or materials.get("Ground") or next(iter(materials.values()))
@@ -676,6 +701,7 @@ class RBLX_OT_generate(bpy.types.Operator):
         previous_paint_grid = None
         previous_biome_override_grid = None
         previous_biome_override_strength_grid = None
+        previous_landform_layers = {}
         if existing and existing.type == "MESH":
             old_nx = int(existing.get("rblxterrain_resolution", 0))
             old_nz = int(existing.get("rblxterrain_resolution_z", old_nx))
@@ -685,7 +711,20 @@ class RBLX_OT_generate(bpy.types.Operator):
                 abs(float(existing.get("rblxterrain_origin_x_studs", 1e30)) - s.origin_x) < 1e-4 and
                 abs(float(existing.get("rblxterrain_origin_y_studs", 1e30)) - s.origin_y) < 1e-4
             )
+            has_landform_layers = any(
+                attribute.name.startswith("RBLX_LF_")
+                for attribute in existing.data.attributes
+            )
+            if has_landform_layers and not compatible_region:
+                self.report(
+                    {"ERROR"},
+                    "Remove applied landform guides before changing this tile's width, depth or origin; their editable layers cannot be moved to a different tile footprint.",
+                )
+                return {"CANCELLED"}
             if compatible_region and old_nx > 1 and old_nz > 1:
+                previous_landform_layers = _capture_landform_delta_layers(
+                    existing, old_nx, old_nz
+                )
                 previous_paint_grid = _capture_vertex_paint_grid(existing, old_nx, old_nz)
                 previous_biome_override_grid, previous_biome_override_strength_grid = (
                     _capture_biome_override_grid(existing, old_nx, old_nz, manual=True)
@@ -898,6 +937,11 @@ class RBLX_OT_generate(bpy.types.Operator):
         create_point_color_attribute(mesh, "RBLX_AutomaticMaterialPaint", _flat_rgba(automatic_paint))
         create_point_color_attribute(mesh, "RBLX_MaterialPaint", _flat_rgba(paint_colors))
         mesh.color_attributes.active_color = mesh.color_attributes.get("RBLX_MaterialPaint")
+        for attribute_name, previous_grid in previous_landform_layers.items():
+            restored_grid = resample_delta_grid(previous_grid, n, n)
+            create_point_float_attribute(
+                mesh, attribute_name, _flat_numeric(restored_grid)
+            )
         stamp_region_bounds(context.scene)
         obj["rblxterrain_world_region_count"] = len(region_specs)
         bpy.ops.object.select_all(action="DESELECT")
@@ -1286,7 +1330,7 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                 mesh.update()
                 for material in source.data.materials:
                     mesh.materials.append(material)
-                for attr_name in (
+                attribute_names = (
                     "RBLX_Elevation", "RBLX_BaseElevation", "RBLX_WorldBaseElevation",
                     "RBLX_Slope", "RBLX_BiomeId", "RBLX_Temperature", "RBLX_Moisture",
                     "RBLX_BiomeOverride", "RBLX_BiomeOverrideStrength",
@@ -1294,7 +1338,11 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                     "RBLX_AutomaticMaterialPaint", "RBLX_MaterialPaint",
                     "RBLX_FlowAccumulation", "RBLX_MFDFlowAccumulation",
                     "RBLX_StreamOrder", "RBLX_WatershedId",
-                ):
+                ) + tuple(sorted(
+                    attribute.name for attribute in source.data.attributes
+                    if attribute.name.startswith("RBLX_LF_")
+                ))
+                for attr_name in attribute_names:
                     indices = [z * nx + x for z in range(z0, z1 + 1) for x in range(x0, x1 + 1)]
                     copy_point_attribute(source.data, mesh, attr_name, indices)
                 paint_attr = mesh.color_attributes.get("RBLX_MaterialPaint")
