@@ -35,7 +35,7 @@ _MASK_ITEMS = (
 )
 
 LAYER_FIELDS = (
-    "name", "kind", "enabled", "opacity", "blend_mode", "mask_mode",
+    "layer_id", "name", "kind", "enabled", "opacity", "blend_mode", "mask_mode",
     "mask_regions", "use_scene_settings", "strength", "frequency",
     "iterations", "rain", "sediment_capacity", "deposition", "inertia",
     "evaporation", "minimum_slope", "threshold", "river_strength",
