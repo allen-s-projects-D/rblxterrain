@@ -76,7 +76,8 @@ _SECTIONS = (
         "keywords": ("world", "size", "scale", "coordinates", "tile", "origin"),
         "properties": (
             "width", "depth", "world_span", "origin_x", "origin_y",
-            "height", "sea_level_y", "ocean_depth", "resolution", "seed",
+            "height", "sea_level_y", "ocean_depth", "resolution_mode",
+            "resolution", "generation_memory_limit_mb", "seed",
         ),
     },
     {
@@ -293,6 +294,8 @@ _SECTIONS = (
         "icon": "VIEW_CAMERA",
         "keywords": ("preview", "analysis", "voxel", "slope", "steep", "scale", "character", "elevation", "flow accumulation", "watershed", "biome overlay", "material overlay", "contours", "cross-section", "water depth", "statistics", "export size"),
         "actions": (
+            ("rblx_terrain.create_lightweight_preview", "Create Adaptive World Preview", "MESH_DATA",
+             ("preview", "large world", "decimate", "low resolution", "fast preview")),
             ("rblx_terrain.create_voxel_preview", "Create 4-Stud Terrain Preview", "MESH_CUBE",
              ("preview", "voxel", "surface")),
             ("rblx_terrain.toggle_slope_overlay", "Toggle Steep-Slope Overlay", "MOD_SMOOTH",
@@ -315,6 +318,8 @@ _SECTIONS = (
             "mesh_collision_fidelity", "mesh_render_fidelity", "mesh_cast_shadows",
         ),
         "actions": (
+            ("rblx_terrain.estimate_generation", "Estimate Generation Memory", "INFO",
+             ("memory", "ram", "estimate", "generation preflight", "resolution")),
             ("rblx_terrain.generate", "Generate Terrain", "MESH_GRID",
              ("generate", "create", "build", "terrain")),
             ("rblx_terrain.export_roblox_package", "Export Roblox Terrain Package", "EXPORT",
@@ -345,6 +350,8 @@ _PROPERTY_ALIASES = {
     "height": ("vertical range", "elevation range", "altitude"),
     "sea_level_y": ("sea level", "water level", "ocean height"),
     "ocean_depth": ("ocean depth", "bathymetry"),
+    "resolution_mode": ("adaptive resolution", "sample spacing", "preview density", "authoring density"),
+    "generation_memory_limit_mb": ("memory estimate", "ram budget", "generation memory"),
     "resolution": ("grid resolution", "mesh density", "sample count", "vertices"),
     "seed": ("random seed", "variation", "deterministic"),
     "landmass": ("land coverage", "continent coverage"),

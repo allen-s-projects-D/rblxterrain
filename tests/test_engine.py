@@ -7,6 +7,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion, apply_river_carving
 from rblxterrain.export import write_heightmap_png, write_heightmap_metadata
+from rblxterrain.engine import generate_heightfield_steps, iter_hydraulic_erosion, iter_thermal_erosion
 
 class TerrainEngineTests(unittest.TestCase):
     def test_deterministic_and_dimensions(self):
@@ -20,6 +21,60 @@ class TerrainEngineTests(unittest.TestCase):
         left=generate_heightfield(TerrainConfig(width=32,depth=32,world_span=256,origin_x=0,origin_y=0,resolution=33))
         right=generate_heightfield(TerrainConfig(width=32,depth=32,world_span=256,origin_x=32,origin_y=0,resolution=33))
         self.assertEqual([row[-1] for row in left],[row[0] for row in right])
+
+    def test_incremental_heightfield_matches_synchronous_api(self):
+        cfg = TerrainConfig(resolution=33, seed=42)
+        steps = generate_heightfield_steps(cfg, batch_rows=5)
+        updates = []
+        while True:
+            try:
+                updates.append(next(steps))
+            except StopIteration as completed:
+                incremental = completed.value
+                break
+        synchronous = generate_heightfield(cfg)
+        if hasattr(synchronous, "tolist"):
+            synchronous = synchronous.tolist()
+            incremental = incremental.tolist()
+        self.assertEqual(incremental, synchronous)
+        self.assertGreater(len(updates), 1)
+        self.assertEqual(updates[-1]["progress"], 1.0)
+
+    def test_hydraulic_erosion_iterator_matches_compatibility_wrapper(self):
+        base = [[float(20 - x - y) for x in range(17)] for y in range(17)]
+        synchronous = [row[:] for row in base]
+        incremental = [row[:] for row in base]
+        apply_hydraulic_erosion(synchronous, iterations=100, seed=17)
+        steps = iter_hydraulic_erosion(incremental, iterations=100, seed=17, batch_drops=13)
+        progress = []
+        while True:
+            try:
+                progress.append(next(steps))
+            except StopIteration as completed:
+                incremental = completed.value
+                break
+        self.assertEqual(incremental, synchronous)
+        self.assertGreater(len(progress), 1)
+        self.assertEqual(progress[-1]["progress"], 1.0)
+
+    def test_thermal_erosion_iterator_matches_compatibility_wrapper(self):
+        base = [[0.0 for _ in range(17)] for _ in range(17)]
+        base[8][8] = 1.0
+        synchronous = [row[:] for row in base]
+        incremental = [row[:] for row in base]
+        apply_thermal_erosion(synchronous, iterations=2, talus=0.01, strength=0.3)
+        steps = iter_thermal_erosion(incremental, iterations=2, talus=0.01, strength=0.3, batch_rows=4)
+        progress = []
+        while True:
+            try:
+                progress.append(next(steps))
+            except StopIteration as completed:
+                incremental = completed.value
+                break
+        self.assertEqual(incremental, synchronous)
+        self.assertGreater(len(progress), 2)
+        self.assertEqual(progress[-1]["progress"], 1.0)
+
     def test_seed_changes_output(self):
         a=generate_heightfield(TerrainConfig(resolution=33,seed=42))
         b=generate_heightfield(TerrainConfig(resolution=33,seed=43))

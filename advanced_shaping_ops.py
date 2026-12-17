@@ -143,6 +143,22 @@ def _collect_selected_tiles(context):
     return tiles, mosaic
 
 
+def _report_tile_boundary_validation(operator, mosaic):
+    validation = mosaic.get("boundary_validation", {})
+    if validation.get("valid", True):
+        return
+    errors = [
+        edge.get("max_error") for edge in validation.get("edges", ())
+        if edge.get("max_error") is not None
+    ]
+    maximum = max(errors, default=0.0)
+    operator.report(
+        {"WARNING"},
+        "Tile seam validation found %d mismatched edge(s); maximum elevation delta %.5g studs. Shared samples will be averaged."
+        % (validation.get("mismatched_edge_count", 0), maximum),
+    )
+
+
 def _write_mosaic(mosaic, operation):
     """Write one edited world grid back to every tile, including shared seam rows."""
     grid = mosaic["grid"]
@@ -226,6 +242,7 @@ class RBLX_OT_flatten_building_pad(bpy.types.Operator):
         settings = context.scene.rblx_terrain
         try:
             _, mosaic = _collect_selected_tiles(context)
+            _report_tile_boundary_validation(self, mosaic)
             changed = apply_building_pad(
                 mosaic["grid"], mosaic["min_x"], mosaic["min_y"],
                 mosaic["spacing_x"], mosaic["spacing_y"],
@@ -265,6 +282,7 @@ class RBLX_OT_apply_path_shaping(bpy.types.Operator):
         try:
             points = _curve_polyline_world(curve)
             _, mosaic = _collect_selected_tiles(context)
+            _report_tile_boundary_validation(self, mosaic)
             width = float(curve.get("rblxterrain_curve_width_studs", settings.curve_width_studs))
             if kind == "RIVER":
                 depth = float(curve.get("rblxterrain_river_depth_studs", settings.river_depth_studs))
@@ -339,6 +357,7 @@ class RBLX_OT_deform_terrain_brush(bpy.types.Operator):
         settings = context.scene.rblx_terrain
         try:
             _, mosaic = _collect_selected_tiles(context)
+            _report_tile_boundary_validation(self, mosaic)
             changed = apply_terrain_brush(
                 mosaic["grid"], mosaic["min_x"], mosaic["min_y"],
                 mosaic["spacing_x"], mosaic["spacing_y"],
@@ -370,6 +389,7 @@ class RBLX_OT_simulate_2d_surface_hydrology(bpy.types.Operator):
         settings = context.scene.rblx_terrain
         try:
             _, mosaic = _collect_selected_tiles(context)
+            _report_tile_boundary_validation(self, mosaic)
             stats = simulate_2d_surface_hydrology(
                 mosaic["grid"],
                 mosaic["spacing_x"],
@@ -437,6 +457,7 @@ class RBLX_OT_connected_erosion(bpy.types.Operator):
         from .operators import _config, _region_river_scale, _terrain_field_signature
         try:
             _, mosaic = _collect_selected_tiles(context)
+            _report_tile_boundary_validation(self, mosaic)
             active_signature = _terrain_field_signature(_config(settings), settings.sea_level_y)
             if mosaic["field_signature"] and active_signature != mosaic["field_signature"]:
                 raise ValueError(

@@ -11,6 +11,8 @@ are rejected before any source mesh is changed.
 import math
 import bisect
 
+from .performance import validate_tile_boundaries
+
 MAX_MOSAIC_SAMPLES = 1500000
 
 
@@ -51,6 +53,7 @@ def build_heightfield_mosaic(tiles, tolerance=1.0e-5):
     """
     if not tiles:
         raise ValueError("Select at least one generated terrain tile")
+    boundary_validation = validate_tile_boundaries(tiles, tolerance=max(float(tolerance), 1.0e-4))
     prepared = []
     for index, tile in enumerate(tiles):
         name = str(tile.get("name", "Tile %d" % (index + 1)))
@@ -149,6 +152,7 @@ def build_heightfield_mosaic(tiles, tolerance=1.0e-5):
         "spacing_x": dx, "spacing_y": dz,
         "samples_x": nx, "samples_z": nz,
         "tiles": mappings,
+        "boundary_validation": boundary_validation,
     }
 
 
