@@ -190,3 +190,14 @@ Hydraulic erosion advances seeded droplets with inertia, bilinear terrain sampli
 For a custom MeshPart world rather than native Terrain, generate the terrain mesh and click Create Roblox Mesh Chunks. Sculpt the generated chunk objects, configure camera-distance LOD thresholds and volumetric collision resolution/depth, then click Export Roblox Mesh Package. In Studio, select MeshPackage.json, every referenced .meshbin file and every referenced .rgba texture sidecar, then click Place mesh chunks with dynamic LOD. When all three render meshes and the color texture are published and registered, the client loads only the active tier and destroys the previous tier after a successful transition. Without a complete asset registry, the importer uses the three-part local-visibility fallback. Collision is a separate watertight volume with generated and manually authored cave entrances, tunnel/chamber voids and overhang solids.
 
 To create reusable inventory assets, select the same package and click Publish/update persistent mesh assets before or after placement. The plugin publishes render meshes, collision meshes and texture images, then writes their asset IDs and version updates to ReplicatedStorage/RBLXTerrainMeshAssets; save the place to retain the mapping. Publishing is an explicit upload action and may require a locally loaded Studio plugin plus the applicable Studio asset-publishing feature and permissions. Keep the native Terrain workflow when you need Roblox voxel behavior or manually authored caves not represented by the mesh package's generated geology descriptors. Full details and limits are in docs/MESH_EXPORT.md.
+
+
+## Large-world generation workflow
+
+1. Choose **Large World Preview**, **World Authoring** or **High Detail** under World Dimensions → Resolution Strategy. Manual mode continues to use Grid Resolution.
+2. Run **Estimate Generation Memory**. Adjust the Generation RAM Limit or choose a coarser strategy when the conservative estimate is above the available memory budget.
+3. Generate terrain. The interactive modal operator reports row, erosion and mesh progress; press **Esc** to cancel before the replacement mesh is committed.
+4. Use **Create Adaptive World Preview** for a lightweight inspection copy of a dense source mesh. It does not change the source geometry. Keep the exact 4-stud voxel preview for small areas where stepped height cells are specifically required.
+5. When shaping or eroding connected terrain tiles, inspect any shared-edge warning. Regenerate neighboring tiles with matching world settings or repair the boundary before production handoff.
+
+Adaptive authoring resolution does not change Roblox export sampling: heightmap export remains one pixel per 4 × 4-stud Terrain voxel. See [PERFORMANCE.md](PERFORMANCE.md) for how progress, caches, memory guards, local region updates and seam diagnostics work.
