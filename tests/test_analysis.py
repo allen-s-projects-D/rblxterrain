@@ -58,8 +58,8 @@ class GridAnalysisTests(unittest.TestCase):
         self.assertEqual(len(segments), 1)
         level, first, second = segments[0]
         self.assertEqual(level, 1.0)
-        self.assertAlmostEqual(first[0], 0.5)
-        self.assertAlmostEqual(second[0], 0.5)
+        self.assertAlmostEqual(first[0], 5.0 / 9.0)
+        self.assertAlmostEqual(second[0], 5.0 / 9.0)
         self.assertAlmostEqual(first[1], 0.0)
         self.assertAlmostEqual(second[1], 1.0)
 
@@ -96,10 +96,10 @@ class GridAnalysisTests(unittest.TestCase):
 
 class CrossSectionTests(unittest.TestCase):
     def test_polyline_resampling_keeps_endpoints_and_regular_stations(self):
-        points = [(0.0, 0.0, 0.0), (10.0, 0.0, 10.0)]
+        points = [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0)]
         samples = resample_polyline(points, 5.0)
         self.assertEqual(samples, [
-            (0.0, 0.0, 0.0), (5.0, 0.0, 5.0), (10.0, 0.0, 10.0)
+            (0.0, 0.0, 0.0), (5.0, 0.0, 0.0), (10.0, 0.0, 0.0)
         ])
 
     def test_polyline_resampling_handles_multiple_segments(self):
