@@ -203,6 +203,12 @@ try:
     assert scene.rblx_terrain_search == ""
     settings.width = 128.0
     settings.depth = 128.0
+    # Keep the smoke-test noise envelope proportional to its small tile so
+    # the low-resolution grid still samples a meaningful mountain field.
+    settings.world_span = 1024.0
+    settings.mountain_amplitude = 1.2
+    settings.mountain_scale = 5.0
+    settings.range_frequency = 4.0
     settings.resolution = 33
     settings.erosion_iterations = 0
     settings.thermal_iterations = 0
