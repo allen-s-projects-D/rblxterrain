@@ -33,12 +33,24 @@ def grid_digest(grid):
     return digest.hexdigest()
 
 
+def _grid_sample_count(grid):
+    rows = len(grid)
+    columns = len(grid[0]) if rows else 0
+    return rows * columns
+
+
 def get_cached(namespace, grid):
     """Return a detached cached result, or None when no entry is available."""
-    global _HITS
+    global _HITS, _MISSES
+    # Drainage outputs contain multiple nested numeric grids. Avoid hashing and
+    # caching large inputs whose expected result footprint cannot fit the cap.
+    if _grid_sample_count(grid) * 128 > _MAX_CACHE_BYTES:
+        _MISSES += 1
+        return None
     key = (str(namespace), grid_digest(grid))
     entry = _CACHE.get(key)
     if entry is None:
+        _MISSES += 1
         return None
     _CACHE.move_to_end(key)
     _HITS += 1
@@ -68,6 +80,8 @@ def _estimated_object_bytes(value):
 def store_cached(namespace, grid, value):
     """Store a detached result subject to a strict process-wide byte budget."""
     global _CACHE_BYTES
+    if _grid_sample_count(grid) * 128 > _MAX_CACHE_BYTES:
+        return False
     key = (str(namespace), grid_digest(grid))
     if _estimated_object_bytes(value) > _MAX_CACHE_BYTES:
         return False
@@ -90,11 +104,9 @@ def store_cached(namespace, grid, value):
 
 def get_or_compute(namespace, grid, compute):
     """Load a cached value or compute/store it; returned data is detached."""
-    global _MISSES
     cached = get_cached(namespace, grid)
     if cached is not None:
         return cached
-    _MISSES += 1
     result = compute()
     store_cached(namespace, grid, result)
     return result
