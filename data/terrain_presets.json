@@ -82,7 +82,7 @@
         "peaks"
       ],
       "payload": {
-        "kind": "MOUNTAIN_MASSIF",
+        "kind": "MASSIF",
         "parameters": {
           "width_studs": 1800,
           "height_studs": 420,

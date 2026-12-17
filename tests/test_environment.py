@@ -473,7 +473,6 @@ class EnvironmentalGenerationTests(unittest.TestCase):
                     scatter(
                         height, slope, biome, 16, 16, 0, 0, 320, 320,
                         allowed_asset_keys=keys,
-                        sample_width_studs=320, sample_depth_studs=320,
                     )
 
     def test_invalid_environment_grids_and_scatter_controls_are_rejected(self):
