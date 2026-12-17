@@ -48,41 +48,64 @@ def _priority_flood(grid):
 
 
 def _multiple_flow_accumulation(grid, filled, receiver):
-    """Distribute runoff to every lower filled neighbor using slope-weighted flow."""
+    """Distribute runoff over lower neighbors using a topological flow graph.
+
+    Flat-filled depressions fall back to their Priority-Flood parent edge. A
+    Kahn traversal ensures each donor contributes before its downstream cells,
+    including when several filled elevations are exactly equal.
+    """
     height = len(grid)
     width = len(grid[0]) if height else 0
-    accumulation = [[1.0] * width for _ in range(height)]
-    order = sorted(
-        range(width * height),
-        key=lambda index: filled[index // width][index % width],
-        reverse=True,
-    )
-    for index in order:
-        x, y = index % width, index // width
-        current = filled[y][x]
-        lower = []
-        total_weight = 0.0
-        for ox, oy, distance in _NEIGHBORS:
-            nx, ny = x + ox, y + oy
-            if nx < 0 or nx >= width or ny < 0 or ny >= height:
-                continue
-            difference = current - filled[ny][nx]
-            if difference <= 0.0:
-                continue
-            weight = (difference / distance) ** 1.1
-            if weight > 0.0:
-                lower.append((ny, nx, weight))
-                total_weight += weight
-        if not lower:
-            parent = receiver[y][x]
-            if parent >= 0:
-                ny, nx = divmod(parent, width)
-                accumulation[ny][nx] += accumulation[y][x]
-            continue
-        amount = accumulation[y][x]
-        for ny, nx, weight in lower:
-            accumulation[ny][nx] += amount * (weight / total_weight)
-    return accumulation
+    count = width * height
+    accumulation = [1.0] * count
+    edges = [[] for _ in range(count)]
+    indegree = [0] * count
+    for y in range(height):
+        for x in range(width):
+            index = y * width + x
+            current = filled[y][x]
+            lower = []
+            total_weight = 0.0
+            for ox, oy, distance in _NEIGHBORS:
+                nx, ny = x + ox, y + oy
+                if nx < 0 or nx >= width or ny < 0 or ny >= height:
+                    continue
+                difference = current - filled[ny][nx]
+                if difference <= 0.0:
+                    continue
+                weight = (difference / distance) ** 1.1
+                if weight > 0.0:
+                    lower.append((ny * width + nx, weight))
+                    total_weight += weight
+            if lower and total_weight > 0.0:
+                edges[index] = [
+                    (target, weight / total_weight) for target, weight in lower
+                ]
+            else:
+                parent = receiver[y][x]
+                if parent >= 0:
+                    edges[index] = [(int(parent), 1.0)]
+            for target, _weight in edges[index]:
+                indegree[target] += 1
+
+    ready = [index for index, degree in enumerate(indegree) if degree == 0]
+    heapq.heapify(ready)
+    processed = 0
+    while ready:
+        index = heapq.heappop(ready)
+        processed += 1
+        amount = accumulation[index]
+        for target, weight in edges[index]:
+            accumulation[target] += amount * weight
+            indegree[target] -= 1
+            if indegree[target] == 0:
+                heapq.heappush(ready, target)
+    if processed != count:
+        raise RuntimeError("MFD drainage graph contains a cycle")
+    return [
+        [accumulation[y * width + x] for x in range(width)]
+        for y in range(height)
+    ]
 
 
 def apply_river_carving(grid, strength=0.035, threshold_ratio=0.002, bank_width=1.6):
