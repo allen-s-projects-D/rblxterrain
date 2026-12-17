@@ -24,7 +24,6 @@ _KIND_ITEMS = tuple(
 )
 _BLEND_ITEMS = (
     ("MIX", "Mix", "Blend the candidate result with the accumulated terrain"),
-    ("ADD", "Add", "Apply the layer's signed elevation change"),
     ("MAX", "Maximum", "Only apply upward changes from this layer"),
     ("MIN", "Minimum", "Only apply downward changes from this layer"),
     ("SUBTRACT", "Subtract", "Subtract the magnitude of this layer's elevation change"),
