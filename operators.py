@@ -24,7 +24,8 @@ from .rblxterrain.export_validation import (
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
 from .rblxterrain.mesh_export import (
     grid_lod_indices, write_mesh_binary, write_texture_rgba,
-    write_image_texture_rgba,
+    write_image_texture_rgba, encode_image_pixels_rgba,
+    blend_albedo_rgba8_layers,
     MAX_MESH_PACKAGE_BYTES, MAX_MESH_PACKAGE_TEXTURE_BYTES,
     validate_mesh_package_budgets,
 )
@@ -615,7 +616,29 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     mesh_cast_shadows: BoolProperty(name="Terrain Meshes Cast Shadows", default=True)
     mesh_albedo_image: PointerProperty(
         name="Authored Albedo Image", type=bpy.types.Image,
-        description="Optional artist-authored base-color image sampled with the active chunk UV map",
+        description="Optional artist-authored base-color base layer sampled with the active chunk UV map",
+    )
+    mesh_albedo_layer2_image: PointerProperty(
+        name="Albedo Overlay 2 Image", type=bpy.types.Image,
+        description="Optional second albedo layer; blended over the base with its optional grayscale mask",
+    )
+    mesh_albedo_layer2_mask: PointerProperty(
+        name="Albedo Overlay 2 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask; white shows Overlay 2 and black hides it",
+    )
+    mesh_albedo_layer2_opacity: FloatProperty(
+        name="Albedo Overlay 2 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_albedo_layer3_image: PointerProperty(
+        name="Albedo Overlay 3 Image", type=bpy.types.Image,
+        description="Optional third albedo layer; blended over the previous layers with its optional grayscale mask",
+    )
+    mesh_albedo_layer3_mask: PointerProperty(
+        name="Albedo Overlay 3 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask; white shows Overlay 3 and black hides it",
+    )
+    mesh_albedo_layer3_opacity: FloatProperty(
+        name="Albedo Overlay 3 Opacity", default=1.0, min=0.0, max=1.0,
     )
     mesh_normal_image: PointerProperty(
         name="Authored Tangent Normal Image", type=bpy.types.Image,
