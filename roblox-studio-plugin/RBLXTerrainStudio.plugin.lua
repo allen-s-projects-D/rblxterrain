@@ -170,7 +170,7 @@ local meshAssetHelpLabel = makeLabel(
 local statusLabel = makeLabel("No tile loaded.", 64, 22)
 local worldHandoffButton = makeButton("Import complete world from StudioHandoff.json", 23)
 local publishEnvironmentLodButton = makeButton("8. Publish custom environment LOD assets", 24)
-local environmentLodHelpLabel = makeLabel("Publish each authored LOD0/1/2 group as a separate plain Roblox Model asset. Re-import uses one active group per placement. Assets must be owned by/shared with the experience creator, or public third-party loading must be enabled in Experience Settings. Sandboxed client scripts also need the LoadUnownedAsset capability.", 92, 25)
+local environmentLodHelpLabel = makeLabel("Publish each authored LOD0/1/2 group as a separate plain Roblox Model asset. Add an optional simplified RBLXTerrainCollision Model to each template for persistent physics while render LODs unload; without it, hidden LOD0 remains as the collision proxy. Assets must be owned by/shared with the experience creator, or public third-party loading must be enabled in Experience Settings. Sandboxed client scripts also need the LoadUnownedAsset capability.", 92, 25)
 
 local imported = nil
 local importedMesh = nil
@@ -2397,6 +2397,8 @@ local function tryCreateSeedling(parentModel, now)
 
     local seedling = template:Clone()
     if seedling:IsA("Model") then
+        local collisionProxy = seedling:FindFirstChild("RBLXTerrainCollision")
+        if collisionProxy then collisionProxy:Destroy() end
         for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
             local inactive = seedling:FindFirstChild(name)
             if inactive then inactive:Destroy() end
