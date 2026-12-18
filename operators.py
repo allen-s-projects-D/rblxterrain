@@ -27,6 +27,7 @@ from .rblxterrain.mesh_export import (
     write_image_texture_rgba, encode_image_pixels_rgba,
     blend_albedo_rgba8_layers, blend_pbr_rgba8_layers,
     pack_udim_tiles_rgba8, resize_rgba8_image,
+    map_udim_uv_to_atlas,
     MAX_MESH_PACKAGE_BYTES, MAX_MESH_PACKAGE_TEXTURE_BYTES,
     validate_mesh_package_budgets,
 )
@@ -4278,33 +4279,6 @@ def _shared_udim_layout(image_sources):
     return layouts[0]
 
 
-def _map_udim_uv_to_atlas(uv, layout):
-    u, v = float(uv[0]), float(uv[1])
-    if not math.isfinite(u) or not math.isfinite(v) or u < -1e-6 or v < -1e-6:
-        raise ValueError("UDIM UV coordinates must be finite and non-negative")
-    def split(value):
-        nearest = round(value)
-        if value > 0.0 and abs(value - nearest) <= 1e-7:
-            return int(nearest) - 1, 1.0
-        tile = math.floor(value)
-        return int(tile), value - tile
-    tile_u, local_u = split(u)
-    tile_v, local_v = split(v)
-    tile_number = 1001 + tile_u + 10 * tile_v
-    if tile_number not in layout["tiles"]:
-        raise ValueError(
-            "Active UV map references missing UDIM tile %d. Add that tile or adjust the UV islands."
-            % tile_number
-        )
-    mapped = (
-        (tile_u + local_u) / float(layout["columns"]),
-        (tile_v + local_v) / float(layout["rows"]),
-    )
-    if any(value < -1e-6 or value > 1.000001 for value in mapped):
-        raise ValueError("UDIM UV mapping produced an out-of-range packed atlas coordinate")
-    return tuple(max(0.0, min(1.0, value)) for value in mapped)
-
-
 def _mesh_lod_vertices_with_custom_uv(mesh, lod, local_positions, vertex_colors,
                                       samples_x, samples_z, uv_transform=None):
     """Build per-corner UV mesh data, splitting vertices at artist UV seams.
@@ -4338,27 +4312,38 @@ def _mesh_lod_vertices_with_custom_uv(mesh, lod, local_positions, vertex_colors,
         polygon = polygon_lookup.get(face_key)
         if polygon is None:
             raise ValueError("Active UV map requires the original regular-grid quad topology")
+        face_corner_uvs = {}
         for loop_index in polygon.loop_indices:
             loop = mesh.loops[loop_index]
-            if int(loop.vertex_index) == int(vertex_index):
-                uv = tuple(float(value) for value in uv_layer.data[loop_index].uv)
-                if (
-                    len(uv) != 2
-                    or not all(math.isfinite(value) for value in uv)
-                    or any(value < -10000.0 or value > 10000.0 for value in uv)
-                ):
-                    raise ValueError(
-                        "Active UV map contains non-finite or unreasonable coordinates."
-                    )
-                if uv_transform is not None:
-                    uv = tuple(uv_transform(uv))
-                    if any(value < 0.0 or value > 1.0 for value in uv):
-                        raise ValueError("Packed UV coordinates must remain within 0..1")
-                elif any(value < 0.0 or value > 1.0 for value in uv):
-                    raise ValueError(
-                        "Active UV map contains coordinates outside 0..1. Assign a tiled UDIM image or pack the UVs."
-                    )
-                return uv
+            uv_value = tuple(float(value) for value in uv_layer.data[loop_index].uv)
+            if (
+                len(uv_value) != 2
+                or not all(math.isfinite(value) for value in uv_value)
+                or any(value < -10000.0 or value > 10000.0 for value in uv_value)
+            ):
+                raise ValueError(
+                    "Active UV map contains non-finite or unreasonable coordinates."
+                )
+            face_corner_uvs[int(loop.vertex_index)] = uv_value
+        if len(face_corner_uvs) != 4:
+            raise ValueError("Active UV map is missing a source face corner")
+        face_uvs = tuple(face_corner_uvs.values())
+        face_center = (
+            sum(value[0] for value in face_uvs) / len(face_uvs),
+            sum(value[1] for value in face_uvs) / len(face_uvs),
+        )
+        uv = face_corner_uvs.get(int(vertex_index))
+        if uv is None:
+            raise ValueError("Active UV map is missing a source face corner")
+        if uv_transform is not None:
+            uv = tuple(uv_transform(uv, face_center, face_uvs))
+            if any(value < 0.0 or value > 1.0 for value in uv):
+                raise ValueError("Packed UV coordinates must remain within 0..1")
+        elif any(value < 0.0 or value > 1.0 for value in uv):
+            raise ValueError(
+                "Active UV map contains coordinates outside 0..1. Assign a tiled UDIM image or pack the UVs."
+            )
+        return uv
         raise ValueError("Active UV map is missing a source face corner")
 
     x_samples, z_samples = lod["x_samples"], lod["z_samples"]
@@ -4943,7 +4928,12 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                         chunk.data, lod, local_positions, render_vertex_colors,
                         nx, nz,
                         uv_transform=(
-                            (lambda uv: _map_udim_uv_to_atlas(uv, udim_layout))
+                            (
+                                lambda uv, face_center, face_uvs: map_udim_uv_to_atlas(
+                                    uv, udim_layout,
+                                    face_center=face_center, face_uvs=face_uvs,
+                                )
+                            )
                             if udim_layout is not None else None
                         ),
                     )
