@@ -433,12 +433,15 @@ def _add_preview_geology_features(context, collection, source, nx, nz):
     slope_values = _preview_attribute_values(source, "RBLX_Slope")
     if slope_values is None:
         return 0
+    inverse_world = source.matrix_world.inverted()
     height_grid = [[
-        max(0.0, min(1.0, float(source.data.vertices[z * nx + x].co.z) / max(height, 1e-6)))
+        max(0.0, min(1.0, (
+            float((source.matrix_world @ source.data.vertices[z * nx + x].co).z) - sea_level
+        ) / max(height, 1e-6)))
         for x in x_indices
     ] for z in z_indices]
     slope_grid = [[
-        max(0.0, min(1.0, slope_values[z * nx + x]) for x in x_indices
+        max(0.0, min(1.0, float(slope_values[z * nx + x]))) for x in x_indices
     ] for z in z_indices]
     result = build_geology_features(
         height_grid, slope_grid, width, depth, origin_x, origin_z, height,
@@ -451,7 +454,8 @@ def _add_preview_geology_features(context, collection, source, nx, nz):
     vertices, edges = [], []
 
     def local_point(point):
-        return (float(point[0]) - origin_x, float(point[2]) - origin_z, float(point[1]) - sea_level)
+        # Geology uses world X / elevation / Z; Blender transforms world XYZ.
+        return tuple(inverse_world @ Vector((float(point[0]), float(point[2]), float(point[1]))))
 
     for cave in result["cave_segments"]:
         first = len(vertices)

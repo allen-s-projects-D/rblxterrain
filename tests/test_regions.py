@@ -36,6 +36,8 @@ def make_region(**changes):
         "range_direction": 30.0,
         "ridge_sharpness": 0.7,
         "valley_strength": 0.5,
+        "erosion_strength": 0.0,
+        "snow_coverage_bias": 0.0,
         "seed_offset": 0,
     }
     values.update(changes)
@@ -234,6 +236,39 @@ class RegionFieldTests(unittest.TestCase):
         )
         self.assertEqual(int(swamp["biome_ids"][4][4]), BIOME_IDS["WETLAND"])
         self.assertEqual(int(forest["biome_ids"][4][4]), BIOME_IDS["TEMPERATE_FOREST"])
+
+    def test_snow_coverage_bias_respects_region_transition(self):
+        result = self._apply(
+            flat_grid(),
+            [make_region(snow_coverage_bias=0.65, transition_distance=4.0)],
+        )
+        self.assertAlmostEqual(float(result["snow_coverage_bias"][4][4]), 0.65, places=5)
+        self.assertEqual(float(result["snow_coverage_bias"][0][0]), 0.0)
+
+    def test_regional_erosion_is_deterministic_and_bounded_to_region(self):
+        grid = [
+            [0.35 + 0.18 * max(0.0, 1.0 - math.hypot(x - 8, y - 8) / 8.0)
+             for x in range(17)]
+            for y in range(17)
+        ]
+        region = make_region(
+            polygon=[(-8, -8), (8, -8), (8, 8), (-8, 8)],
+            transition_distance=4.0, erosion_strength=2.5,
+        )
+        first = self._apply(grid, [region], width=32, depth=32)
+        second = self._apply(grid, [region], width=32, depth=32)
+        for y in range(17):
+            for x in range(17):
+                self.assertAlmostEqual(
+                    float(first["height_grid"][y][x]),
+                    float(second["height_grid"][y][x]), places=7,
+                )
+        self.assertAlmostEqual(float(first["height_grid"][0][0]), float(grid[0][0]), places=7)
+        differences = [
+            abs(float(first["height_grid"][y][x]) - float(grid[y][x]))
+            for y in range(2, 15) for x in range(2, 15)
+        ]
+        self.assertGreater(max(differences), 1e-8)
 
     def test_invalid_profile_is_rejected(self):
         with self.assertRaises(ValueError):

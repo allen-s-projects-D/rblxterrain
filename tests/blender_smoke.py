@@ -386,13 +386,33 @@ try:
     result = bpy.ops.rblx_terrain.estimate_generation()
     assert "FINISHED" in result, result
     original_source_mesh = obj.data
-    result = bpy.ops.rblx_terrain.create_lightweight_preview()
+    source_center_index = (settings.resolution // 2) * settings.resolution + settings.resolution // 2
+    original_source_center = tuple(obj.data.vertices[source_center_index].co)
+    analysis_settings = scene.rblx_terrain_analysis
+    analysis_settings.world_preview_samples = 96
+    analysis_settings.world_preview_tile_boundaries = True
+    analysis_settings.world_preview_contours = True
+    analysis_settings.contour_interval = 10.0
+    for visualization in ("MATERIAL", "BIOME", "ELEVATION", "SLOPE", "HYDROLOGY", "GEOLOGY"):
+        analysis_settings.world_preview_visualization = visualization
+        result = bpy.ops.rblx_terrain.create_lightweight_preview()
+        assert "FINISHED" in result, (visualization, result)
+        preview = bpy.data.objects.get("RBLX_LargeWorldPreview")
+        assert preview is not None and preview.type == "MESH"
+        assert preview["source_object"] == settings.output_name
+        assert preview["visualization"] == visualization
+        assert len(preview.data.vertices) <= len(original_source_mesh.vertices)
+        assert bpy.data.objects.get("RBLX_Preview_SelectedTiles") is not None
+        assert bpy.data.objects.get("RBLX_Preview_ElevationContours") is not None
+        assert obj.data is original_source_mesh
+        assert tuple(obj.data.vertices[source_center_index].co) == original_source_center
+    result = bpy.ops.rblx_terrain.clear_lightweight_preview()
     assert "FINISHED" in result, result
-    preview = bpy.data.objects.get("RBLX_LargeWorldPreview")
-    assert preview is not None and preview.type == "MESH"
-    assert preview["source_object"] == settings.output_name
-    assert len(preview.data.vertices) <= len(original_source_mesh.vertices)
-    assert obj.data is original_source_mesh
+    assert bpy.data.objects.get("RBLX_LargeWorldPreview") is None
+    analysis_settings.world_preview_visualization = "MATERIAL"
+    analysis_settings.world_preview_contours = False
+
+    # An over-budget preflight refuses generation without replacing the current mesh.
 
     # An over-budget preflight refuses generation without replacing the current mesh.
     settings.resolution = 1025
@@ -571,6 +591,18 @@ try:
     self_region_base = base_attr.data[region_center].value
     assert abs((self_region_base - world_base_attr.data[region_center].value) - 20.0) < 1e-3
     assert abs((obj.data.vertices[region_center].co.z - self_region_base) - 2.0) < 1e-3
+
+    # The explicit fast path bypasses the global layer stack and keeps
+    # elevations outside the changed region window untouched.
+    outside_index = 0
+    outside_elevation = float(obj.data.vertices[outside_index].co.z)
+    region_mesh = obj.data
+    region.rblx_world_region.erosion_strength = 0.5
+    region.rblx_world_region.snow_coverage_bias = 0.25
+    result = bpy.ops.rblx_terrain.update_world_region_local()
+    assert "FINISHED" in result, result
+    assert obj.data is region_mesh
+    assert abs(float(obj.data.vertices[outside_index].co.z) - outside_elevation) < 1e-6
 
     bpy.ops.object.select_all(action="DESELECT")
     region.select_set(True)

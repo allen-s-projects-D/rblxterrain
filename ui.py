@@ -870,6 +870,8 @@ def _draw_world_preview_controls(layout, context):
     column.prop(settings, "world_preview_samples")
     column.prop(settings, "world_preview_tile_boundaries")
     column.prop(settings, "world_preview_contours")
+    if settings.world_preview_contours:
+        column.prop(settings, "contour_interval")
     if settings.world_preview_visualization == "GEOLOGY":
         column.prop(settings, "world_preview_geology_features")
     row = box.row(align=True)
