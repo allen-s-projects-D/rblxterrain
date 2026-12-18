@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Roblox voxel preview and scale-analysis tools for Blender."""
+import colorsys
 import math
 from dataclasses import replace
 
@@ -9,6 +10,9 @@ from mathutils import Vector
 from .blender_compat import create_point_color_attribute
 from .rblxterrain.engine import generate_heightfield
 from .rblxterrain.materials import classify_material_name, palette_color_linear
+from .rblxterrain.analysis import BIOME_COLORS, colorize_values, marching_squares_segments
+from .rblxterrain.caves import build_geology_features
+from .rblxterrain.export_validation import plan_export_tiles
 from .rblxterrain import roblox_package as _roblox_package
 from .operators import _config, _palette_for_settings
 
@@ -72,7 +76,11 @@ def _clear_collection(scene, name):
     collection = bpy.data.collections.get(name)
     if collection is not None:
         for obj in list(collection.objects):
+            data = obj.data if obj.type in {"MESH", "CURVE"} else None
+            object_type = obj.type
             bpy.data.objects.remove(obj, do_unlink=True)
+            if data is not None and data.users == 0:
+                (bpy.data.meshes if object_type == "MESH" else bpy.data.curves).remove(data)
         bpy.data.collections.remove(collection)
     collection = bpy.data.collections.new(name)
     scene.collection.children.link(collection)
@@ -214,13 +222,284 @@ class RBLX_OT_create_voxel_preview(bpy.types.Operator):
         return {"FINISHED"}
 
 
+
+def _srgb_unit_to_linear(channel):
+    value = max(0.0, min(1.0, float(channel)))
+    return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+
+
+def _linear_color(color):
+    return tuple(_srgb_unit_to_linear(channel) for channel in color[:3]) + (1.0,)
+
+
+def _preview_attribute_values(source, name):
+    attribute = source.data.attributes.get(name)
+    if (attribute is None or attribute.domain != "POINT"
+            or len(attribute.data) != len(source.data.vertices)):
+        return None
+    try:
+        return [float(item.value) for item in attribute.data]
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def _preview_colors(source, x_indices, z_indices, visualization):
+    count = len(source.data.vertices)
+    nx = int(source.get("rblxterrain_resolution", 2))
+    fallback = (0.20, 0.34, 0.20, 1.0)
+    color_attribute = source.data.color_attributes.get("RBLX_MaterialPaint")
+    if color_attribute is None:
+        color_attribute = source.data.color_attributes.get("RBLX_AutomaticMaterialPaint")
+
+    if visualization == "MATERIAL":
+        if color_attribute is None or len(color_attribute.data) != count:
+            return [fallback] * (len(x_indices) * len(z_indices))
+        return [
+            tuple(float(value) for value in color_attribute.data[z * nx + x].color)
+            for z in z_indices for x in x_indices
+        ]
+
+    if visualization == "BIOME":
+        values = _preview_attribute_values(source, "RBLX_BiomeId")
+        if values is None:
+            raise ValueError("Biome preview needs RBLX_BiomeId. Generate terrain with biome classification enabled.")
+        return [
+            _linear_color(BIOME_COLORS.get(int(round(values[z * nx + x])), (0.8, 0.0, 0.8)))
+            for z in z_indices for x in x_indices
+        ]
+
+    if visualization == "ELEVATION":
+        values = [
+            float(source.data.vertices[z * nx + x].co.z) + float(source.location.z)
+            for z in z_indices for x in x_indices
+        ]
+        return [_linear_color(color) for color in colorize_values(values)]
+
+    if visualization == "SLOPE":
+        values = _preview_attribute_values(source, "RBLX_Slope")
+        if values is None:
+            raise ValueError("Slope preview needs RBLX_Slope. Regenerate terrain to calculate morphology.")
+        sampled = [values[z * nx + x] for z in z_indices for x in x_indices]
+        return [_linear_color(color) for color in colorize_values(sampled)]
+
+    if visualization == "HYDROLOGY":
+        values = _preview_attribute_values(source, "RBLX_MFDFlowAccumulation")
+        if values is None:
+            values = _preview_attribute_values(source, "RBLX_FlowAccumulation")
+        logarithmic = values is not None
+        if values is None:
+            values = _preview_attribute_values(source, "RBLX_WaterProximity")
+        if values is None:
+            raise ValueError("Hydrology preview needs watershed flow attributes or RBLX_WaterProximity.")
+        sampled = [values[z * nx + x] for z in z_indices for x in x_indices]
+        return [_linear_color(color) for color in colorize_values(sampled, logarithmic=logarithmic)]
+
+    if visualization == "GEOLOGY":
+        values = _preview_attribute_values(source, "RBLX_GeologyId")
+        if values is None:
+            raise ValueError("Geology preview needs RBLX_GeologyId. Regenerate terrain with surface quality enabled.")
+        geology_colors = {
+            0: (0.68, 0.52, 0.34),
+            1: (0.31, 0.34, 0.38),
+            2: (0.48, 0.52, 0.61),
+        }
+        colors = []
+        for z in z_indices:
+            for x in x_indices:
+                value = int(round(values[z * nx + x]))
+                colors.append(_linear_color(geology_colors.get(
+                    value, colorsys.hsv_to_rgb((value * 0.61803398875) % 1.0, 0.55, 0.78)
+                )))
+        return colors
+
+    raise ValueError("Unsupported world preview style: " + str(visualization))
+
+
+def _make_preview_line_object(collection, source, name, vertices, edges, color, kind):
+    if not vertices or not edges:
+        return None
+    mesh = bpy.data.meshes.new(name + "_Mesh")
+    mesh.from_pydata(vertices, edges, [])
+    mesh.update()
+    obj = bpy.data.objects.new(name, mesh)
+    collection.objects.link(obj)
+    obj.matrix_world = source.matrix_world.copy()
+    obj.display_type = "WIRE"
+    obj.show_in_front = True
+    obj.hide_render = True
+    obj.color = (*color, 1.0)
+    obj["rblxterrain_preview_overlay"] = kind
+    return obj
+
+
+def _add_preview_tile_boundaries(context, collection, source, nx, nz):
+    settings = context.scene.rblx_terrain
+    analysis = context.scene.rblx_terrain_analysis
+    if not analysis.world_preview_tile_boundaries:
+        return 0
+    try:
+        plan = plan_export_tiles(
+            float(settings.width), float(settings.depth),
+            float(settings.origin_x), float(settings.origin_y),
+            int(settings.tile_size_studs), bool(settings.environment_enabled),
+        )
+    except (ValueError, TypeError):
+        return 0
+    selected = {
+        item.tile_name: bool(item.include) for item in settings.export_tiles
+    } if settings.export_preview_ready else {}
+    groups = {True: ([], []), False: ([], [])}
+    width, depth = float(settings.width), float(settings.depth)
+    origin_x, origin_z = float(settings.origin_x), float(settings.origin_y)
+    spacing_x, spacing_z = width / (nx - 1), depth / (nz - 1)
+
+    def surface_z(world_x, world_z):
+        ix = max(0, min(nx - 1, int(round((world_x - (origin_x - width * 0.5)) / spacing_x))))
+        iz = max(0, min(nz - 1, int(round((world_z - (origin_z - depth * 0.5)) / spacing_z))))
+        return float(source.data.vertices[iz * nx + ix].co.z) + 0.6
+
+    def add_edge(group, start, end):
+        vertices, edges = groups[group]
+        length = math.dist(start, end)
+        steps = max(1, min(256, int(math.ceil(length / max(16.0, float(settings.tile_size_studs) / 48.0)))))
+        first = len(vertices)
+        for step in range(steps + 1):
+            factor = step / float(steps)
+            wx = start[0] + (end[0] - start[0]) * factor
+            wz = start[1] + (end[1] - start[1]) * factor
+            vertices.append((wx - origin_x, wz - origin_z, surface_z(wx, wz)))
+            if step:
+                edges.append((first + step - 1, first + step))
+
+    for tile in plan["tiles"]:
+        is_selected = selected.get(tile["name"], True)
+        x0, z0 = float(tile["min_x_studs"]), float(tile["min_z_studs"])
+        x1, z1 = x0 + float(tile["width_studs"]), z0 + float(tile["depth_studs"])
+        add_edge(is_selected, (x0, z0), (x1, z0))
+        add_edge(is_selected, (x1, z0), (x1, z1))
+        add_edge(is_selected, (x1, z1), (x0, z1))
+        add_edge(is_selected, (x0, z1), (x0, z0))
+
+    for is_selected, name, color in (
+        (True, "RBLX_Preview_SelectedTiles", (0.12, 0.85, 0.55)),
+        (False, "RBLX_Preview_ExcludedTiles", (0.95, 0.24, 0.16)),
+    ):
+        vertices, edges = groups[is_selected]
+        _make_preview_line_object(collection, source, name, vertices, edges, color, "tile_boundaries")
+    return len(plan["tiles"])
+
+
+def _add_preview_contours(collection, source, nx, nz, interval):
+    grid = [[float(source.data.vertices[z * nx + x].co.z) for x in range(nx)] for z in range(nz)]
+    segments = marching_squares_segments(grid, interval, max_segments=30000, max_cells=300000)
+    width = float(source.get("rblxterrain_width_studs", 1.0))
+    depth = float(source.get("rblxterrain_depth_studs", 1.0))
+    vertices, edges = [], []
+    for level, start, end in segments:
+        first = len(vertices)
+        for x, z in (start, end):
+            vertices.append((
+                -width * 0.5 + x * width / (nx - 1),
+                -depth * 0.5 + z * depth / (nz - 1),
+                float(level) + 0.25,
+            ))
+        edges.append((first, first + 1))
+    _make_preview_line_object(
+        collection, source, "RBLX_Preview_ElevationContours",
+        vertices, edges, (0.12, 0.12, 0.12), "elevation_contours",
+    )
+    return len(segments)
+
+
+def _add_preview_geology_features(context, collection, source, nx, nz):
+    settings = context.scene.rblx_terrain
+    analysis = context.scene.rblx_terrain_analysis
+    if not analysis.world_preview_geology_features:
+        return 0
+    width = float(source.get("rblxterrain_width_studs", settings.width))
+    depth = float(source.get("rblxterrain_depth_studs", settings.depth))
+    origin_x = float(source.get("rblxterrain_origin_x_studs", settings.origin_x))
+    origin_z = float(source.get("rblxterrain_origin_y_studs", settings.origin_y))
+    height = float(source.get("rblxterrain_height_studs", settings.height))
+    sea_level = float(source.get("rblxterrain_sea_level_y_studs", settings.sea_level_y))
+    stride_x = max(1, int(math.ceil((nx - 1) / 63.0)))
+    stride_z = max(1, int(math.ceil((nz - 1) / 63.0)))
+    x_indices = list(range(0, nx, stride_x))
+    z_indices = list(range(0, nz, stride_z))
+    if x_indices[-1] != nx - 1:
+        x_indices.append(nx - 1)
+    if z_indices[-1] != nz - 1:
+        z_indices.append(nz - 1)
+    slope_values = _preview_attribute_values(source, "RBLX_Slope")
+    if slope_values is None:
+        return 0
+    height_grid = [[
+        max(0.0, min(1.0, float(source.data.vertices[z * nx + x].co.z) / max(height, 1e-6)))
+        for x in x_indices
+    ] for z in z_indices]
+    slope_grid = [[
+        max(0.0, min(1.0, slope_values[z * nx + x]) for x in x_indices
+    ] for z in z_indices]
+    result = build_geology_features(
+        height_grid, slope_grid, width, depth, origin_x, origin_z, height,
+        sea_level_y=sea_level, seed=int(source.get("rblxterrain_seed", settings.seed)),
+        cave_count=int(settings.cave_count), cave_radius_studs=float(settings.cave_radius_studs),
+        overhang_density=float(settings.overhang_density),
+        overhang_length_studs=float(settings.overhang_length_studs),
+        pixel_centers=False,
+    )
+    vertices, edges = [], []
+
+    def local_point(point):
+        return (float(point[0]) - origin_x, float(point[2]) - origin_z, float(point[1]) - sea_level)
+
+    for cave in result["cave_segments"]:
+        first = len(vertices)
+        vertices.extend((local_point(cave["start"]), local_point(cave["end"])))
+        edges.append((first, first + 1))
+    for chamber in result["cave_chambers"]:
+        center = local_point(chamber["center"])
+        radius = float(chamber["radius"])
+        first = len(vertices)
+        steps = 12
+        for index in range(steps):
+            angle = math.tau * index / steps
+            vertices.append((center[0] + math.cos(angle) * radius, center[1] + math.sin(angle) * radius, center[2]))
+        edges.extend((first + index, first + (index + 1) % steps) for index in range(steps))
+    _make_preview_line_object(
+        collection, source, "RBLX_Preview_CaveNetworks",
+        vertices, edges, (0.95, 0.48, 0.12), "cave_networks",
+    )
+
+    overhang_vertices, overhang_edges = [], []
+    for shelf in result["overhangs"]:
+        center = local_point(shelf["origin"])
+        dx, dz = shelf["direction"]
+        half_width, length = float(shelf["half_width"]), float(shelf["length"])
+        px, pz = -float(dz), float(dx)
+        corners = [
+            (center[0] + px * half_width, center[1] + pz * half_width, center[2]),
+            (center[0] + dx * length + px * half_width, center[1] + dz * length + pz * half_width, center[2]),
+            (center[0] + dx * length - px * half_width, center[1] + dz * length - pz * half_width, center[2]),
+            (center[0] - px * half_width, center[1] - pz * half_width, center[2]),
+        ]
+        first = len(overhang_vertices)
+        overhang_vertices.extend(corners)
+        overhang_edges.extend((first + i, first + (i + 1) % 4) for i in range(4))
+    _make_preview_line_object(
+        collection, source, "RBLX_Preview_Overhangs",
+        overhang_vertices, overhang_edges, (0.9, 0.25, 0.15), "overhangs",
+    )
+    return len(result["cave_segments"]) + len(result["overhangs"])
+
+
 class RBLX_OT_create_lightweight_preview(bpy.types.Operator):
     bl_idname = "rblx_terrain.create_lightweight_preview"
     bl_label = "Create Adaptive World Preview"
     bl_description = "Build a decimated preview from the generated terrain without recalculating noise or changing the source mesh"
     bl_options = {"REGISTER", "UNDO"}
 
-    max_samples_per_axis = 256
+    max_samples_per_axis = 512
 
     def execute(self, context):
         settings = context.scene.rblx_terrain
@@ -234,8 +513,10 @@ class RBLX_OT_create_lightweight_preview(bpy.types.Operator):
             self.report({"ERROR"}, "Source terrain is not a supported regular grid")
             return {"CANCELLED"}
 
-        target_x = min(self.max_samples_per_axis, nx)
-        target_z = min(self.max_samples_per_axis, nz)
+        analysis = context.scene.rblx_terrain_analysis
+        target_limit = min(self.max_samples_per_axis, int(analysis.world_preview_samples))
+        target_x = min(target_limit, nx)
+        target_z = min(target_limit, nz)
         x_indices = [
             int(round(index * (nx - 1) / float(max(1, target_x - 1))))
             for index in range(target_x)
@@ -245,17 +526,11 @@ class RBLX_OT_create_lightweight_preview(bpy.types.Operator):
             for index in range(target_z)
         ]
         vertices = []
-        colors = []
-        paint = source.data.attributes.get("RBLX_MaterialPaint")
+        colors = _preview_colors(source, x_indices, z_indices, analysis.world_preview_visualization)
         for z in z_indices:
             for x in x_indices:
-                source_index = z * nx + x
-                coordinate = source.data.vertices[source_index].co
-                vertices.append((float(coordinate.x), float(coordinate.y), float(coordinate.z)))
-                if paint is not None and paint.domain == "POINT" and paint.data_type == "FLOAT_COLOR":
-                    colors.append(tuple(float(value) for value in paint.data[source_index].color))
-                else:
-                    colors.append((0.22, 0.42, 0.22, 1.0))
+                coordinate = source.data.vertices[z * nx + x].co
+                vertices.append((float(coordinate.x), float(coordinate.y), float(coordinate.z) + 0.08))
         preview_nx, preview_nz = len(x_indices), len(z_indices)
         faces = []
         for z in range(preview_nz - 1):
@@ -274,20 +549,55 @@ class RBLX_OT_create_lightweight_preview(bpy.types.Operator):
         preview = bpy.data.objects.new("RBLX_LargeWorldPreview", mesh)
         collection.objects.link(preview)
         preview.matrix_world = source.matrix_world.copy()
-        preview["preview_kind"] = "decimated source terrain; visual inspection only"
+        preview["preview_kind"] = "decimated generated terrain with stored-field visualization; inspection only"
+        preview["visualization"] = analysis.world_preview_visualization
         preview["source_object"] = source.name
         preview["source_samples_x"] = nx
         preview["source_samples_z"] = nz
         preview["preview_samples_x"] = preview_nx
         preview["preview_samples_z"] = preview_nz
-        preview["source_sample_reduction"] = max(
-            nx / float(preview_nx), nz / float(preview_nz)
-        )
+        preview["source_sample_reduction"] = max(nx / float(preview_nx), nz / float(preview_nz))
+        preview["surface_preview_is_exact_export"] = False
+        preview["water_geometry_source"] = "Existing Blender hydrology objects remain visible in the scene"
+        tile_count = _add_preview_tile_boundaries(context, collection, source, nx, nz)
+        contour_count = 0
+        if analysis.world_preview_contours:
+            contour_count = _add_preview_contours(
+                collection, source, nx, nz, float(context.scene.rblx_terrain_analysis.contour_interval)
+            )
+        geology_count = 0
+        if analysis.world_preview_visualization == "GEOLOGY":
+            geology_count = _add_preview_geology_features(context, collection, source, nx, nz)
+        preview["tile_boundaries"] = tile_count
+        preview["contour_segments"] = contour_count
+        preview["geology_preview_descriptors"] = geology_count
         self.report(
             {"INFO"},
-            "Created adaptive preview with %d vertices from %d source vertices"
-            % (len(vertices), len(source.data.vertices)),
+            "Created %s preview (%d vertices, %d export tiles, %d geology features)"
+            % (analysis.world_preview_visualization.title(), len(vertices), tile_count, geology_count),
         )
+        return {"FINISHED"}
+
+
+class RBLX_OT_clear_lightweight_preview(bpy.types.Operator):
+    bl_idname = "rblx_terrain.clear_lightweight_preview"
+    bl_label = "Clear World Preview"
+    bl_description = "Remove the adaptive world preview and its tile, contour and geology overlays"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        collection = bpy.data.collections.get("RBLX_LargeWorldPreview")
+        if collection is None:
+            self.report({"INFO"}, "No adaptive world preview exists")
+            return {"CANCELLED"}
+        for obj in list(collection.objects):
+            data = obj.data if obj.type in {"MESH", "CURVE"} else None
+            object_type = obj.type
+            bpy.data.objects.remove(obj, do_unlink=True)
+            if data is not None and data.users == 0:
+                (bpy.data.meshes if object_type == "MESH" else bpy.data.curves).remove(data)
+        bpy.data.collections.remove(collection)
+        self.report({"INFO"}, "Removed the adaptive world preview overlays")
         return {"FINISHED"}
 
 
@@ -406,6 +716,7 @@ class RBLX_OT_create_scale_dummy(bpy.types.Operator):
 CLASSES = (
     RBLX_OT_create_voxel_preview,
     RBLX_OT_create_lightweight_preview,
+    RBLX_OT_clear_lightweight_preview,
     RBLX_OT_toggle_slope_overlay,
     RBLX_OT_create_scale_dummy
 )
