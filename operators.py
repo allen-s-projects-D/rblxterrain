@@ -594,6 +594,10 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     mesh_collision_stride: IntProperty(name="Collision Grid Stride", default=4, min=2, max=8, step=2)
     mesh_collision_voxel_size: IntProperty(name="Collision Volume Voxel Size", default=16, min=8, max=32, step=4)
     mesh_collision_bottom_depth: FloatProperty(name="Collision Volume Bottom Depth", default=256.0, min=32.0, max=2048.0)
+    mesh_collision_precision: FloatProperty(
+        name="Tunable Collision Precision", default=0.78, min=0.0, max=1.0,
+        description="Collision precision/performance tradeoff used only when Collision Fidelity is Tunable",
+    )
     mesh_lod_medium_distance: FloatProperty(name="LOD High → Medium Distance", default=600.0, min=100.0, max=5000.0)
     mesh_lod_low_distance: FloatProperty(name="LOD Medium → Low Distance", default=1600.0, min=200.0, max=10000.0)
     mesh_lod_hysteresis: FloatProperty(name="LOD Distance Hysteresis", default=100.0, min=10.0, max=500.0)
@@ -601,7 +605,8 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         ("BOX", "Box", "Lowest-cost bounding box"),
         ("HULL", "Hull", "Convex hull collision"),
         ("DEFAULT", "Default", "Roblox default approximate collision"),
-        ("PRECISE_CONVEX_DECOMPOSITION", "Precise Convex", "Highest-cost approximate collision")
+        ("PRECISE_CONVEX_DECOMPOSITION", "Precise Convex", "Highest-cost approximate collision"),
+        ("TUNABLE", "Tunable", "Use Roblox tunable convex decomposition precision where available")
     ], default="DEFAULT")
     mesh_render_fidelity: EnumProperty(name="Render Fidelity", items=[
         ("PERFORMANCE", "Performance", "Prefer lower render cost for large terrain chunks"),
@@ -4438,6 +4443,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     "enabled": bool(s.mesh_collision_enabled),
                     "stride": int(s.mesh_collision_stride),
                     "fidelity": s.mesh_collision_fidelity,
+                    "precision": float(s.mesh_collision_precision),
                     "representation": "watertight signed-distance terrain volume with carved cave capsules/chambers and unioned cliff shelves" if s.mesh_collision_enabled else "disabled",
                     "requested_voxel_size_studs": int(s.mesh_collision_voxel_size),
                     "adaptive_source_spacing": True,
