@@ -367,7 +367,9 @@ try:
     center_index = 16 * 33 + 16
     world_base = obj.data.attributes.get("RBLX_WorldBaseElevation")
     reference_center_elevation = world_base.data[center_index].value
-    assert abs(reference_center_elevation - 450.0) < 1e-2, reference_center_elevation
+    # The source grid spans 0..100 and its midpoint sample is 50; the
+    # reference importer preserves physical altitude relative to sea level.
+    assert abs(reference_center_elevation - 50.0) < 1e-2, reference_center_elevation
     reference_signature = obj.get("rblxterrain_field_signature")
     assert reference_signature
     settings.reference_image = None
