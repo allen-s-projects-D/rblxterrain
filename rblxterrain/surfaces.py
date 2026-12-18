@@ -87,7 +87,7 @@ def _fallback_material_id(names):
 
 
 def _material_scores_numpy(
-    heights, slopes, curvature, temperatures, moistures, snow_cover,
+    heights, slopes, curvature, northness, temperatures, moistures, snow_cover,
     glacier_ice, biome_ids, water_proximity, water_level, height_range,
     topsoil_depth, season, geology_profile, noise, noise_secondary,
     variation_strength,
@@ -96,12 +96,19 @@ def _material_scores_numpy(
     slope = np.clip(np.maximum(slopes, 0.0) / 70.0, 0.0, 1.0)
     convexity = np.clip(-curvature, 0.0, 1.0)
     concavity = np.clip(curvature, 0.0, 1.0)
+    # Compass aspect is clockwise from north. North-facing terrain is cooler
+    # and retains moisture; south-facing terrain receives more solar exposure.
+    exposure_moisture = np.clip(
+        moistures + np.maximum(northness, 0.0) * 0.08
+        - np.maximum(-northness, 0.0) * 0.04,
+        0.0, 1.0,
+    )
     biome = biome_ids.astype(np.int16, copy=False)
     grassland, forest = biome == 1, (biome == 2) | (biome == 5)
     wetland, desert = biome == 3, biome == 4
     alpine, tundra, volcanic, coastal = biome == 6, biome == 7, biome == 8, biome == 9
     wetness = np.clip(
-        moistures * 0.62 + concavity * 0.12
+        exposure_moisture * 0.62 + concavity * 0.12
         + np.clip(1.0 - slope, 0.0, 1.0) * 0.18,
         0.0, 1.0,
     )
@@ -117,7 +124,7 @@ def _material_scores_numpy(
     vegetation_base[coastal] = 0.30
     snow_factor, leaf_factor = _SEASON_FACTORS[season]
     vegetation = np.clip(
-        vegetation_base * (0.42 + 0.58 * moistures)
+        vegetation_base * (0.42 + 0.58 * exposure_moisture)
         * (1.0 - 0.58 * slope)
         * (1.0 - np.clip(snow_cover * snow_factor, 0.0, 1.0))
         * leaf_factor,
@@ -125,12 +132,12 @@ def _material_scores_numpy(
     )
     erosion = np.clip(
         slope * 0.42 + convexity * 0.24
-        + (1.0 - moistures) * 0.12
+        + (1.0 - exposure_moisture) * 0.12
         + (1.0 - vegetation) * 0.22,
         0.0, 1.0,
     )
     soil_capacity = np.clip(
-        0.35 + moistures * 0.27 + concavity * 0.19
+        0.35 + exposure_moisture * 0.27 + concavity * 0.19
         + vegetation * 0.24 - slope * 0.36 - erosion * 0.30,
         0.05, 1.0,
     )
@@ -138,7 +145,8 @@ def _material_scores_numpy(
     cold_snow = np.clip((0.34 - temperatures) / 0.28, 0.0, 1.0)
     snow = np.clip(
         np.maximum(snow_cover * snow_factor, cold_snow * 0.56)
-        * (0.82 + 0.18 * moistures),
+        * (0.82 + 0.18 * exposure_moisture)
+        * np.clip(1.0 + northness * 0.14, 0.78, 1.18),
         0.0, 1.0,
     )
     glacier = np.clip(glacier_ice * (0.85 + 0.15 * snow), 0.0, 1.0)
@@ -300,7 +308,12 @@ def build_surface_material_fields(
             np.asarray(curvature_index_grid, dtype=np.float32)
             if curvature_index_grid is not None else np.zeros((rows, columns), dtype=np.float32)
         )
-        for field in (heights, physical_slope, temperatures, moistures, biome_ids, snow, ice, curvature):
+        aspect = (
+            np.asarray(aspect_degrees_grid, dtype=np.float32)
+            if aspect_degrees_grid is not None else np.zeros((rows, columns), dtype=np.float32)
+        )
+        northness = np.cos(np.radians(aspect))
+        for field in (heights, physical_slope, temperatures, moistures, biome_ids, snow, ice, curvature, aspect):
             if field.shape != (rows, columns):
                 raise ValueError("Surface fields must have matching dimensions")
         if not all(np.isfinite(field).all() for field in (heights, physical_slope, temperatures, moistures, snow, ice, curvature)):
@@ -325,7 +338,7 @@ def build_surface_material_fields(
                 0.0, 1.0,
             )
         scores, vegetation, soil_depth, erosion, geology_ids = _material_scores_numpy(
-            heights, physical_slope, curvature, temperatures, moistures,
+            heights, physical_slope, curvature, northness, temperatures, moistures,
             snow, ice, biome_ids, water_proximity, water_level,
             height_range_studs, topsoil_depth_studs, season, geology_profile,
             noise, noise_secondary, variation_strength,
@@ -349,9 +362,15 @@ def build_surface_material_fields(
         total = np.maximum(best + np.maximum(second, 0.0), 1e-8)
         blend = np.clip(np.maximum(second, 0.0) / total * blend_strength, 0.0, 0.5).astype(np.float32)
         # Water is a voxel occupancy/material state, not a decorative soil
-        # blend. Keep submerged samples on the exact Water key in both routes.
+        # blend. Force submerged samples to the exact Water palette ID, even
+        # when another material candidate happens to tie its score.
         water_mask = heights <= water_level
-        second_ids[water_mask] = best_ids[water_mask]
+        water_id = id_by_name.get("Water")
+        if water_id is not None:
+            best_ids[water_mask] = water_id
+            second_ids[water_mask] = water_id
+        else:
+            second_ids[water_mask] = best_ids[water_mask]
         blend[water_mask] = 0.0
         export_ids = np.where((0.5 + 0.5 * noise) < blend, second_ids, best_ids).astype(np.int16)
         return {
@@ -383,6 +402,12 @@ def build_surface_material_fields(
                 biome = int(biome_id_grid[y][x])
                 snow_cover, glacier = _clamp(snow_cover_grid[y][x]), _clamp(glacier_ice_grid[y][x])
                 curvature = float(curvature_index_grid[y][x]) if curvature_index_grid is not None else 0.0
+                aspect = float(aspect_degrees_grid[y][x]) if aspect_degrees_grid is not None else 0.0
+                northness = math.cos(math.radians(aspect))
+                exposure_moisture = _clamp(
+                    moisture + max(northness, 0.0) * 0.08
+                    - max(-northness, 0.0) * 0.04
+                )
                 proximity = (
                     math.exp(-max(0.0, float(water_distance_grid[y][x])) / water_proximity_studs)
                     if water_distance_grid is not None else _clamp(
@@ -392,15 +417,19 @@ def build_surface_material_fields(
                 )
                 slope = _clamp(slope_degrees / 70.0)
                 convexity, concavity = _clamp(-curvature), _clamp(curvature)
-                wetness = _clamp(moisture * 0.62 + concavity * 0.12 + (1.0 - slope) * 0.18)
+                wetness = _clamp(exposure_moisture * 0.62 + concavity * 0.12 + (1.0 - slope) * 0.18)
                 volcanic, forest = biome == 8, biome in (2, 5)
                 snow_factor, leaf_factor = _SEASON_FACTORS[season]
                 base_vegetation = {1: 0.72, 2: 0.96, 3: 0.68, 4: 0.10, 5: 0.96, 6: 0.20, 7: 0.25, 8: 0.06, 9: 0.30}.get(biome, 0.58)
-                vegetation = _clamp(base_vegetation * (0.42 + 0.58 * moisture) * (1.0 - 0.58 * slope) * (1.0 - _clamp(snow_cover * snow_factor)) * leaf_factor)
-                erosion = _clamp(slope * 0.42 + convexity * 0.24 + (1.0 - moisture) * 0.12 + (1.0 - vegetation) * 0.22)
-                soil_capacity = _clamp(0.35 + moisture * 0.27 + concavity * 0.19 + vegetation * 0.24 - slope * 0.36 - erosion * 0.30, 0.05, 1.0)
+                vegetation = _clamp(base_vegetation * (0.42 + 0.58 * exposure_moisture) * (1.0 - 0.58 * slope) * (1.0 - _clamp(snow_cover * snow_factor)) * leaf_factor)
+                erosion = _clamp(slope * 0.42 + convexity * 0.24 + (1.0 - exposure_moisture) * 0.12 + (1.0 - vegetation) * 0.22)
+                soil_capacity = _clamp(0.35 + exposure_moisture * 0.27 + concavity * 0.19 + vegetation * 0.24 - slope * 0.36 - erosion * 0.30, 0.05, 1.0)
                 soil_depth = soil_capacity * topsoil_depth_studs
-                snow = _clamp(max(snow_cover * snow_factor, _clamp((0.34 - temperature) / 0.28) * 0.56) * (0.82 + 0.18 * moisture))
+                snow = _clamp(
+                    max(snow_cover * snow_factor, _clamp((0.34 - temperature) / 0.28) * 0.56)
+                    * (0.82 + 0.18 * exposure_moisture)
+                    * _clamp(1.0 + northness * 0.14, 0.78, 1.18)
+                )
                 if height <= water_level or volcanic or biome == 9:
                     snow = 0.0
                 glacier = _clamp(glacier * (0.85 + 0.15 * snow))
@@ -444,6 +473,9 @@ def build_surface_material_fields(
                 second_item = ordered[1] if len(ordered) > 1 else first
                 blend = _clamp(max(0.0, second_item[0]) / max(1e-8, first[0] + max(0.0, second_item[0])) * blend_strength, 0.0, 0.5)
                 if height <= water_level:
+                    water_id = names.index("Water") if "Water" in names else None
+                    if water_id is not None:
+                        first = (1.0, water_id)
                     second_item = first
                     blend = 0.0
                 p_row.append(first[1])

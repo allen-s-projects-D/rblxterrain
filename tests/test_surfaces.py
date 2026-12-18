@@ -18,7 +18,7 @@ def _grid(rows, columns, value):
 def _build_fields(
     heights, *, width=400.0, depth=400.0, origin_x=0.0,
     water_distance=None, season="SUMMER", geology="AUTO",
-    snow=0.15, moisture=0.62, slopes=None,
+    snow=0.15, moisture=0.62, slopes=None, aspect=0.0,
 ):
     rows, columns = len(heights), len(heights[0])
     palette = load_palette()
@@ -44,6 +44,7 @@ def _build_fields(
         slope_degrees_grid=[
             [float(value) * 90.0 for value in row] for row in slopes
         ],
+        aspect_degrees_grid=_grid(rows, columns, aspect),
         curvature_index_grid=_grid(rows, columns, 0.12),
         water_distance_grid=water_distance,
         season=season,
@@ -115,6 +116,22 @@ class SurfaceCompositionTests(unittest.TestCase):
             sum(float(value) for row in near["water_proximity"] for value in row) / 16.0,
             sum(float(value) for row in far["water_proximity"] for value in row) / 16.0,
         )
+
+    def test_slope_aspect_changes_moisture_supported_vegetation(self):
+        heights = _grid(5, 5, 0.38)
+        north_facing = _build_fields(
+            heights, aspect=0.0, snow=0.0, moisture=0.5
+        )[0]
+        south_facing = _build_fields(
+            heights, aspect=180.0, snow=0.0, moisture=0.5
+        )[0]
+        north_vegetation = sum(
+            float(value) for row in north_facing["vegetation_coverage"] for value in row
+        ) / 25.0
+        south_vegetation = sum(
+            float(value) for row in south_facing["vegetation_coverage"] for value in row
+        ) / 25.0
+        self.assertGreater(north_vegetation, south_vegetation)
 
     def test_season_changes_vegetation_and_geology_profile_is_selectable(self):
         heights = _grid(5, 5, 0.46)
