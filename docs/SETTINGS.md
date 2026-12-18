@@ -238,7 +238,8 @@ Assign optional **Authored Albedo Image**, **Authored Tangent Normal Image**, **
 | Export watertight volumetric collision | On | Builds a closed solid collision volume from the chunk heightfield and generated cave/chamber/overhang descriptors. |
 | Collision Volume Voxel Size | 16 studs | Minimum signed-distance extraction interval. The exporter adapts upward to source mesh spacing (up to 128 studs) to avoid oversampling; the effective per-chunk interval is in MeshPackage.json. |
 | Collision Volume Bottom Depth | 256 studs | Extends the collision solid below the lowest surface sample. Reduce it or increase voxel size if the signed field exceeds its 1.5-million-point per-chunk limit. |
-| Collision Fidelity | Default | Roblox MeshPart physics approximation: Box, Hull, Default, PreciseConvexDecomposition or Tunable where supported. Tunable lets Studio trade collision accuracy for memory/performance; none provides exact triangle collision. |
+| Collision Fidelity | Default | Box, Hull, Default, PreciseConvexDecomposition and Tunable. Tunable provides an adjustable precision/performance tradeoff. All options use engine-generated approximate collision rather than exact triangle collision. |
+| Tunable Collision Precision | 0.78 | Used only with Collision Fidelity = Tunable. 0 favors lower-cost coarser collision; 1 favors higher-precision collision at greater compute/memory cost. |
 | Render Fidelity | Performance | Roblox MeshPart render detail setting. Automatic adds engine-managed distance-based fidelity. |
 | Terrain Meshes Cast Shadows | On | Controls shadow casting on visible render MeshParts. Collision pieces never cast shadows. |
 
