@@ -2490,6 +2490,156 @@ local function collectEnvironmentLodParts(group)
     return parts
 end
 
+local ENVIRONMENT_COLLISION_CELL_STUDS = 48
+local ENVIRONMENT_COLLISION_MAX_CELLS_PER_PART = 256
+
+local function collectEnvironmentCollisionParts(instance)
+    local root = instance
+    if instance:IsA("Model") then
+        local lod0 = instance:FindFirstChild("RBLXTerrainLOD0")
+        if lod0 then root = lod0 end
+    end
+    local parts = {}
+    if root:IsA("BasePart") and root:GetAttribute("RBLXTerrainCollisionIgnore") ~= true then
+        table.insert(parts, root)
+    end
+    for _, descendant in ipairs(root:GetDescendants()) do
+        if descendant:IsA("BasePart") and descendant:GetAttribute("RBLXTerrainCollisionIgnore") ~= true then
+            table.insert(parts, descendant)
+        end
+    end
+    return parts
+end
+
+local function environmentPartOBB(part)
+    local frame = part.CFrame
+    local half = part.Size * 0.5
+    local axes = {frame.RightVector, frame.UpVector, frame.LookVector}
+    local extent = Vector3.new(
+        math.abs(axes[1].X) * half.X + math.abs(axes[2].X) * half.Y + math.abs(axes[3].X) * half.Z,
+        math.abs(axes[1].Y) * half.X + math.abs(axes[2].Y) * half.Y + math.abs(axes[3].Y) * half.Z,
+        math.abs(axes[1].Z) * half.X + math.abs(axes[2].Z) * half.Y + math.abs(axes[3].Z) * half.Z
+    )
+    return {
+        part = part,
+        center = frame.Position,
+        axes = axes,
+        half = half,
+        minimum = frame.Position - extent,
+        maximum = frame.Position + extent,
+    }
+end
+
+local function obbIntersectsEnvironment(left, right, margin)
+    local delta = right.center - left.center
+    local function separates(axis)
+        local magnitude = axis.Magnitude
+        if magnitude < 1e-6 then return false end
+        local unit = axis / magnitude
+        local leftRadius =
+            math.abs(unit:Dot(left.axes[1])) * left.half.X +
+            math.abs(unit:Dot(left.axes[2])) * left.half.Y +
+            math.abs(unit:Dot(left.axes[3])) * left.half.Z
+        local rightRadius =
+            math.abs(unit:Dot(right.axes[1])) * right.half.X +
+            math.abs(unit:Dot(right.axes[2])) * right.half.Y +
+            math.abs(unit:Dot(right.axes[3])) * right.half.Z
+        return math.abs(delta:Dot(unit)) >= leftRadius + rightRadius + margin
+    end
+    for _, axis in ipairs(left.axes) do
+        if separates(axis) then return false end
+    end
+    for _, axis in ipairs(right.axes) do
+        if separates(axis) then return false end
+    end
+    for _, leftAxis in ipairs(left.axes) do
+        for _, rightAxis in ipairs(right.axes) do
+            if separates(leftAxis:Cross(rightAxis)) then return false end
+        end
+    end
+    return true
+end
+
+local function environmentOBBCellKeys(box)
+    local cell = ENVIRONMENT_COLLISION_CELL_STUDS
+    local minX = math.floor(box.minimum.X / cell)
+    local minY = math.floor(box.minimum.Y / cell)
+    local minZ = math.floor(box.minimum.Z / cell)
+    local maxX = math.floor(box.maximum.X / cell)
+    local maxY = math.floor(box.maximum.Y / cell)
+    local maxZ = math.floor(box.maximum.Z / cell)
+    local volume = (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1)
+    if volume > ENVIRONMENT_COLLISION_MAX_CELLS_PER_PART then return nil end
+    local keys = {}
+    for x = minX, maxX do
+        for y = minY, maxY do
+            for z = minZ, maxZ do
+                table.insert(keys, tostring(x) .. ":" .. tostring(y) .. ":" .. tostring(z))
+            end
+        end
+    end
+    return keys
+end
+
+local function environmentCollisionOverlaps(candidateBoxes, buckets, largeBoxes, allBoxes, margin)
+    local seen = {}
+    for _, candidate in ipairs(candidateBoxes) do
+        local keys = environmentOBBCellKeys(candidate)
+        local possible = {}
+        if keys then
+            for _, box in ipairs(largeBoxes) do
+                if not seen[box] then
+                    seen[box] = true
+                    table.insert(possible, box)
+                end
+            end
+            for _, key in ipairs(keys) do
+                for _, box in ipairs(buckets[key] or {}) do
+                    if not seen[box] then
+                        seen[box] = true
+                        table.insert(possible, box)
+                    end
+                end
+            end
+        else
+            possible = allBoxes
+        end
+        for _, other in ipairs(possible) do
+            if obbIntersectsEnvironment(candidate, other, margin) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function insertEnvironmentCollisionBoxes(boxes, buckets, largeBoxes, allBoxes)
+    for _, box in ipairs(boxes) do
+        table.insert(allBoxes, box)
+        local keys = environmentOBBCellKeys(box)
+        if not keys then
+            table.insert(largeBoxes, box)
+        else
+            for _, key in ipairs(keys) do
+                local bucket = buckets[key]
+                if not bucket then
+                    bucket = {}
+                    buckets[key] = bucket
+                end
+                table.insert(bucket, box)
+            end
+        end
+    end
+end
+
+local function buildEnvironmentCollisionBoxes(instance)
+    local boxes = {}
+    for _, part in ipairs(collectEnvironmentCollisionParts(instance)) do
+        table.insert(boxes, environmentPartOBB(part))
+    end
+    return boxes
+end
+
 getCustomEnvironmentLodGroups = function(template)
     if not template:IsA("Model") then return false end
     local names = {"RBLXTerrainLOD0", "RBLXTerrainLOD1", "RBLXTerrainLOD2"}
@@ -2692,6 +2842,13 @@ local function placeEnvironmentInstances(data)
     local spatialSectorSize = 256
     local spatialSectors = {}
     local spatialSectorCount = 0
+    local collisionConfig = manifest.generation.collision or {}
+    local useThreeDimensionalCollision = collisionConfig.enabled == true
+    local collisionMargin = tonumber(collisionConfig.margin_studs) or 1
+    local collisionBuckets = {}
+    local largeCollisionBoxes = {}
+    local acceptedCollisionBoxes = {}
+    local rejectedByThreeDimensionalCollision = 0
     for index, placement in ipairs(manifest.instances) do
         if cancelRequested then
             importCancelled = true
@@ -2757,6 +2914,18 @@ local function placeEnvironmentInstances(data)
             end)
         end
         clone:PivotTo(target)
+        local candidateCollisionBoxes = {}
+        if useThreeDimensionalCollision then
+            candidateCollisionBoxes = buildEnvironmentCollisionBoxes(clone)
+            if environmentCollisionOverlaps(
+                candidateCollisionBoxes, collisionBuckets, largeCollisionBoxes,
+                acceptedCollisionBoxes, collisionMargin
+            ) then
+                clone:Destroy()
+                rejectedByThreeDimensionalCollision += 1
+                continue
+            end
+        end
         clone:SetAttribute("RBLXTerrainGenerated", true)
         clone:SetAttribute("RBLXTerrainAssetKey", placement.asset_key)
         clone:SetAttribute("RBLXTerrainCategory", placement.category)
@@ -2849,6 +3018,12 @@ local function placeEnvironmentInstances(data)
             spatialSectorCount += 1
         end
         clone.Parent = sector
+        if useThreeDimensionalCollision then
+            insertEnvironmentCollisionBoxes(
+                candidateCollisionBoxes, collisionBuckets, largeCollisionBoxes,
+                acceptedCollisionBoxes
+            )
+        end
         if clone:GetAttribute("RBLXTerrainRuntimeEcology") == true then
             CollectionService:AddTag(clone, "RBLXTerrainLiveEcology")
         end
@@ -2865,10 +3040,11 @@ local function placeEnvironmentInstances(data)
     if not importCancelled then
         local counts = manifest.generation.counts or {}
         setStatus(string.format(
-            "Placed %d ecosystem instances in %d stream sectors for %s (%d trees, %d rocks, %d ground plants, %d riparian plants, %d debris pieces, %d ice features).",
+            "Placed %d ecosystem instances in %d stream sectors for %s (%d trees, %d rocks, %d ground plants, %d riparian plants, %d debris pieces, %d ice features); %d rejected by 3D model bounds.",
             placed, spatialSectorCount, tileName,
             counts.tree or 0, counts.rock or 0, counts.vegetation or 0,
-            counts.riverbank or 0, counts.debris or 0, counts.ice or 0
+            counts.riverbank or 0, counts.debris or 0, counts.ice or 0,
+            rejectedByThreeDimensionalCollision
         ))
     end
 end
