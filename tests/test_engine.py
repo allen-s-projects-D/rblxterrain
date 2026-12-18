@@ -61,6 +61,9 @@ class TerrainEngineTests(unittest.TestCase):
             update.get("stage") == "base" and 0.0 <= update.get("progress", -1) <= 1.0
             for update in updates
         ))
+        self.assertGreaterEqual(len(updates), 1)
+        progress = [update["progress"] for update in updates]
+        self.assertEqual(progress, sorted(progress))
 
     def test_hydraulic_erosion_iterator_matches_compatibility_wrapper(self):
         base = [[float(20 - x - y) for x in range(17)] for y in range(17)]
