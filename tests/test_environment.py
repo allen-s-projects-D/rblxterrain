@@ -582,12 +582,12 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         dry_manifest = scatter(
             height, slope, biome, 64, 64, 0, 0, 192, 192,
             water_proximity_grid=dry,
-            sample_width_studs=224.0, sample_depth_studs=224.0, **settings
+            **settings
         )
         wet_manifest = scatter(
             height, slope, biome, 64, 64, 0, 0, 192, 192,
             water_proximity_grid=wet,
-            sample_width_studs=224.0, sample_depth_studs=224.0, **settings
+            **settings
         )
         self.assertEqual(dry_manifest["generation"]["counts"]["riverbank"], 0)
         self.assertGreater(wet_manifest["generation"]["counts"]["riverbank"], 0)
@@ -613,12 +613,12 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         no_ice = scatter(
             height, slope, biome, 64, 64, 0, 0, 192, 192,
             snow_cover_grid=absent, glacier_ice_grid=absent,
-            sample_width_studs=224.0, sample_depth_studs=224.0, **settings
+            **settings
         )
         ice = scatter(
             height, slope, biome, 64, 64, 0, 0, 192, 192,
             snow_cover_grid=present, glacier_ice_grid=present,
-            sample_width_studs=224.0, sample_depth_studs=224.0, **settings
+            **settings
         )
         self.assertEqual(no_ice["generation"]["counts"]["ice"], 0)
         self.assertGreater(ice["generation"]["counts"]["ice"], 0)
