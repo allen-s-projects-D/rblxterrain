@@ -744,6 +744,72 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     mesh_metalness_overlay_opacity: FloatProperty(
         name="Metalness Overlay Opacity", default=1.0, min=0.0, max=1.0,
     )
+    mesh_normal_overlay2_image: PointerProperty(
+        name="Normal Overlay 2 Image", type=bpy.types.Image,
+        description="Optional additional normal map layer 2",
+    )
+    mesh_normal_overlay2_mask: PointerProperty(
+        name="Normal Overlay 2 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for normal overlay 2",
+    )
+    mesh_normal_overlay2_opacity: FloatProperty(
+        name="Normal Overlay 2 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_normal_overlay3_image: PointerProperty(
+        name="Normal Overlay 3 Image", type=bpy.types.Image,
+        description="Optional additional normal map layer 3",
+    )
+    mesh_normal_overlay3_mask: PointerProperty(
+        name="Normal Overlay 3 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for normal overlay 3",
+    )
+    mesh_normal_overlay3_opacity: FloatProperty(
+        name="Normal Overlay 3 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_roughness_overlay2_image: PointerProperty(
+        name="Roughness Overlay 2 Image", type=bpy.types.Image,
+        description="Optional additional roughness map layer 2",
+    )
+    mesh_roughness_overlay2_mask: PointerProperty(
+        name="Roughness Overlay 2 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for roughness overlay 2",
+    )
+    mesh_roughness_overlay2_opacity: FloatProperty(
+        name="Roughness Overlay 2 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_roughness_overlay3_image: PointerProperty(
+        name="Roughness Overlay 3 Image", type=bpy.types.Image,
+        description="Optional additional roughness map layer 3",
+    )
+    mesh_roughness_overlay3_mask: PointerProperty(
+        name="Roughness Overlay 3 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for roughness overlay 3",
+    )
+    mesh_roughness_overlay3_opacity: FloatProperty(
+        name="Roughness Overlay 3 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_metalness_overlay2_image: PointerProperty(
+        name="Metalness Overlay 2 Image", type=bpy.types.Image,
+        description="Optional additional metalness map layer 2",
+    )
+    mesh_metalness_overlay2_mask: PointerProperty(
+        name="Metalness Overlay 2 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for metalness overlay 2",
+    )
+    mesh_metalness_overlay2_opacity: FloatProperty(
+        name="Metalness Overlay 2 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_metalness_overlay3_image: PointerProperty(
+        name="Metalness Overlay 3 Image", type=bpy.types.Image,
+        description="Optional additional metalness map layer 3",
+    )
+    mesh_metalness_overlay3_mask: PointerProperty(
+        name="Metalness Overlay 3 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for metalness overlay 3",
+    )
+    mesh_metalness_overlay3_opacity: FloatProperty(
+        name="Metalness Overlay 3 Opacity", default=1.0, min=0.0, max=1.0,
+    )
     mesh_normal_image: PointerProperty(
         name="Authored Tangent Normal Image", type=bpy.types.Image,
         description="Optional tangent-space normal image in Roblox OpenGL convention; set its color space to Non-Color",
@@ -4516,17 +4582,20 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     color_space="DATA", channel_mode="GRAY",
                 )
             for map_name in ("normal", "roughness", "metalness"):
-                overlay = getattr(s, "mesh_%s_overlay_image" % map_name)
-                mask = getattr(s, "mesh_%s_overlay_mask" % map_name)
                 channel_mode = "RGB" if map_name == "normal" else "GRAY"
-                authored_image_pixels[map_name + "_overlay"] = _read_blender_image_pixels(
-                    overlay, "Authored %s overlay" % map_name,
-                    color_space="DATA", channel_mode=channel_mode,
-                )
-                authored_image_pixels[map_name + "_overlay_mask"] = _read_blender_image_pixels(
-                    mask, "Authored %s overlay mask" % map_name,
-                    color_space="DATA", channel_mode="GRAY",
-                )
+                for overlay_index in range(1, 4):
+                    suffix = "" if overlay_index == 1 else str(overlay_index)
+                    overlay = getattr(s, "mesh_%s_overlay%s_image" % (map_name, suffix))
+                    mask = getattr(s, "mesh_%s_overlay%s_mask" % (map_name, suffix))
+                    key = map_name + "_overlay" + suffix
+                    authored_image_pixels[key] = _read_blender_image_pixels(
+                        overlay, "Authored %s overlay %d" % (map_name, overlay_index),
+                        color_space="DATA", channel_mode=channel_mode,
+                    )
+                    authored_image_pixels[key + "_mask"] = _read_blender_image_pixels(
+                        mask, "Authored %s overlay %d mask" % (map_name, overlay_index),
+                        color_space="DATA", channel_mode="GRAY",
+                    )
             udim_layout = _shared_udim_layout(authored_image_pixels.values())
             if udim_layout is not None:
                 mismatched_images = [
@@ -4787,32 +4856,37 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                             udim_layout["columns"], udim_layout["rows"], cell_size,
                         )
 
-                    overlay_image = authored_image_pixels[map_name + "_overlay"]
-                    overlay_mask = authored_image_pixels[map_name + "_overlay_mask"]
-                    overlay_opacity = float(getattr(s, "mesh_%s_overlay_opacity" % map_name))
-                    if overlay_mask is not None and overlay_image is None:
-                        raise ValueError(
-                            "Authored %s overlay mask is set but no overlay image is assigned"
-                            % map_name
+                    for overlay_index in range(1, 4):
+                        suffix = "" if overlay_index == 1 else str(overlay_index)
+                        overlay_key = map_name + "_overlay" + suffix
+                        overlay_image = authored_image_pixels[overlay_key]
+                        overlay_mask = authored_image_pixels[overlay_key + "_mask"]
+                        overlay_opacity = float(
+                            getattr(s, "mesh_%s_overlay%s_opacity" % (map_name, suffix))
                         )
-                    if overlay_image is not None:
-                        overlay_payload = _encode_blender_image_source(
-                            overlay_image, (texture_width, texture_height),
-                            "DATA", channel_mode,
-                        )
-                        mask_payload = (
-                            _encode_blender_image_source(
-                                overlay_mask, (texture_width, texture_height),
-                                "DATA", "GRAY",
+                        if overlay_mask is not None and overlay_image is None:
+                            raise ValueError(
+                                "Authored %s overlay %d mask is set but no overlay image is assigned"
+                                % (map_name, overlay_index)
                             )
-                            if overlay_mask is not None else None
-                        )
-                        composed_map = blend_pbr_rgba8_layers(
-                            composed_map, overlay_payload,
-                            texture_width, texture_height,
-                            mode=blend_mode, mask_rgba=mask_payload,
-                            opacity=overlay_opacity,
-                        )
+                        if overlay_image is not None:
+                            overlay_payload = _encode_blender_image_source(
+                                overlay_image, (texture_width, texture_height),
+                                "DATA", channel_mode,
+                            )
+                            mask_payload = (
+                                _encode_blender_image_source(
+                                    overlay_mask, (texture_width, texture_height),
+                                    "DATA", "GRAY",
+                                )
+                                if overlay_mask is not None else None
+                            )
+                            composed_map = blend_pbr_rgba8_layers(
+                                composed_map, overlay_payload,
+                                texture_width, texture_height,
+                                mode=blend_mode, mask_rgba=mask_payload,
+                                opacity=overlay_opacity,
+                            )
 
                     map_filename = "%s_Chunk_%04d_%s.rgba" % (
                         safe_prefix, index, map_name.title()
