@@ -41,6 +41,37 @@ try:
     )
     assert registered_asset_library
 
+    # Exercise the NumPy DEM path with NaN-marked NoData samples. Blender
+    # bundles NumPy, while the pure suite also verifies the scalar fallback.
+    import numpy as np
+    from rblx_terrain_studio.rblxterrain.reference import (
+        downsample_reference_grid,
+        sample_reference_to_target,
+    )
+    nodata_values = np.asarray([
+        [0.0, 0.25, 0.5, 0.75],
+        [0.1, float("nan"), 0.6, 0.8],
+        [0.2, 0.4, 0.7, 0.9],
+        [0.3, 0.5, 0.8, 1.0],
+    ], dtype=np.float64)
+    nodata_mask = np.ones((4, 4), dtype=np.float64)
+    nodata_mask[1, 1] = 0.0
+    reduced_dem, reduced_mask = downsample_reference_grid(
+        nodata_values, nodata_mask, max_dimension=3
+    )
+    assert np.isfinite(reduced_dem).all()
+    assert np.isfinite(reduced_mask).all()
+    sampled_dem, sample_coverage = sample_reference_to_target(
+        nodata_values, nodata_mask,
+        source_origin_x=0.0, source_origin_z=0.0,
+        source_width_studs=30.0, source_depth_studs=30.0,
+        target_rows=4, target_columns=4,
+        target_origin_x=0.0, target_origin_z=0.0,
+        target_width_studs=30.0, target_depth_studs=30.0,
+    )
+    assert np.isfinite(sampled_dem).all()
+    assert float(sample_coverage[1, 1]) == 0.0
+
     # A .blend asset-browser proxy retains its JSON preset identity when appended.
     alpine_asset_file = Path(asset_library_path) / "rblx_preset_builtin_biome_alpine.blend"
     assert alpine_asset_file.is_file()

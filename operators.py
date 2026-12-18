@@ -516,6 +516,14 @@ def _config(s):
             float(s.reference_image.get("rblxterrain_reference_depth_studs", 0.0))
             if s.reference_image is not None else 0.0
         ),
+        reference_min_elevation_studs=(
+            float(s.reference_image.get("rblxterrain_reference_min_elevation", 0.0))
+            if s.reference_image is not None else 0.0
+        ),
+        reference_max_elevation_studs=(
+            float(s.reference_image.get("rblxterrain_reference_max_elevation", 0.0))
+            if s.reference_image is not None else 0.0
+        ),
         reference_blend_strength=(
             s.reference_blend_strength if s.reference_image is not None else 0.0
         ),
@@ -567,7 +575,7 @@ def _blend_imported_reference(base_grid, settings, cfg):
     values, mask = _reference_image_fields(image)
     rows = len(base_grid)
     columns = len(base_grid[0]) if rows else 0
-    reference, coverage = sample_reference_to_target(
+    normalized_dem, coverage = sample_reference_to_target(
         values, mask,
         source_origin_x=source_origin_x,
         source_origin_z=source_origin_z,
@@ -579,9 +587,43 @@ def _blend_imported_reference(base_grid, settings, cfg):
         target_origin_z=cfg.origin_y,
         target_width_studs=cfg.width,
         target_depth_studs=cfg.depth,
-        height_scale=float(settings.reference_height_scale),
-        offset_normalized=float(settings.reference_elevation_offset_studs) / max(1e-9, float(cfg.height)),
     )
+    minimum_elevation = float(cfg.reference_min_elevation_studs)
+    maximum_elevation = float(cfg.reference_max_elevation_studs)
+    height_scale = float(settings.reference_height_scale)
+    elevation_offset = float(settings.reference_elevation_offset_studs)
+    sea_level = float(settings.sea_level_y)
+    vertical_range = float(cfg.height)
+    source_range = maximum_elevation - minimum_elevation
+    if not all(math.isfinite(value) for value in (
+        minimum_elevation, maximum_elevation, height_scale,
+        elevation_offset, sea_level, vertical_range, source_range,
+    )):
+        raise ValueError("Reference DEM elevation metadata contains non-finite values")
+    if source_range < 0.0 or height_scale <= 0.0 or vertical_range <= 0.0:
+        raise ValueError("Reference DEM elevation range, relief scale and world height must be valid")
+    midpoint = (minimum_elevation + maximum_elevation) * 0.5
+    try:
+        import numpy as np
+        normalized_dem = np.asarray(normalized_dem, dtype=np.float64)
+        reference = (
+            midpoint
+            + (normalized_dem - 0.5) * source_range * height_scale
+            + elevation_offset
+            - sea_level
+        ) / vertical_range
+    except ImportError:
+        reference = [
+            [
+                (
+                    midpoint
+                    + (float(value) - 0.5) * source_range * height_scale
+                    + elevation_offset - sea_level
+                ) / vertical_range
+                for value in row
+            ]
+            for row in normalized_dem
+        ]
     return blend_reference_heightfield(base_grid, reference, coverage, strength)
 
 

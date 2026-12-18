@@ -226,8 +226,8 @@ The current direct reference formats are SRTM HGT and ESRI ASCII Grid. The impor
 
 1. Set the target world width/depth, world center and vertical range.
 2. Use **Reference Elevation → Import Reference DEM** to load an SRTM `.hgt` or ESRI ASCII Grid `.asc` source.
-3. Set the DEM world center and horizontal/vertical unit conversion. For metre-based data, the default conversion is approximately 3.571 studs per metre.
-4. Set **Reference Blend**, **Reference Relief Scale** and **Reference Elevation Offset**. A blend of 1.0 fully follows valid DEM samples; lower values retain more of the generated base landmass.
+3. Set the DEM world center and horizontal/vertical unit conversion. For metre-based data, the default conversion is approximately 3.571 studs per metre. Converted source altitudes are retained in studs relative to Sea Level Y.
+4. Set **Reference Blend**, **Reference Relief Scale** and **Reference Elevation Offset**. A blend of 1.0 fully follows valid DEM samples; lower values retain more of the generated base landmass. Relief Scale compresses or expands the physical DEM range around its midpoint; Offset moves the full DEM vertically. Set the world's vertical range to accommodate the imported elevations.
 5. Keep subsequent mountain, regional, hydraulic, river and thermal layers enabled to add or refine forms above the reference geography.
 6. Generate the terrain and inspect slope, aspect, curvature, snow and material attributes before final sculpt and Roblox export.
 

@@ -98,10 +98,6 @@ def downsample_reference_grid(values, valid_mask=None, max_dimension=2048):
     if limit < 3:
         raise ValueError("Reference image maximum dimension must be at least 3")
     if max(rows, columns) <= limit:
-        copied_values = [
-            [float(value) for value in row]
-            for row in values
-        ]
         copied_mask = (
             [[1.0] * columns for _ in range(rows)]
             if valid_mask is None else [
@@ -109,6 +105,13 @@ def downsample_reference_grid(values, valid_mask=None, max_dimension=2048):
                 for row in valid_mask
             ]
         )
+        copied_values = [
+            [
+                float(values[y][x]) if copied_mask[y][x] > 0.0 else 0.0
+                for x in range(columns)
+            ]
+            for y in range(rows)
+        ]
         return copied_values, copied_mask
     scale = (max(rows, columns) - 1.0) / (limit - 1.0)
     out_rows = max(3, int(math.ceil((rows - 1) / scale)) + 1)
@@ -120,6 +123,7 @@ def downsample_reference_grid(values, valid_mask=None, max_dimension=2048):
             np.ones((rows, columns), dtype=np.float64)
             if valid_mask is None else np.asarray(valid_mask, dtype=np.float64)
         )
+        source = np.where(mask > 0.0, source, 0.0)
         x = np.linspace(0.0, columns - 1.0, out_columns, dtype=np.float64)
         y = np.linspace(0.0, rows - 1.0, out_rows, dtype=np.float64)
         xx, yy = np.meshgrid(x, y)
@@ -407,6 +411,7 @@ def sample_reference_to_target(
         y1 = np.minimum(src_rows - 1, y0 + 1)
         tx = np.clip(px - x0, 0.0, 1.0)
         ty = np.clip(py - y0, 0.0, 1.0)
+        safe_source = np.where(mask > 0.0, source, 0.0)
         weighted = np.zeros((rows, columns), dtype=np.float64)
         coverage = np.zeros((rows, columns), dtype=np.float64)
         for ix, iy, weight in (
@@ -416,7 +421,7 @@ def sample_reference_to_target(
             (x1, y1, tx * ty),
         ):
             contribution = weight * mask[iy, ix] * inside
-            weighted += source[iy, ix] * contribution
+            weighted += safe_source[iy, ix] * contribution
             coverage += contribution
         sampled = np.divide(
             weighted, coverage, out=np.zeros_like(weighted), where=coverage > 1e-12

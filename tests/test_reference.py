@@ -106,6 +106,41 @@ class ReferenceGridImportTests(unittest.TestCase):
         self.assertAlmostEqual(result[1][0], 0.2)
         self.assertAlmostEqual(result[1][1], 0.5)
 
+
+    def test_nan_nodata_samples_are_ignored_during_resampling(self):
+        values = [
+            [0.0, 0.25, 0.5, 0.75],
+            [0.1, float("nan"), 0.6, 0.8],
+            [0.2, 0.4, 0.7, 0.9],
+            [0.3, 0.5, 0.8, 1.0],
+        ]
+        mask = [[1.0] * 4 for _ in range(4)]
+        mask[1][1] = 0.0
+        downsampled, downsampled_mask = downsample_reference_grid(
+            values, mask, max_dimension=3
+        )
+        self.assertTrue(all(
+            __import__("math").isfinite(float(value))
+            for row in downsampled for value in row
+        ))
+        self.assertTrue(all(
+            0.0 <= float(value) <= 1.0
+            for row in downsampled_mask for value in row
+        ))
+        sampled, coverage = sample_reference_to_target(
+            values, mask,
+            source_origin_x=0.0, source_origin_z=0.0,
+            source_width_studs=30.0, source_depth_studs=30.0,
+            target_rows=4, target_columns=4,
+            target_origin_x=0.0, target_origin_z=0.0,
+            target_width_studs=30.0, target_depth_studs=30.0,
+        )
+        self.assertEqual(float(coverage[1][1]), 0.0)
+        self.assertTrue(all(
+            __import__("math").isfinite(float(value))
+            for row in sampled for value in row
+        ))
+
     def test_invalid_source_data_and_scale_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "bad.hgt")

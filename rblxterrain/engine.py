@@ -50,6 +50,8 @@ class TerrainConfig:
     reference_origin_z_studs: float = 0.0
     reference_width_studs: float = 0.0
     reference_depth_studs: float = 0.0
+    reference_min_elevation_studs: float = 0.0
+    reference_max_elevation_studs: float = 0.0
     reference_blend_strength: float = 0.0
     reference_height_scale: float = 1.0
     reference_elevation_offset_studs: float = 0.0
