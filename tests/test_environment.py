@@ -580,12 +580,12 @@ class EnvironmentalGenerationTests(unittest.TestCase):
             fire_return_interval_years=0,
         )
         dry_manifest = scatter(
-            height, slope, biome, 64, 64, 0, 0, 192, 192,
+            height, slope, biome, 64, 64, 0, 0, 224, 224,
             water_proximity_grid=dry,
             **settings
         )
         wet_manifest = scatter(
-            height, slope, biome, 64, 64, 0, 0, 192, 192,
+            height, slope, biome, 64, 64, 0, 0, 224, 224,
             water_proximity_grid=wet,
             **settings
         )
@@ -611,12 +611,12 @@ class EnvironmentalGenerationTests(unittest.TestCase):
             collision_enabled=False, ecology_enabled=False,
         )
         no_ice = scatter(
-            height, slope, biome, 64, 64, 0, 0, 192, 192,
+            height, slope, biome, 64, 64, 0, 0, 224, 224,
             snow_cover_grid=absent, glacier_ice_grid=absent,
             **settings
         )
         ice = scatter(
-            height, slope, biome, 64, 64, 0, 0, 192, 192,
+            height, slope, biome, 64, 64, 0, 0, 224, 224,
             snow_cover_grid=present, glacier_ice_grid=present,
             **settings
         )
