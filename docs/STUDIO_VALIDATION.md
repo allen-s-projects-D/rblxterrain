@@ -153,3 +153,12 @@ Test on the lowest target device class and record chunk count, active render Mes
 5. Paint a small manual patch, regenerate, and export native Terrain. Confirm that the painted patch is retained while untouched vertices continue to use the automatic surface field.
 6. Open the native package in Studio and verify that every colormap value exactly matches the palette snapshot. Expanded Terrain must be enabled before using custom slots or MaterialVariants.
 7. Test custom-mesh publishing in a published test experience with Mesh and Image API access enabled for the publishing owner. Verify asset ownership/permissions and SurfaceAppearance registration; local unit tests cannot validate Roblox-side permissions or publication.
+
+## Mesh and image publishing permissions
+
+1. In Studio, enable **File > Studio Settings > Advanced > Allow Local Plugins To Create Assets** for a locally installed RBLX Terrain plugin. For a Creator Store installation, use **Plugins > Manage Plugins** and grant its Asset Creation permission when Studio prompts.
+2. Export and load a small mesh package. Publish its assets to a test user creator. Verify that the new Mesh/Image asset Content URIs resolve to IDs, and that the registry records each ID and version beneath ReplicatedStorage/RBLXTerrainMeshAssets.
+3. Publish again using the same registry. Verify that existing Mesh and Image IDs receive new versions and the registry retains the same IDs while advancing LastPublishedVersion. Existing Mesh/Image updates currently use CreateAssetVersionAsync; new assets use CreatePlatformContentAsync.
+4. Repeat with a test group creator. Supply the group ID and verify that the logged-in account has a group role that can create/edit assets. A permission denial must identify the creator/ownership issue and must not replace an unmarked registry entry.
+5. Turn off local-plugin asset creation permission and verify that publishing fails without claiming success. Re-enable it and retry. For Creator Store plugins, verify the first permission prompt is handled by allowing access and clicking Publish/update again.
+6. In a published test experience, separately enable **Allow Mesh / Image APIs** in Experience Settings > Security (or **Enable Mesh / Image APIs** in Creator Dashboard > Configure > Settings). Verify runtime EditableMesh/EditableImage creation with assets owned by or shared with the experience owner. Plugin asset-upload permission alone must not be treated as satisfying this runtime requirement.
