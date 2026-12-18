@@ -1996,17 +1996,19 @@ local TAG = "RBLXTerrainEnvironmentLODGroup"
 local states = {}
 
 local function setGroupPhysics(group, enabled)
-    if not group then return end
+    if not group or enabled then return end
+    -- Preserve every authored LOD0 BasePart flag. Only inactive tiers are
+    -- forced non-collidable/non-touchable/non-queryable.
     if group:IsA("BasePart") then
-        group.CanCollide = enabled
-        group.CanTouch = enabled
-        group.CanQuery = enabled
+        group.CanCollide = false
+        group.CanTouch = false
+        group.CanQuery = false
     end
     for _, descendant in ipairs(group:GetDescendants()) do
         if descendant:IsA("BasePart") then
-            descendant.CanCollide = enabled
-            descendant.CanTouch = enabled
-            descendant.CanQuery = enabled
+            descendant.CanCollide = false
+            descendant.CanTouch = false
+            descendant.CanQuery = false
         end
     end
 end
