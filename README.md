@@ -159,8 +159,8 @@ The default Roblox export tile ceiling is 8,192 studs. The exporter balances til
 3. Use **Export Roblox Terrain Package**.
 4. Import large heightmap/colormap tiles through **Terrain Editor → Create → Import**. Follow each tile's `Studio.txt` values exactly.
 5. Import the 64×64 L fixture before the production world to verify axes in your Studio environment. Use `docs/STUDIO_VALIDATION.md` for the acceptance checklist.
-6. Use the Studio companion whenever the export requires depth-based strata, water, cave networks, chambers or overhangs. Select the six terrain handoff files from the same tile folder. The companion processes large tiles in bounded voxel-write blocks; the native importer remains a surface-only alternative.
-7. For environmental placement, use Generate procedural environment assets in the Studio companion or supply custom Models/BaseParts using the keys in the package's EnvironmentAssets.json. Custom LOD templates can provide RBLXTerrainLOD0/1/2 groups. Select the same six terrain files plus that tile's Instances.json, then click Place environment instances. Enable Workspace instance streaming for native Model SLIM fallback. See docs/ENVIRONMENT.md.
+6. For a complete world import, click **Export Complete Roblox World Package**, run **Validate Existing Export Package**, then use the Studio companion's **Import complete world from StudioHandoff.json** action. Select the root handoff and every studio_import_files dependency in one multi-file picker operation. The plugin preflights the full tile grid, seam report, terrain payloads, environment templates and optional hydrology/MeshPart packages, then imports the world in one undoable transaction.
+7. Supply authored environment Models/BaseParts under **ServerStorage/RBLXTerrainAssets** using the keys in EnvironmentAssets.json, or generate parametric reference templates in the plugin. The complete-world import places environment instances automatically; optional custom LOD templates can provide RBLXTerrainLOD0/1/2 groups. See docs/ENVIRONMENT.md and docs/ROBLOX_EXPORT.md.
 
 ## Mesh chunk workflow
 
@@ -183,7 +183,7 @@ rojo build default.project.json --plugin RBLXTerrainStudio.rbxm
 
 GitHub Actions also compiles the Luau source and builds the plugin model with pinned Luau and Rojo releases. This validates source syntax and package structure; it does not simulate the Roblox Studio runtime or replace the manual acceptance checklist.
 
-See its README for import steps and the direct voxel import limit.
+See its README for single-tile compatibility, complete-world manifest import, replacement safety and large-world scan preflight.
 
 ## Automated releases
 

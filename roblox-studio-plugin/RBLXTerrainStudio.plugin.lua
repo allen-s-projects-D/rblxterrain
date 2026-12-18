@@ -22,6 +22,9 @@ local MAX_VOXEL_CAVE_CHAMBERS = 64
 local MAX_VOXEL_OVERHANGS = 48
 local MAX_MESH_PACKAGE_BYTES = 128 * 1024 * 1024
 local MAX_MESH_PACKAGE_TEXTURE_BYTES = 64 * 1024 * 1024
+local MAX_TERRAIN_VOXELS_PER_CALL = 4194304
+local MAX_TERRAIN_VOXELS_PER_WRITE = 1000000
+local MAX_TERRAIN_PREFLIGHT_VOXELS = 4194304
 
 local toolbar = plugin:CreateToolbar("RBLX Terrain")
 local toggleButton = toolbar:CreateButton(
@@ -164,6 +167,7 @@ local meshAssetHelpLabel = makeLabel(
     21
 )
 local statusLabel = makeLabel("No tile loaded.", 64, 22)
+local worldHandoffButton = makeButton("Import complete world from StudioHandoff.json", 23)
 
 local imported = nil
 local importedMesh = nil
@@ -178,12 +182,22 @@ local function setStatus(message)
     statusLabel.Text = message
 end
 
-local function fileContentsByName(files)
+local function fileContentsByName(files, fileAliases)
     local result = {}
     for _, file in ipairs(files) do
         if file:IsA("File") then
+            if result[file.Name] ~= nil then
+                error("Duplicate selected file name: " .. file.Name)
+            end
             result[file.Name] = file:GetBinaryContents()
         end
+    end
+    for logicalName, selectedName in pairs(fileAliases or {}) do
+        local contents = result[selectedName]
+        if contents == nil then
+            error("Studio handoff dependency is missing: " .. tostring(selectedName))
+        end
+        result[logicalName] = contents
     end
     return result
 end
@@ -262,7 +276,7 @@ local function meshBinaryInfo(bytes, label)
     }
 end
 
-local function prepareMeshPackage(files)
+local function prepareMeshPackage(files, fileAliases)
     local byName = {}
     local totalPackageBytes = 0
     local totalTextureBytes = 0
@@ -284,6 +298,13 @@ local function prepareMeshPackage(files)
             end
             byName[file.Name] = contents
         end
+    end
+    for logicalName, selectedName in pairs(fileAliases or {}) do
+        local contents = byName[selectedName]
+        if contents == nil then
+            error("Studio handoff mesh dependency is missing: " .. tostring(selectedName))
+        end
+        byName[logicalName] = contents
     end
     local manifest = decodeJson(byName["MeshPackage.json"], "MeshPackage.json")
     if type(manifest) ~= "table" or
@@ -567,8 +588,8 @@ local function buildPalette(paletteData)
     return byColor, byName
 end
 
-local function prepareFiles(files)
-    local byName = fileContentsByName(files)
+local function prepareFiles(files, fileAliases)
+    local byName = fileContentsByName(files, fileAliases)
     local heightBytes = byName["Height.raw16"]
     local colorBytes = byName["Colormap.raw24"]
     local metadataBytes = byName["Height.json"]
@@ -1289,6 +1310,295 @@ local function validateVoxelReadback(data, minHeight, maxHeight, minX, minZ, yMi
     return verified, #samples
 end
 
+
+local function nativeTerrainBounds(data, foundationDepth)
+    local meta = data.metadata
+    local widthStuds = tonumber(meta.width_studs)
+    local depthStuds = tonumber(meta.depth_studs)
+    local originX = tonumber(meta.tile_origin_x_studs)
+    local originZ = tonumber(meta.tile_origin_z_studs)
+    local minHeight = tonumber(meta.heightmap_minimum_y_studs)
+    local maxHeight = tonumber(meta.heightmap_maximum_y_studs)
+    if not widthStuds or not depthStuds or not originX or not originZ or
+        not minHeight or not maxHeight or not meshIsFinite(foundationDepth) then
+        error("Height.json is missing valid native Terrain target bounds")
+    end
+    local minX = originX - widthStuds * 0.5
+    local maxX = originX + widthStuds * 0.5
+    local minZ = originZ - depthStuds * 0.5
+    local maxZ = originZ + depthStuds * 0.5
+    local minY = math.floor((minHeight - foundationDepth) / 4) * 4
+    local maxY = math.ceil(maxHeight / 4) * 4
+    for _, coordinate in ipairs({minX, maxX, minZ, maxZ, minY, maxY}) do
+        if math.abs(coordinate / 4 - math.round(coordinate / 4)) > 0.001 then
+            error("Native Terrain target bounds must align to the 4-stud voxel grid")
+        end
+    end
+    local yCells = math.floor((maxY - minY) / 4 + 0.5)
+    if yCells < 1 then
+        error("Native Terrain target has an invalid vertical voxel range")
+    end
+    return {
+        minX = minX, maxX = maxX, minY = minY, maxY = maxY,
+        minZ = minZ, maxZ = maxZ,
+        yCells = yCells,
+    }
+end
+
+local function nativeTerrainRegistry()
+    local registry = workspace:FindFirstChild("RBLX_Terrain_ImportRegistry")
+    if registry and (
+        not registry:IsA("Folder")
+        or registry:GetAttribute("RBLXTerrainGenerated") ~= true
+    ) then
+        error("Workspace.RBLX_Terrain_ImportRegistry is not owned by this importer; rename it before importing.")
+    end
+    return registry
+end
+
+local function validateNativeTerrainTarget(data, foundationDepth)
+    local bounds = nativeTerrainBounds(data, foundationDepth)
+    local tileName = data.tileName
+    if type(tileName) ~= "string" or tileName == "" then
+        tileName = string.format(
+            "ManualTile_%d_%d",
+            math.round(bounds.minX),
+            math.round(bounds.minZ)
+        )
+        data.tileName = tileName
+    end
+    local registry = nativeTerrainRegistry()
+    local existing = registry and registry:FindFirstChild(tileName)
+    local function matchesRecord(record)
+        if not record or not record:IsA("Folder") or
+            record:GetAttribute("RBLXTerrainGenerated") ~= true then
+            return false
+        end
+        for key, value in pairs({
+            RBLXTerrainMinX = bounds.minX, RBLXTerrainMaxX = bounds.maxX,
+            RBLXTerrainMinY = bounds.minY, RBLXTerrainMaxY = bounds.maxY,
+            RBLXTerrainMinZ = bounds.minZ, RBLXTerrainMaxZ = bounds.maxZ,
+        }) do
+            local recorded = record:GetAttribute(key)
+            if type(recorded) ~= "number" or math.abs(recorded - value) > 0.01 then
+                return false
+            end
+        end
+        return true
+    end
+    if existing then
+        if not matchesRecord(existing) then
+            error("The generated Terrain tile registry entry has different bounds or is invalid: " .. tileName)
+        end
+        return bounds
+    end
+    if registry then
+        for _, record in ipairs(registry:GetChildren()) do
+            if record:IsA("Folder") and record:GetAttribute("RBLXTerrainGenerated") == true then
+                local minX = record:GetAttribute("RBLXTerrainMinX")
+                local maxX = record:GetAttribute("RBLXTerrainMaxX")
+                local minY = record:GetAttribute("RBLXTerrainMinY")
+                local maxY = record:GetAttribute("RBLXTerrainMaxY")
+                local minZ = record:GetAttribute("RBLXTerrainMinZ")
+                local maxZ = record:GetAttribute("RBLXTerrainMaxZ")
+                if type(minX) == "number" and type(maxX) == "number" and
+                    type(minY) == "number" and type(maxY) == "number" and
+                    type(minZ) == "number" and type(maxZ) == "number" and
+                    bounds.minX < maxX - 0.01 and bounds.maxX > minX + 0.01 and
+                    bounds.minY < maxY - 0.01 and bounds.maxY > minY + 0.01 and
+                    bounds.minZ < maxZ - 0.01 and bounds.maxZ > minZ + 0.01 then
+                    error("The target Terrain region overlaps another generated tile (" ..
+                        record.Name .. "); re-export the same tile grid or remove the old import with Undo.")
+                end
+            end
+        end
+    end
+
+    -- First-time imports may only write into empty native Terrain. Read the
+    -- target in bounded regions so unrelated existing Terrain is never erased.
+    -- Large targets require an explicit operator opt-in after checking the
+    -- destination is empty; exact registered replacements skip this scan.
+    local widthCells = data.width
+    local depthCells = data.depth
+    local tileVoxelCount = widthCells * depthCells * bounds.yCells
+    if tileVoxelCount > MAX_TERRAIN_PREFLIGHT_VOXELS then
+        if workspace:GetAttribute("RBLXTerrainAllowUnregisteredTerrainWrite") == true then
+            setStatus("Large unregistered Terrain region accepted under the explicit Workspace opt-in.")
+            return bounds
+        end
+        error(
+            "The first-import empty-Terrain scan exceeds the 4,194,304 voxel safety budget. " ..
+            "After verifying that the entire target is empty, set Workspace attribute " ..
+            "RBLXTerrainAllowUnregisteredTerrainWrite=true and retry. Exact registered replacements do not need this opt-in."
+        )
+    end
+    local maxXY = 128
+    local chunkY = math.max(1, math.floor(MAX_TERRAIN_VOXELS_PER_WRITE / (maxXY * maxXY)))
+    for xStart = 0, widthCells - 1, maxXY do
+        local sizeX = math.min(maxXY, widthCells - xStart)
+        for zStart = 0, depthCells - 1, maxXY do
+            local sizeZ = math.min(maxXY, depthCells - zStart)
+            for yStart = 0, bounds.yCells - 1, chunkY do
+                if cancelRequested then
+                    importCancelled = true
+                    error("Terrain preflight cancelled before any write")
+                end
+                local sizeY = math.min(chunkY, bounds.yCells - yStart)
+                local voxelCount = sizeX * sizeY * sizeZ
+                if voxelCount > MAX_TERRAIN_VOXELS_PER_CALL then
+                    error("Terrain preflight block exceeds the 4,194,304 voxel API limit")
+                end
+                local x0 = bounds.minX + xStart * 4
+                local y0 = bounds.minY + yStart * 4
+                local z0 = bounds.minZ + zStart * 4
+                for _, coordinate in ipairs({x0, y0, z0}) do
+                    if math.abs(coordinate / 4 - math.round(coordinate / 4)) > 0.001 then
+                        error("Terrain read region is not aligned to the 4-stud voxel grid")
+                    end
+                end
+                local region = Region3.new(
+                    Vector3.new(x0, y0, z0),
+                    Vector3.new(x0 + sizeX * 4, y0 + sizeY * 4, z0 + sizeZ * 4)
+                )
+                local ok, materials, occupancy = pcall(function()
+                    return Terrain:ReadVoxels(region, 4)
+                end)
+                if not ok then
+                    error("Terrain:ReadVoxels preflight failed: " .. tostring(materials))
+                end
+                for localX = 1, sizeX do
+                    for localY = 1, sizeY do
+                        for localZ = 1, sizeZ do
+                            if occupancy[localX][localY][localZ] > 0.001 or
+                                materials[localX][localY][localZ] ~= Enum.Material.Air then
+                                error(
+                                    "The target includes existing unregistered Terrain at " ..
+                                    string.format("(%d, %d, %d)", x0 + (localX - 1) * 4, y0 + (localY - 1) * 4, z0 + (localZ - 1) * 4) ..
+                                    ". Import only into an empty region or Undo the previous generated tile first."
+                                )
+                            end
+                        end
+                    end
+                end
+                setStatus(string.format(
+                    "Checking target Terrain for tile %s: X %d-%d, Z %d-%d",
+                    tileName, xStart + 1, xStart + sizeX, zStart + 1, zStart + sizeZ
+                ))
+                task.wait()
+            end
+        end
+    end
+    return bounds
+end
+
+local function markNativeTerrainTile(data, foundationDepth)
+    local bounds = nativeTerrainBounds(data, foundationDepth)
+    local registry = nativeTerrainRegistry()
+    if not registry then
+        registry = Instance.new("Folder")
+        registry.Name = "RBLX_Terrain_ImportRegistry"
+        registry:SetAttribute("RBLXTerrainGenerated", true)
+        registry.Parent = workspace
+    end
+    local record = registry:FindFirstChild(data.tileName)
+    if not record then
+        record = Instance.new("Folder")
+        record.Name = data.tileName
+        record.Parent = registry
+    end
+    record:SetAttribute("RBLXTerrainGenerated", true)
+    record:SetAttribute("RBLXTerrainResolution", 4)
+    record:SetAttribute("RBLXTerrainPackageId", tostring(data.packageId or "manual"))
+    record:SetAttribute("RBLXTerrainMinX", bounds.minX)
+    record:SetAttribute("RBLXTerrainMaxX", bounds.maxX)
+    record:SetAttribute("RBLXTerrainMinY", bounds.minY)
+    record:SetAttribute("RBLXTerrainMaxY", bounds.maxY)
+    record:SetAttribute("RBLXTerrainMinZ", bounds.minZ)
+    record:SetAttribute("RBLXTerrainMaxZ", bounds.maxZ)
+end
+
+local getCustomEnvironmentLodGroups
+
+local function validateEnvironmentDependencies(data)
+    local manifest = data.environment
+    if not manifest or #manifest.instances == 0 then
+        return
+    end
+    local assetFolder = ServerStorage:FindFirstChild("RBLXTerrainAssets")
+    if not assetFolder or not assetFolder:IsA("Folder") then
+        error("Missing ServerStorage/RBLXTerrainAssets; add authored Models/BaseParts for this export before importing.")
+    end
+    local hasCustomEnvironmentLod = false
+    for _, assetKey in ipairs(manifest.asset_library.asset_keys) do
+        local template = assetFolder:FindFirstChild(assetKey)
+        if not template then
+            error("Missing environment dependency ServerStorage/RBLXTerrainAssets/" .. assetKey)
+        end
+        if (not template:IsA("Model") and not template:IsA("BasePart")) or not template.Archivable then
+            error("Environment dependency " .. assetKey .. " must be an Archivable Model or BasePart")
+        end
+        hasCustomEnvironmentLod = hasCustomEnvironmentLod or getCustomEnvironmentLodGroups(template)
+    end
+    local generation = manifest.generation or {}
+    local lodSettings = generation.lod or {}
+    if lodSettings.enabled and hasCustomEnvironmentLod and
+        not StarterPlayer:FindFirstChild("StarterPlayerScripts") then
+        error("StarterPlayerScripts is unavailable for the environment LOD controller.")
+    end
+    local environmentRoot = workspace:FindFirstChild("RBLX_Environment")
+    if environmentRoot and not environmentRoot:IsA("Folder") then
+        error("Workspace.RBLX_Environment exists but is not a Folder")
+    end
+    local tileFolder = environmentRoot and environmentRoot:FindFirstChild(manifest.tile.name)
+    if tileFolder and (
+        not tileFolder:IsA("Folder") or
+        tileFolder:GetAttribute("RBLXTerrainGenerated") ~= true
+    ) then
+        error("Workspace.RBLX_Environment/" .. manifest.tile.name ..
+            " already exists but is not a generated environment folder")
+    end
+end
+
+local function validateMeshPackageDestination(data)
+    local manifest = data.manifest
+    if manifest.lod.enabled and not StarterPlayer:FindFirstChild("StarterPlayerScripts") then
+        error("StarterPlayerScripts is not available; create the standard container before importing mesh packages.")
+    end
+    local collisionText = string.lower(string.gsub(meshCollisionInput.Text, "%s+", ""))
+    if collisionText ~= "true" and collisionText ~= "false" then
+        error("Collision proxy setting must be true or false.")
+    end
+    local batchSize = tonumber(meshBatchInput.Text)
+    if not batchSize or batchSize % 1 ~= 0 or batchSize < 1 or batchSize > 8 then
+        error("Mesh chunk batch size must be an integer from 1 to 8.")
+    end
+    local fidelity = string.upper(string.gsub(meshCollisionFidelityInput.Text, "[^%w]", ""))
+    if not ({
+        BOX = true, HULL = true, DEFAULT = true,
+        PRECISECONVEXDECOMPOSITION = true,
+    })[fidelity] then
+        error("Collision fidelity must be Box, Hull, Default or PreciseConvexDecomposition.")
+    end
+    if manifest.format_version == 1 then
+        local tier = tonumber(meshLodInput.Text)
+        if not tier or tier % 1 ~= 0 or tier < 0 or tier > 2 then
+            error("Legacy mesh LOD tier must be 0, 1 or 2.")
+        end
+    end
+    local rootFolder = workspace:FindFirstChild("RBLX_TerrainMeshes")
+    if rootFolder and not rootFolder:IsA("Folder") then
+        error("Workspace.RBLX_TerrainMeshes exists but is not a Folder.")
+    end
+    local packageFolder = rootFolder and rootFolder:FindFirstChild(data.package_name)
+    if packageFolder and (
+        not packageFolder:IsA("Folder") or
+        packageFolder:GetAttribute("RBLXTerrainGenerated") ~= true
+    ) then
+        error("Workspace.RBLX_TerrainMeshes/" .. data.package_name ..
+            " already exists and is not a generated folder")
+    end
+end
+
 local function buildVoxelTile(data, caveStrength, foundationDepth, overhangStrength)
     local meta = data.metadata
     local studsPerPixel = tonumber(meta.studs_per_pixel) or 4
@@ -1378,7 +1688,7 @@ local function buildVoxelTile(data, caveStrength, foundationDepth, overhangStren
     end
 
     local maxChunkXY = 128
-    local maxVoxelsPerWrite = 1000000
+    local maxVoxelsPerWrite = MAX_TERRAIN_VOXELS_PER_WRITE
     local chunkY = math.max(1, math.floor(maxVoxelsPerWrite / (maxChunkXY * maxChunkXY)))
     local geologyBuckets = buildGeologyBuckets(data, minX, minZ)
     local chunkCountX = math.ceil(data.width / maxChunkXY)
@@ -1523,6 +1833,15 @@ local function buildVoxelTile(data, caveStrength, foundationDepth, overhangStren
                 local x0 = minX + (xStart - 1) * 4
                 local z0 = minZ + (zStart - 1) * 4
                 local y0 = yMin + yStart * 4
+                local voxelCount = sizeX * sizeY * sizeZ
+                if voxelCount > MAX_TERRAIN_VOXELS_PER_CALL then
+                    error("Terrain:WriteVoxelChannels block exceeds the 4,194,304 voxel API limit")
+                end
+                for _, coordinate in ipairs({x0, y0, z0}) do
+                    if math.abs(coordinate / 4 - math.round(coordinate / 4)) > 0.001 then
+                        error("Terrain write region is not aligned to the 4-stud voxel grid")
+                    end
+                end
                 local region = Region3.new(
                     Vector3.new(x0, y0, z0),
                     Vector3.new(x0 + sizeX * 4, y0 + sizeY * 4, z0 + sizeZ * 4)
@@ -1548,7 +1867,7 @@ local function buildVoxelTile(data, caveStrength, foundationDepth, overhangStren
                     error("Terrain:WriteVoxelChannels failed: " .. tostring(err))
                 end
                 completedWrites += 1
-                importWriteCount = completedWrites
+                importWriteCount += 1
                 setStatus(string.format("Writing voxel Terrain: %d/%d chunks (%.1f%%)", completedWrites, totalWrites, completedWrites / totalWrites * 100))
                 task.wait()
             end
@@ -1722,7 +2041,7 @@ local function collectEnvironmentLodParts(group)
     return parts
 end
 
-local function getCustomEnvironmentLodGroups(template)
+getCustomEnvironmentLodGroups = function(template)
     if not template:IsA("Model") then return false end
     local names = {"RBLXTerrainLOD0", "RBLXTerrainLOD1", "RBLXTerrainLOD2"}
     local found = 0
@@ -3346,6 +3665,316 @@ end
 
 generateAssetsButton.Activated:Connect(generateMissingStarterAssets)
 
+
+local function indexSelectedFiles(files)
+    local byName = {}
+    for _, file in ipairs(files) do
+        if file:IsA("File") then
+            if byName[file.Name] then
+                error("Duplicate selected file name: " .. file.Name)
+            end
+            byName[file.Name] = file
+        end
+    end
+    return byName
+end
+
+local function selectAliasFiles(fileIndex, aliases, label)
+    if type(aliases) ~= "table" then
+        error(label .. " is missing its file_aliases table")
+    end
+    local subset = {}
+    local selectedAliases = {}
+    for logicalName, stagedName in pairs(aliases) do
+        if type(logicalName) ~= "string" or type(stagedName) ~= "string" or stagedName == "" then
+            error(label .. " contains an invalid file alias")
+        end
+        if selectedAliases[stagedName] then
+            error(label .. " maps more than one dependency to " .. stagedName)
+        end
+        selectedAliases[stagedName] = true
+        local file = fileIndex[stagedName]
+        if not file then
+            error("StudioHandoff.json requires selecting " .. stagedName .. " for " .. label)
+        end
+        table.insert(subset, file)
+    end
+    return subset
+end
+
+local function validateWorldHandoff(files, foundationDepth)
+    local fileIndex = indexSelectedFiles(files)
+    local handoffFile = fileIndex["StudioHandoff.json"]
+    if not handoffFile then
+        error("Select the root StudioHandoff.json with every file listed in studio_import_files.")
+    end
+    local handoff = decodeJson(handoffFile:GetBinaryContents(), "StudioHandoff.json")
+    if type(handoff) ~= "table" or
+        handoff.format ~= "RBLX Terrain Studio Handoff" or handoff.format_version ~= 2 or
+        handoff.validation_valid ~= true or handoff.status == "ERROR" or
+        type(handoff.package_id) ~= "string" or #handoff.package_id ~= 64 or
+        type(handoff.studio_import) ~= "table" or
+        handoff.studio_import.mode ~= "MULTISELECT_FLAT_FILES" then
+        error("StudioHandoff.json is unsupported or its Blender package audit did not pass.")
+    end
+    local continuity = handoff.tile_continuity
+    if type(continuity) ~= "table" or continuity.status == "ERROR" or
+        type(continuity.errors) ~= "table" or #continuity.errors > 0 then
+        error("StudioHandoff.json contains a failed or missing neighboring-tile continuity audit.")
+    end
+    if handoff.partial_export == true or
+        tonumber(handoff.exported_tile_count) ~= tonumber(handoff.expected_tile_count) then
+        error("A partial tile export cannot be imported as a complete world. Export every expected tile first.")
+    end
+    if type(handoff.tiles) ~= "table" or #handoff.tiles == 0 or
+        #handoff.tiles ~= tonumber(handoff.expected_tile_count) then
+        error("StudioHandoff.json tile count does not match the expected complete world.")
+    end
+    if type(handoff.studio_import_files) ~= "table" then
+        error("StudioHandoff.json is missing its required Studio import file list.")
+    end
+    local requiredAliases = {}
+    for _, fileName in ipairs(handoff.studio_import_files) do
+        if type(fileName) ~= "string" or not fileIndex[fileName] or requiredAliases[fileName] then
+            error("Required Studio handoff file is missing, duplicated or invalid: " .. tostring(fileName))
+        end
+        requiredAliases[fileName] = true
+    end
+
+    local foundation = math.clamp(foundationDepth, 0, 2048)
+    if foundation % 4 ~= 0 then
+        error("Foundation depth must be divisible by 4 studs.")
+    end
+    local tiles = {}
+    local seenNames, seenPositions, seenAliases = {}, {}, {}
+    local minimumRow, minimumColumn = math.huge, math.huge
+    local maximumRow, maximumColumn = -1, -1
+    for index, descriptor in ipairs(handoff.tiles) do
+        if cancelRequested then
+            importCancelled = true
+            error("World handoff preflight cancelled before any write")
+        end
+        if type(descriptor) ~= "table" or type(descriptor.name) ~= "string" or
+            not descriptor.name:match("^[%w_%-]+$") or seenNames[descriptor.name] or
+            type(descriptor.origin) ~= "table" or type(descriptor.size) ~= "table" or
+            type(descriptor.row) ~= "number" or descriptor.row < 0 or descriptor.row % 1 ~= 0 or
+            type(descriptor.column) ~= "number" or descriptor.column < 0 or descriptor.column % 1 ~= 0 then
+            error("StudioHandoff.json contains an invalid or duplicate tile descriptor at index " .. tostring(index))
+        end
+        seenNames[descriptor.name] = true
+        minimumRow = math.min(minimumRow, descriptor.row)
+        minimumColumn = math.min(minimumColumn, descriptor.column)
+        maximumRow = math.max(maximumRow, descriptor.row)
+        maximumColumn = math.max(maximumColumn, descriptor.column)
+        local positionKey = tostring(descriptor.row) .. ":" .. tostring(descriptor.column)
+        if seenPositions[positionKey] then
+            error("StudioHandoff.json contains duplicate row/column tile coordinates.")
+        end
+        seenPositions[positionKey] = true
+        local aliases = descriptor.file_aliases
+        for _, requiredName in ipairs({
+            "Height.raw16", "Colormap.raw24", "Height.json",
+            "palette.json", "Biome.raw8", "Geology.json",
+        }) do
+            if type(aliases) ~= "table" or type(aliases[requiredName]) ~= "string" then
+                error("Tile " .. descriptor.name .. " is missing required dependency alias " .. requiredName)
+            end
+        end
+        for _, stagedName in pairs(aliases) do
+            if type(stagedName) ~= "string" or string.sub(stagedName, 1, 14) ~= "StudioImport_" or
+                not requiredAliases[stagedName] then
+                error("Tile " .. descriptor.name .. " references a staged file not listed in studio_import_files: " .. tostring(stagedName))
+            end
+            if seenAliases[stagedName] then
+                error("StudioHandoff.json reuses a staged tile filename: " .. tostring(stagedName))
+            end
+            seenAliases[stagedName] = true
+        end
+        local tileFiles = selectAliasFiles(fileIndex, aliases, descriptor.name)
+        local data = prepareFiles(tileFiles, aliases)
+        data.tileName = descriptor.name
+        data.packageId = handoff.package_id
+        if math.abs(tonumber(data.metadata.tile_origin_x_studs) - tonumber(descriptor.origin.x_studs)) > 0.01 or
+            math.abs(tonumber(data.metadata.tile_origin_z_studs) - tonumber(descriptor.origin.z_studs)) > 0.01 or
+            math.abs(tonumber(data.metadata.width_studs) - tonumber(descriptor.size.x_studs)) > 0.01 or
+            math.abs(tonumber(data.metadata.depth_studs) - tonumber(descriptor.size.z_studs)) > 0.01 then
+            error("Tile " .. descriptor.name .. " Height.json does not match its StudioHandoff.json bounds.")
+        end
+        validateNativeTerrainTarget(data, foundation)
+        validateEnvironmentDependencies(data)
+        table.insert(tiles, {
+            descriptor = descriptor,
+            aliases = aliases,
+            files = tileFiles,
+        })
+        setStatus(string.format("Preflight validated tile %d/%d: %s", index, #handoff.tiles, descriptor.name))
+        task.wait()
+    end
+
+    if minimumRow ~= 0 or minimumColumn ~= 0 or
+        (maximumRow + 1) * (maximumColumn + 1) ~= #handoff.tiles then
+        error("StudioHandoff.json does not contain a complete rectangular tile grid.")
+    end
+    for row = 0, maximumRow do
+        for column = 0, maximumColumn do
+            if not seenPositions[tostring(row) .. ":" .. tostring(column)] then
+                error("StudioHandoff.json omits tile grid position " .. tostring(row) .. ":" .. tostring(column))
+            end
+        end
+    end
+
+    local function prepareWorldMeshPackage(entry, label)
+        if entry == nil then return nil end
+        if type(entry) ~= "table" or type(entry.file_aliases) ~= "table" then
+            error("Studio handoff " .. label .. " descriptor is invalid.")
+        end
+        for _, stagedName in pairs(entry.file_aliases) do
+            if type(stagedName) ~= "string" or string.sub(stagedName, 1, 14) ~= "StudioImport_" or
+                not requiredAliases[stagedName] then
+                error(label .. " references a staged file not listed in studio_import_files: " .. tostring(stagedName))
+            end
+        end
+        local packageFiles = selectAliasFiles(fileIndex, entry.file_aliases, label)
+        local prepared = prepareMeshPackage(packageFiles, entry.file_aliases)
+        validateMeshPackageDestination(prepared)
+        return {files = packageFiles, aliases = entry.file_aliases}
+    end
+
+    local hydrology = prepareWorldMeshPackage(handoff.hydrology_import, "hydrology package")
+    local meshChunks = prepareWorldMeshPackage(handoff.mesh_chunks_import, "custom mesh package")
+    return {
+        handoff = handoff,
+        tiles = tiles,
+        hydrology = hydrology,
+        meshChunks = meshChunks,
+        foundationDepth = foundation,
+    }
+end
+
+local function performWorldImport(prepared)
+    local caveStrength = math.clamp(tonumber(caveInput.Text) or 0, 0, 0.20)
+    local foundationDepth = prepared.foundationDepth
+    local overhangStrength = math.clamp(tonumber(overhangInput.Text) or 1.0, 0, 2.0)
+    importWriteCount, environmentWriteCount, meshWriteCount = 0, 0, 0
+    importCancelled = false
+
+    local recording = ChangeHistoryService:TryBeginRecording(
+        "RBLXTerrainStudioWorldImport",
+        "Import Complete RBLX Terrain World"
+    )
+    if not recording then
+        error("Could not start a Studio Undo recording. No world changes were made.")
+    end
+    local ok, err = pcall(function()
+        for index, tile in ipairs(prepared.tiles) do
+            if cancelRequested then
+                importCancelled = true
+                break
+            end
+            local data = prepareFiles(tile.files, tile.aliases)
+            data.tileName = tile.descriptor.name
+            data.packageId = prepared.handoff.package_id
+            setStatus(string.format("Importing Terrain tile %d/%d: %s", index, #prepared.tiles, data.tileName))
+            buildVoxelTile(data, caveStrength, foundationDepth, overhangStrength)
+            if importCancelled then break end
+            markNativeTerrainTile(data, foundationDepth)
+            if data.environment and #data.environment.instances > 0 then
+                setStatus("Placing environment assets for " .. data.tileName)
+                placeEnvironmentInstances(data)
+            end
+            if importCancelled then break end
+            task.wait()
+        end
+        if not importCancelled and prepared.hydrology then
+            setStatus("Placing river, lake, waterfall and runoff geometry")
+            local packageData = prepareMeshPackage(prepared.hydrology.files, prepared.hydrology.aliases)
+            placeMeshPackage(packageData)
+        end
+        if not importCancelled and prepared.meshChunks then
+            setStatus("Placing custom terrain MeshPart chunks")
+            local packageData = prepareMeshPackage(prepared.meshChunks.files, prepared.meshChunks.aliases)
+            placeMeshPackage(packageData)
+        end
+    end)
+    local writes = importWriteCount + environmentWriteCount + meshWriteCount
+    local finishOperation = writes > 0
+        and Enum.FinishRecordingOperation.Commit
+        or Enum.FinishRecordingOperation.Cancel
+    local finishOk, finishError = pcall(function()
+        ChangeHistoryService:FinishRecording(recording, finishOperation)
+    end)
+    if not finishOk then
+        setStatus("World import finished but Studio could not finalize Undo: " .. tostring(finishError))
+    elseif not ok then
+        setStatus("World import stopped after " .. tostring(writes) ..
+            " recorded change(s): " .. tostring(err) ..
+            ". One Studio Undo reverts all imported Terrain, environment and mesh changes.")
+    elseif importCancelled then
+        setStatus("World import cancelled after " .. tostring(writes) ..
+            " change(s). One Studio Undo reverts the partial world import.")
+    else
+        setStatus(string.format(
+            "World import complete: %d Terrain write blocks across %d tiles, %d environment changes and %d mesh changes. Read-back ran for every Terrain tile. One Studio Undo removes the import.",
+            importWriteCount, #prepared.tiles, environmentWriteCount, meshWriteCount
+        ))
+    end
+end
+
+local function setWorldImportControlsEnabled(enabled)
+    worldHandoffButton.Active = enabled
+    importButton.Active = enabled
+    buildButton.Active = enabled and imported ~= nil
+    environmentButton.Active = enabled and imported ~= nil and imported.environment ~= nil
+    generateAssetsButton.Active = enabled
+    selectMeshButton.Active = enabled
+    placeMeshButton.Active = enabled and importedMesh ~= nil
+    publishMeshButton.Active = enabled and importedMesh ~= nil
+    cancelButton.Active = true
+end
+
+worldHandoffButton.Activated:Connect(function()
+    if importing then return end
+    local ok, files = pcall(function()
+        return StudioService:PromptImportFilesAsync({"json", "raw16", "raw24", "raw8", "meshbin", "rgba"})
+    end)
+    if not ok then
+        setStatus("World handoff file selection failed: " .. tostring(files))
+        return
+    end
+    if files == nil then
+        setStatus("Studio rejected the selection because at least one file exceeds its 100 MB per-file import limit. Reduce the package size and retry.")
+        return
+    end
+    if #files == 0 then
+        setStatus("No Studio handoff files selected.")
+        return
+    end
+    importing = true
+    cancelRequested = false
+    importCancelled = false
+    setWorldImportControlsEnabled(false)
+    setStatus("Validating StudioHandoff.json and every selected world dependency before writing.")
+    local foundationDepth = tonumber(foundationInput.Text) or 64
+    local preflightOk, prepared = pcall(validateWorldHandoff, files, foundationDepth)
+    if not preflightOk then
+        local wasCancelled = importCancelled or cancelRequested
+        importing = false
+        importCancelled = false
+        cancelRequested = false
+        setWorldImportControlsEnabled(true)
+        setStatus(wasCancelled and "World handoff preflight cancelled before any writes." or
+            ("World handoff rejected before import: " .. tostring(prepared)))
+        return
+    end
+    local importOk, importError = pcall(performWorldImport, prepared)
+    if not importOk then
+        setStatus("World import could not start: " .. tostring(importError))
+    end
+    importing = false
+    cancelRequested = false
+    setWorldImportControlsEnabled(true)
+end)
+
 environmentButton.Activated:Connect(function()
     if importing then
         return
@@ -3620,7 +4249,13 @@ buildButton.Activated:Connect(function()
         return
     end
 
-    local ok, err = pcall(buildVoxelTile, imported, caveStrength, foundationDepth, overhangStrength)
+    local ok, err = pcall(function()
+        validateNativeTerrainTarget(imported, foundationDepth)
+        buildVoxelTile(imported, caveStrength, foundationDepth, overhangStrength)
+        if not importCancelled then
+            markNativeTerrainTile(imported, foundationDepth)
+        end
+    end)
     local finishOperation = importWriteCount > 0
         and Enum.FinishRecordingOperation.Commit
         or Enum.FinishRecordingOperation.Cancel

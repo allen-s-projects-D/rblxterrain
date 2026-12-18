@@ -7,7 +7,9 @@ validation can be tested in ordinary Python environments.
 import hashlib
 import json
 import math
+import mmap
 import os
+import shutil
 import struct
 from datetime import datetime, timezone
 
@@ -302,6 +304,425 @@ def _check_png(path, expected_width, expected_height, bit_depth, color_type, lab
 
 
 
+
+def _read_raw_edge(path, width, height, bytes_per_sample, edge):
+    """Read only one raster edge from a validated row-major raw stream."""
+    count = int(width) * int(height)
+    expected_bytes = count * int(bytes_per_sample)
+    if not os.path.isfile(path) or os.path.getsize(path) != expected_bytes:
+        raise ValueError("raw stream is missing or has an invalid byte length: " + str(path))
+    width, height, stride = int(width), int(height), int(bytes_per_sample)
+    if edge not in ("WEST", "EAST", "SOUTH", "NORTH"):
+        raise ValueError("unknown raster edge: " + str(edge))
+    if stride == 2:
+        decoder = lambda view, offset: struct.unpack_from(">H", view, offset)[0]
+    elif stride == 3:
+        decoder = lambda view, offset: tuple(view[offset:offset + 3])
+    elif stride == 1:
+        decoder = lambda view, offset: view[offset]
+    else:
+        raise ValueError("unsupported raw sample size")
+    indices = (
+        [(row * width) * stride for row in range(height)] if edge == "WEST" else
+        [(row * width + width - 1) * stride for row in range(height)] if edge == "EAST" else
+        [((height - 1) * width + column) * stride for column in range(width)] if edge == "SOUTH" else
+        [column * stride for column in range(width)]
+    )
+    with open(path, "rb") as stream:
+        with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as view:
+            return [decoder(view, offset) for offset in indices]
+
+
+def _cave_edge_connections(root, tile, edge):
+    relative = tile.get("geology_json")
+    if not relative:
+        return []
+    path = _safe_package_path(root, relative)
+    with open(path, "r", encoding="utf-8") as stream:
+        geology = json.load(stream)
+    connections = geology.get("boundary_connections", [])
+    if not isinstance(connections, list):
+        raise ValueError("Geology.json boundary_connections field is not a list")
+    return [
+        item for item in connections
+        if isinstance(item, dict) and str(item.get("edge", "")).upper() == edge
+    ]
+
+
+def _match_cave_portals(left, right):
+    """Return deterministic portal matches and unmatched counts."""
+    available = list(right)
+    matches = 0
+    for portal in left:
+        position = portal.get("portal")
+        if not isinstance(position, list) or len(position) < 3:
+            continue
+        found = None
+        for index, candidate in enumerate(available):
+            other = candidate.get("portal")
+            if (
+                isinstance(other, list) and len(other) >= 3
+                and portal.get("network") == candidate.get("network")
+                and abs(float(position[0]) - float(other[0])) <= 0.1
+                and abs(float(position[2]) - float(other[2])) <= 0.1
+            ):
+                found = index
+                break
+        if found is not None:
+            matches += 1
+            available.pop(found)
+    return matches, len(left) - matches, len(available)
+
+
+
+def _mesh_boundary_edges(mesh_path, origin):
+    """Extract exact world-space boundary edges from one water mesh binary."""
+    with open(mesh_path, "rb") as stream:
+        raw = stream.read()
+    if len(raw) < 20:
+        raise ValueError("water mesh is shorter than its header")
+    magic, version, vertex_count, triangle_count = struct.unpack_from("<8sIII", raw, 0)
+    if magic != b"RBLXMESH" or version not in (1, 2):
+        raise ValueError("water mesh has an unsupported binary header")
+    if vertex_count < 3 or vertex_count > 30000 or triangle_count < 1 or triangle_count > 19998:
+        raise ValueError("water mesh exceeds the accepted vertex/triangle bounds")
+    stride = 23 if version == 2 else 15
+    vertex_offset = 20
+    triangle_offset = vertex_offset + vertex_count * stride
+    if len(raw) != triangle_offset + triangle_count * 12:
+        raise ValueError("water mesh byte length does not match its binary header")
+    world_vertices = []
+    offset_origin = tuple(float(value) for value in origin)
+    if len(offset_origin) != 3 or not all(math.isfinite(value) for value in offset_origin):
+        raise ValueError("water mesh has an invalid world origin")
+    for index in range(vertex_count):
+        offset = vertex_offset + index * stride
+        point = struct.unpack_from("<fff", raw, offset)
+        if not all(math.isfinite(value) for value in point):
+            raise ValueError("water mesh contains a non-finite vertex")
+        world_vertices.append(tuple(round(point[axis] + offset_origin[axis], 3) for axis in range(3)))
+    edge_counts = {}
+    for index in range(triangle_count):
+        a, b, c = struct.unpack_from("<III", raw, triangle_offset + index * 12)
+        if min(a, b, c) < 0 or max(a, b, c) >= vertex_count or len({a, b, c}) != 3:
+            raise ValueError("water mesh contains an invalid triangle index")
+        for left, right in ((a, b), (b, c), (c, a)):
+            edge = tuple(sorted((world_vertices[left], world_vertices[right])))
+            edge_counts[edge] = edge_counts.get(edge, 0) + 1
+    return {edge for edge, count in edge_counts.items() if count == 1}
+
+
+def audit_tile_continuity(output_dir, tiles, hydrology=None, mesh_package=None):
+    """Compare neighboring tile edges and report water/collision package coverage.
+
+    Raster samples represent cell centers; adjacent tile edge samples are four
+    studs apart. Palette and biome changes are diagnostics rather than errors
+    because a real biome/material transition may coincide with the seam.
+    """
+    root = os.path.abspath(output_dir)
+    by_position = {}
+    for tile in tiles:
+        row, column = tile.get("row"), tile.get("column")
+        if isinstance(row, int) and isinstance(column, int):
+            by_position[(row, column)] = tile
+    seams, errors, warnings = [], [], []
+    for (row, column), left in sorted(by_position.items()):
+        for right, left_edge, right_edge, axis in (
+            (by_position.get((row, column + 1)), "EAST", "WEST", "x"),
+            (by_position.get((row + 1, column)), "NORTH", "SOUTH", "z"),
+        ):
+            if right is None:
+                continue
+            left_min_x = float(left["origin_x_studs"]) - float(left["width_studs"]) * 0.5
+            left_max_x = float(left["origin_x_studs"]) + float(left["width_studs"]) * 0.5
+            right_min_x = float(right["origin_x_studs"]) - float(right["width_studs"]) * 0.5
+            left_min_z = float(left["origin_z_studs"]) - float(left["depth_studs"]) * 0.5
+            left_max_z = float(left["origin_z_studs"]) + float(left["depth_studs"]) * 0.5
+            right_min_z = float(right["origin_z_studs"]) - float(right["depth_studs"]) * 0.5
+            if axis == "x":
+                placement_gap = max(
+                    abs(left_max_x - right_min_x),
+                    abs(left_min_z - right_min_z),
+                    abs(left_max_z - (float(right["origin_z_studs"]) + float(right["depth_studs"]) * 0.5)),
+                )
+            else:
+                placement_gap = max(
+                    abs(left_max_z - right_min_z),
+                    abs(left_min_x - right_min_x),
+                    abs(left_max_x - (float(right["origin_x_studs"]) + float(right["width_studs"]) * 0.5)),
+                )
+            if placement_gap > 0.01:
+                errors.append(
+                    "%s/%s tile bounds are not contiguous (maximum edge/axis offset %.4f studs)"
+                    % (left.get("name", "<tile>"), right.get("name", "<tile>"), placement_gap)
+                )
+                continue
+            try:
+                edge_values = {}
+                for field, stride in (
+                    ("height_raw16", 2), ("colormap_raw24", 3), ("biome_raw8", 1)
+                ):
+                    edge_values[(field, "left")] = _read_raw_edge(
+                        _safe_package_path(root, left[field]),
+                        left["width_pixels"], left["height_pixels"], stride, left_edge
+                    )
+                    edge_values[(field, "right")] = _read_raw_edge(
+                        _safe_package_path(root, right[field]),
+                        right["width_pixels"], right["height_pixels"], stride, right_edge
+                    )
+                metadata = []
+                for tile in (left, right):
+                    path = _safe_package_path(root, tile["metadata"])
+                    with open(path, "r", encoding="utf-8") as stream:
+                        metadata.append(json.load(stream))
+                height_ranges = []
+                for item in metadata:
+                    minimum = float(item["heightmap_minimum_y_studs"])
+                    maximum = float(item["heightmap_maximum_y_studs"])
+                    if not math.isfinite(minimum) or not math.isfinite(maximum) or maximum <= minimum:
+                        raise ValueError("Height.json contains an invalid elevation range")
+                    height_ranges.append((minimum, maximum))
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                warnings.append(
+                    "%s/%s seam could not be checked because an edge payload is invalid: %s"
+                    % (left.get("name"), right.get("name"), exc)
+                )
+                continue
+
+            height_a, height_b = edge_values[("height_raw16", "left")], edge_values[("height_raw16", "right")]
+            color_a, color_b = edge_values[("colormap_raw24", "left")], edge_values[("colormap_raw24", "right")]
+            biome_a, biome_b = edge_values[("biome_raw8", "left")], edge_values[("biome_raw8", "right")]
+            sample_count = min(len(height_a), len(height_b), len(color_a), len(color_b), len(biome_a), len(biome_b))
+            max_height_gap, height_gap_sum = 0.0, 0.0
+            for a, b in zip(height_a[:sample_count], height_b[:sample_count]):
+                world_a = height_ranges[0][0] + (float(a) / 65535.0) * (height_ranges[0][1] - height_ranges[0][0])
+                world_b = height_ranges[1][0] + (float(b) / 65535.0) * (height_ranges[1][1] - height_ranges[1][0])
+                delta = abs(world_a - world_b)
+                max_height_gap = max(max_height_gap, delta)
+                height_gap_sum += delta
+            material_mismatches = sum(1 for a, b in zip(color_a[:sample_count], color_b[:sample_count]) if a != b)
+            biome_mismatches = sum(1 for a, b in zip(biome_a[:sample_count], biome_b[:sample_count]) if a != b)
+            cave_diagnostics = {
+                "enabled_for_both_tiles": bool(left.get("caves_enabled", True) and right.get("caves_enabled", True)),
+                "matched_portals": 0,
+                "unmatched_left_portals": 0,
+                "unmatched_right_portals": 0,
+            }
+            if cave_diagnostics["enabled_for_both_tiles"]:
+                try:
+                    portals_a = _cave_edge_connections(root, left, left_edge)
+                    portals_b = _cave_edge_connections(root, right, right_edge)
+                    matches, unmatched_a, unmatched_b = _match_cave_portals(portals_a, portals_b)
+                    cave_diagnostics.update({
+                        "matched_portals": matches,
+                        "unmatched_left_portals": unmatched_a,
+                        "unmatched_right_portals": unmatched_b,
+                    })
+                    if unmatched_a or unmatched_b:
+                        warnings.append(
+                            "%s/%s cave portals do not pair at the %s seam (%d unmatched)"
+                            % (left.get("name"), right.get("name"), axis.upper(), unmatched_a + unmatched_b)
+                        )
+                except (OSError, ValueError, TypeError, KeyError) as exc:
+                    warnings.append(
+                        "%s/%s cave seam could not be checked: %s"
+                        % (left.get("name"), right.get("name"), exc)
+                    )
+            seam = {
+                "left_tile": left.get("name"),
+                "right_tile": right.get("name"),
+                "axis": axis.upper(),
+                "samples_compared": sample_count,
+                "maximum_elevation_step_studs": max_height_gap,
+                "mean_elevation_step_studs": height_gap_sum / max(1, sample_count),
+                "material_mismatch_samples": material_mismatches,
+                "biome_mismatch_samples": biome_mismatches,
+                "cave_portals": cave_diagnostics,
+                "waterway_geometry": "audited as a separate world-level mesh package",
+                "collision_boundary": "native Terrain uses the checked aligned 4-stud surface samples; physics contact requires Studio raycast validation",
+            }
+            seams.append(seam)
+            if max_height_gap > 128.0:
+                errors.append(
+                    "%s/%s has an extreme elevation discontinuity of %.2f studs"
+                    % (left.get("name"), right.get("name"), max_height_gap)
+                )
+            elif max_height_gap > 16.0:
+                warnings.append(
+                    "%s/%s elevation changes by up to %.2f studs across one 4-stud sample interval"
+                    % (left.get("name"), right.get("name"), max_height_gap)
+                )
+            if sample_count and material_mismatches / float(sample_count) > 0.95:
+                warnings.append(
+                    "%s/%s have different material colors along %.1f%% of the sampled border"
+                    % (left.get("name"), right.get("name"), 100.0 * material_mismatches / sample_count)
+                )
+            if sample_count and biome_mismatches / float(sample_count) > 0.95:
+                warnings.append(
+                    "%s/%s have different biome IDs along %.1f%% of the sampled border"
+                    % (left.get("name"), right.get("name"), 100.0 * biome_mismatches / sample_count)
+                )
+
+    hydrology_coverage = {
+        "mesh_chunks": 0, "reach_count": 0, "chunks_by_reach": {},
+        "chunks_by_kind": {}, "payload_integrity_validated": True,
+        "waterway_boundary_edges": 0, "matched_boundary_edges": 0,
+        "nearby_chunk_pairs_checked": 0, "nearby_chunk_pairs_without_shared_edge": 0,
+        "waterway_gap_note": "no water geometry package was included",
+    }
+    if hydrology:
+        try:
+            package_path = _safe_package_path(root, hydrology.get("path"))
+            with open(package_path, "r", encoding="utf-8") as stream:
+                package = json.load(stream)
+            package_dir = os.path.dirname(package_path)
+            chunks = package.get("chunks", [])
+            reach_counts, kinds, grouped = {}, {}, {}
+            chunk_edges = {}
+            for index, chunk in enumerate(chunks):
+                water = chunk.get("water", {})
+                reach = str(water.get("reach_id", "") or "")
+                source_lake = str(water.get("source_lake", "") or "")
+                basin_id = int(water.get("basin_id", 0) or 0)
+                kind = str(water.get("kind", "WATER"))
+                if reach:
+                    reach_counts[reach] = reach_counts.get(reach, 0) + 1
+                    group = (kind, "reach", reach)
+                elif source_lake:
+                    group = (kind, "lake", source_lake)
+                elif basin_id:
+                    group = (kind, "basin", str(basin_id))
+                else:
+                    group = (kind, "chunk", str(chunk.get("id", index)))
+                kinds[kind] = kinds.get(kind, 0) + 1
+                grouped.setdefault(group, []).append((index, chunk))
+                lod = (chunk.get("lods") or {}).get("0") or {}
+                filename = lod.get("file")
+                if filename and isinstance(chunk.get("origin"), list) and len(chunk["origin"]) == 3:
+                    mesh_path = _safe_package_path(package_dir, filename)
+                    chunk_edges[index] = _mesh_boundary_edges(mesh_path, chunk["origin"])
+            nearby_pairs = 0
+            nearby_pairs_without_edge = 0
+            water_boundary_edges = 0
+            matched_boundary_edges = 0
+            for members in grouped.values():
+                for index, _ in members:
+                    water_boundary_edges += len(chunk_edges.get(index, set()))
+                for member_index, (left_index, left_chunk) in enumerate(members):
+                    left_bounds = left_chunk.get("bounds")
+                    if not isinstance(left_bounds, list) or len(left_bounds) != 6:
+                        continue
+                    left_edges = chunk_edges.get(left_index, set())
+                    if not left_edges:
+                        continue
+                    for right_index, right_chunk in members[member_index + 1:]:
+                        right_bounds = right_chunk.get("bounds")
+                        if not isinstance(right_bounds, list) or len(right_bounds) != 6:
+                            continue
+                        right_edges = chunk_edges.get(right_index, set())
+                        if not right_edges:
+                            continue
+                        dx = max(0.0, float(left_bounds[0]) - float(right_bounds[3]),
+                                 float(right_bounds[0]) - float(left_bounds[3]))
+                        dy = max(0.0, float(left_bounds[1]) - float(right_bounds[4]),
+                                 float(right_bounds[1]) - float(left_bounds[4]))
+                        dz = max(0.0, float(left_bounds[2]) - float(right_bounds[5]),
+                                 float(right_bounds[2]) - float(left_bounds[5]))
+                        if math.sqrt(dx * dx + dz * dz) > 8.0 or dy > 8.0:
+                            continue
+                        nearby_pairs += 1
+                        shared = left_edges.intersection(right_edges)
+                        if shared:
+                            matched_boundary_edges += len(shared)
+                        else:
+                            nearby_pairs_without_edge += 1
+                            warnings.append(
+                                "Water mesh chunks %s and %s share a reach/feature and nearby bounds but have no matching boundary edge"
+                                % (left_chunk.get("name", left_index), right_chunk.get("name", right_index))
+                            )
+            hydrology_coverage = {
+                "mesh_chunks": len(chunks),
+                "reach_count": len(reach_counts),
+                "chunks_by_reach": reach_counts,
+                "chunks_by_kind": kinds,
+                "payload_integrity_validated": bool(hydrology.get("valid", False)),
+                "waterway_boundary_edges": water_boundary_edges,
+                "matched_boundary_edges": matched_boundary_edges,
+                "nearby_chunk_pairs_checked": nearby_pairs,
+                "nearby_chunk_pairs_without_shared_edge": nearby_pairs_without_edge,
+                "waterway_gap_note": "shared reach/lake feature chunks are checked for exact shared boundary edges when their bounds meet; remaining channel junctions and shoreline contacts still require Studio inspection",
+            }
+        except (OSError, ValueError, TypeError, KeyError, IndexError) as exc:
+            errors.append("Hydrology continuity payload is invalid: %s" % exc)
+            hydrology_coverage["payload_integrity_validated"] = False
+    collision_coverage = {
+        "native_terrain": "neighbor raster edges and tile bounds are compared; Studio read-back/raycast remains required",
+        "mesh_collision_chunks": mesh_package.get("chunk_count", 0) if mesh_package else 0,
+        "mesh_collision_enabled": bool(mesh_package and mesh_package.get("collision_enabled", False)),
+        "collision_gap_note": "binary collision payload integrity is checked by the MeshPackage audit; physics continuity is validated in Studio",
+    }
+    return {
+        "status": "ERROR" if errors else "WARNING" if warnings else "PASS",
+        "tile_pair_count": len(seams),
+        "seams": seams,
+        "hydrology": hydrology_coverage,
+        "collision": collision_coverage,
+        "errors": errors,
+        "warnings": warnings,
+    }
+
+
+def _stage_mesh_package(root, relative_manifest, label):
+    """Copy a package manifest and every referenced binary/texture to unique flat names."""
+    manifest_path = _safe_package_path(root, relative_manifest)
+    package_directory = os.path.dirname(manifest_path)
+    with open(manifest_path, "r", encoding="utf-8") as stream:
+        package = json.load(stream)
+    if not isinstance(package.get("chunks"), list):
+        raise ValueError("MeshPackage.json chunks field is not a list: " + str(relative_manifest))
+    prefix = "StudioImport_%s__" % label
+    aliases = {"MeshPackage.json": prefix + "MeshPackage.json"}
+    source_files = {"MeshPackage.json": manifest_path}
+    for chunk in package["chunks"]:
+        references = []
+        for lod in (chunk.get("lods") or {}).values():
+            if isinstance(lod, dict) and lod.get("file"):
+                references.append(str(lod["file"]))
+        texture = chunk.get("texture")
+        if isinstance(texture, dict) and texture.get("file"):
+            references.append(str(texture["file"]))
+        pbr = chunk.get("pbr") or {}
+        for item in (pbr.get("maps") or {}).values():
+            if isinstance(item, dict) and item.get("file"):
+                references.append(str(item["file"]))
+        collision = chunk.get("collision") or {}
+        if isinstance(collision, dict):
+            if collision.get("file"):
+                references.append(str(collision["file"]))
+            for piece in collision.get("pieces", []):
+                if isinstance(piece, dict) and piece.get("file"):
+                    references.append(str(piece["file"]))
+        for name in references:
+            if not name or os.path.basename(name) != name or name in ("..", "."):
+                raise ValueError("MeshPackage.json contains an invalid referenced basename: " + name)
+            if name in source_files:
+                continue
+            source = _safe_package_path(package_directory, name)
+            if not os.path.isfile(source):
+                raise ValueError("MeshPackage.json references a missing file: " + name)
+            source_files[name] = source
+            aliases[name] = prefix + name
+    staged = []
+    for logical_name, source in source_files.items():
+        alias = aliases[logical_name]
+        shutil.copyfile(source, os.path.join(root, alias))
+        staged.append(alias)
+    return {
+        "manifest_file": aliases["MeshPackage.json"],
+        "file_aliases": aliases,
+        "files": staged,
+    }
+
 def audit_mesh_chunk_package(package_directory):
     """Validate mesh LOD, RGBA texture and watertight collision payload references."""
     package_path = os.path.join(package_directory, "MeshPackage.json")
@@ -529,6 +950,18 @@ def audit_export_package(output_dir, manifest=None):
         name = str(tile.get("name", "<unnamed>"))
         tile_errors = []
         row, column = tile.get("row"), tile.get("column")
+        if (
+            not isinstance(row, int) or not isinstance(column, int)
+            or row < 0 or column < 0
+        ):
+            tile_errors.append("row and column must be non-negative integer grid coordinates")
+        for field in ("origin_x_studs", "origin_z_studs", "width_studs", "depth_studs"):
+            try:
+                value = float(tile[field])
+                if not math.isfinite(value) or (field in ("width_studs", "depth_studs") and value <= 0):
+                    raise ValueError("non-finite or non-positive")
+            except (KeyError, TypeError, ValueError):
+                tile_errors.append("missing or invalid tile placement field " + field)
         position = (row, column)
         if position in seen_positions:
             tile_errors.append("duplicate row/column coordinate")
@@ -689,6 +1122,7 @@ def audit_export_package(output_dir, manifest=None):
                         "bytes": size,
                     })
             hydrology_result = {
+                "path": hydrology_relative,
                 "chunk_count": len(hydrology.get("chunks", [])),
                 "feature_kinds": list(hydrology.get("feature_kinds", [])),
                 "mesh_payload_bytes": int(hydrology.get("mesh_payload_bytes", 0)),
@@ -713,6 +1147,10 @@ def audit_export_package(output_dir, manifest=None):
                     )
             break
 
+    continuity = audit_tile_continuity(root, tiles, hydrology_result, mesh_package)
+    errors.extend(continuity.get("errors", []))
+    warnings.extend(continuity.get("warnings", []))
+
     if not tiles:
         errors.append("The package contains no exported terrain tiles")
     valid = not errors
@@ -732,15 +1170,86 @@ def audit_export_package(output_dir, manifest=None):
         "tiles": tile_results,
         "hydrology": hydrology_result,
         "mesh_package": mesh_package,
+        "tile_continuity": continuity,
     }
 
 
 def write_export_artifacts(output_dir, manifest, audit, estimate,
                            region_specs=None, water_manifest_path=None):
-    """Write the machine-readable report and Studio handoff manifest."""
+    """Write reports plus a flat, manifest-driven Studio import payload set."""
     root = os.path.abspath(output_dir)
     tiles = list(manifest.get("tiles", []))
     region_specs = list(region_specs or [])
+    for filename in os.listdir(root):
+        if filename.startswith("StudioImport_"):
+            candidate = os.path.join(root, filename)
+            if os.path.isfile(candidate):
+                os.remove(candidate)
+
+    staged_import_files = []
+    handoff_tiles = []
+    for tile in tiles:
+        folder = str(tile["name"])
+        source_paths = {
+            "Height.raw16": tile.get("height_raw16"),
+            "Colormap.raw24": tile.get("colormap_raw24"),
+            "Height.json": tile.get("metadata"),
+            "palette.json": os.path.join(folder, "palette.json"),
+            "Biome.raw8": tile.get("biome_raw8"),
+            "Geology.json": tile.get("geology_json"),
+        }
+        if tile.get("instances_manifest"):
+            source_paths["Instances.json"] = tile["instances_manifest"]
+        aliases = {}
+        staged_tile_files = []
+        for logical_name, relative in source_paths.items():
+            if not relative:
+                continue
+            source = _safe_package_path(root, relative)
+            alias = "StudioImport_%s__%s" % (folder, logical_name)
+            if os.path.isfile(source):
+                shutil.copyfile(source, os.path.join(root, alias))
+                aliases[logical_name] = alias
+                staged_tile_files.append(alias)
+                staged_import_files.append(alias)
+        handoff_tiles.append({
+            "name": tile["name"],
+            "row": tile["row"],
+            "column": tile["column"],
+            "folder": tile["name"],
+            "origin": {"x_studs": tile["origin_x_studs"], "z_studs": tile["origin_z_studs"]},
+            "size": {"x_studs": tile["width_studs"], "z_studs": tile["depth_studs"]},
+            "files": list(source_paths.keys()),
+            "file_aliases": aliases,
+            "studio_import_files": staged_tile_files,
+            "studio_instructions": tile["studio_instructions"],
+            "instances_manifest": tile.get("instances_manifest"),
+            "environment_instance_count": tile.get("environment_instance_count", 0),
+        })
+
+    mesh_package_relative = None
+    mesh_directory = os.path.join(root, "MeshChunks")
+    if os.path.isfile(os.path.join(mesh_directory, "MeshPackage.json")):
+        mesh_package_relative = "MeshChunks/MeshPackage.json"
+    elif os.path.isfile(os.path.join(root, "MeshPackage.json")):
+        mesh_package_relative = "MeshPackage.json"
+    hydrology_import = _stage_mesh_package(root, water_manifest_path, "Hydrology") if water_manifest_path else None
+    mesh_chunks_import = _stage_mesh_package(root, mesh_package_relative, "MeshChunks") if mesh_package_relative else None
+
+    environment_catalog_alias = None
+    environment_catalog = manifest.get("environment_asset_catalog")
+    if environment_catalog:
+        catalog_path = _safe_package_path(root, environment_catalog)
+        if os.path.isfile(catalog_path):
+            environment_catalog_alias = "StudioImport_EnvironmentAssets.json"
+            shutil.copyfile(catalog_path, os.path.join(root, environment_catalog_alias))
+            staged_import_files.append(environment_catalog_alias)
+    if hydrology_import:
+        staged_import_files.extend(hydrology_import["files"])
+    if mesh_chunks_import:
+        staged_import_files.extend(mesh_chunks_import["files"])
+    staged_import_files = sorted(set(staged_import_files))
+
     report = {
         "format": "RBLX Terrain Studio Export Report",
         "format_version": 1,
@@ -770,14 +1279,14 @@ def write_export_artifacts(output_dir, manifest, audit, estimate,
             "region_settings": manifest.get("region_export_settings", []),
         },
         "material_compatibility": manifest.get("material_compatibility", {}),
+        "tile_continuity": audit.get("tile_continuity", {}),
         "mesh_package_payload": (
             {
                 "mesh_bytes": audit["mesh_package"].get("mesh_payload_bytes", 0),
                 "texture_bytes": audit["mesh_package"].get("texture_payload_bytes", 0),
                 "total_bytes": audit["mesh_package"].get("total_payload_bytes", 0),
                 "chunk_count": audit["mesh_package"].get("chunk_count", 0),
-            }
-            if audit.get("mesh_package") else None
+            } if audit.get("mesh_package") else None
         ),
         "estimate": estimate,
         "integrity": audit,
@@ -789,42 +1298,8 @@ def write_export_artifacts(output_dir, manifest, audit, estimate,
         json.dump(report, stream, indent=2, allow_nan=False)
         stream.write("\n")
 
-    handoff_tiles = []
-    for tile in tiles:
-        files = [
-            "Height.raw16", "Colormap.raw24", "Height.json",
-            "palette.json", "Biome.raw8", "Geology.json",
-        ]
-        handoff_tiles.append({
-            "name": tile["name"],
-            "row": tile["row"],
-            "column": tile["column"],
-            "folder": tile["name"],
-            "origin": {
-                "x_studs": tile["origin_x_studs"],
-                "z_studs": tile["origin_z_studs"],
-            },
-            "size": {
-                "x_studs": tile["width_studs"],
-                "z_studs": tile["depth_studs"],
-            },
-            "files": files,
-            "studio_instructions": tile["studio_instructions"],
-            "instances_manifest": tile.get("instances_manifest"),
-            "environment_instance_count": tile.get("environment_instance_count", 0),
-        })
-
-    mesh_package_relative = None
-    mesh_directory = os.path.join(root, "MeshChunks")
-    if os.path.isfile(os.path.join(mesh_directory, "MeshPackage.json")):
-        mesh_package_relative = "MeshChunks/MeshPackage.json"
-    elif os.path.isfile(os.path.join(root, "MeshPackage.json")):
-        mesh_package_relative = "MeshPackage.json"
     import_order = []
-    orientation_files = [
-        "OrientationTest/Height_L_Test.png",
-        "OrientationTest/Colormap_L_Test.png",
-    ]
+    orientation_files = ["OrientationTest/Height_L_Test.png", "OrientationTest/Colormap_L_Test.png"]
     if all(os.path.isfile(os.path.join(root, value)) for value in orientation_files):
         import_order.append({
             "step": len(import_order) + 1,
@@ -836,67 +1311,82 @@ def write_export_artifacts(output_dir, manifest, audit, estimate,
         "step": len(import_order) + 1,
         "action": "Write native voxel terrain",
         "tiles": handoff_tiles,
-        "note": "Select the six matching files listed for each tile in the RBLX Terrain Studio companion.",
+        "note": "The companion preflights all selected tiles, then imports bounded 4-stud voxel blocks.",
     })
     if any(tile.get("instances_manifest") for tile in handoff_tiles):
         import_order.append({
             "step": len(import_order) + 1,
             "action": "Place environment instances",
-            "asset_catalog": manifest.get("environment_asset_catalog"),
+            "asset_catalog": environment_catalog_alias,
             "asset_folder": manifest.get("environment_asset_folder"),
             "tiles": [
-                {
-                    "name": tile["name"],
-                    "manifest": tile["instances_manifest"],
-                    "instance_count": tile.get("environment_instance_count", 0),
-                }
+                {"name": tile["name"], "manifest": tile["file_aliases"].get("Instances.json"),
+                 "instance_count": tile.get("environment_instance_count", 0)}
                 for tile in handoff_tiles if tile.get("instances_manifest")
             ],
-            "note": "Select each listed Instances.json and provide the referenced templates under ServerStorage/RBLXTerrainAssets.",
+            "note": "Required authored Models/BaseParts must exist under ServerStorage/RBLXTerrainAssets.",
         })
+    if hydrology_import:
+        import_order.append({
+            "step": len(import_order) + 1,
+            "action": "Place water and waterfall mesh features",
+            "manifest_file": hydrology_import["manifest_file"],
+            "files": hydrology_import["files"],
+        })
+    if mesh_chunks_import:
+        import_order.append({
+            "step": len(import_order) + 1,
+            "action": "Place custom terrain MeshPart chunks",
+            "manifest_file": mesh_chunks_import["manifest_file"],
+            "files": mesh_chunks_import["files"],
+        })
+
+    identity = {
+        "world": [manifest.get("world_width_studs"), manifest.get("world_depth_studs"),
+                  manifest.get("world_origin_x_studs"), manifest.get("world_origin_z_studs")],
+        "tiles": [[tile.get("name"), tile.get("origin_x_studs"), tile.get("origin_z_studs"),
+                   tile.get("width_studs"), tile.get("depth_studs")] for tile in tiles],
+    }
+    package_id = hashlib.sha256(
+        json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
     handoff = {
         "format": "RBLX Terrain Studio Handoff",
-        "format_version": 1,
+        "format_version": 2,
         "status": audit["status"],
+        "validation_valid": bool(audit.get("valid", False)),
+        "package_id": package_id,
         "terrain_package": "package.json",
         "export_report": "ExportReport.json",
+        "tile_continuity": audit.get("tile_continuity", {}),
         "partial_export": bool(manifest.get("partial_export", False)),
         "expected_tile_count": manifest.get("expected_tile_count", len(tiles)),
         "exported_tile_count": len(tiles),
         "missing_tile_names": audit.get("missing_tile_names", []),
-        "import_order": import_order,
-        "mesh_package": mesh_package_relative,
-        "mesh_package_note": (
-            "Select the mesh MeshPackage.json, every referenced .meshbin file and every referenced .rgba texture sidecar."
-            if mesh_package_relative else "No separate custom MeshPart package was found."
-        ),
+        "studio_import": {
+            "mode": "MULTISELECT_FLAT_FILES",
+            "manifest_file": "StudioHandoff.json",
+            "required_files": staged_import_files,
+            "note": "Select StudioHandoff.json and every listed StudioImport_* file in one Studio file-picker operation. Studio File objects expose basenames, so the exporter creates globally unique flat aliases.",
+            "max_file_bytes": 100 * 1024 * 1024,
+            "terrain_resolution_studs": 4,
+            "maximum_voxels_per_terrain_api_call": 4194304,
+        },
+        "studio_import_files": staged_import_files,
+        "environment_asset_catalog": environment_catalog_alias,
         "hydrology_package": water_manifest_path,
-        "hydrology_note": (
-            "Select the hydrology MeshPackage.json and every referenced mesh binary in the companion; "
-            "water surfaces are non-collidable and lake islands are collidable."
-            if water_manifest_path else "No water geometry was included in this export."
-        ),
+        "hydrology_import": hydrology_import,
+        "mesh_package": mesh_package_relative,
+        "mesh_chunks_import": mesh_chunks_import,
+        "mesh_package_note": "Referenced MeshPart assets are staged as globally unique flat files." if mesh_chunks_import else "No separate custom MeshPart package was found.",
+        "hydrology_note": "Water meshes are placed automatically after Terrain." if hydrology_import else "No water geometry was included.",
+        "import_order": import_order,
         "tiles": handoff_tiles,
     }
-    if water_manifest_path:
-        handoff["import_order"].append({
-            "step": len(handoff["import_order"]) + 1,
-            "action": "Place water and waterfall mesh features",
-            "manifest": water_manifest_path,
-            "note": "Select the manifest and every referenced mesh binary in the RBLX Terrain Studio companion.",
-        })
-    if mesh_package_relative:
-        handoff["import_order"].append({
-            "step": len(handoff["import_order"]) + 1,
-            "action": "Place custom terrain MeshPart chunks",
-            "manifest": mesh_package_relative,
-            "note": "Select the manifest, every referenced mesh binary and every RGBA texture sidecar.",
-        })
     handoff_path = os.path.join(root, "StudioHandoff.json")
     with open(handoff_path, "w", encoding="utf-8") as stream:
         json.dump(handoff, stream, indent=2, allow_nan=False)
         stream.write("\n")
-
     text_path = os.path.join(root, "ExportReport.txt")
     with open(text_path, "w", encoding="utf-8") as stream:
         stream.write("RBLX TERRAIN STUDIO EXPORT REPORT\n")
@@ -905,10 +1395,11 @@ def write_export_artifacts(output_dir, manifest, audit, estimate,
             len(tiles), manifest.get("expected_tile_count", len(tiles))
         ))
         stream.write("Checked files: %d\n" % audit.get("checked_file_count", 0))
+        stream.write("Tile seams checked: %d\n" % audit.get("tile_continuity", {}).get("tile_pair_count", 0))
         stream.write("Estimated package payload: %.2f MiB (uncompressed planning estimate)\n" % estimate["estimated_package_mib"])
         stream.write("Estimated peak active-tile working memory: %.2f MiB\n" % estimate["estimated_peak_working_mib"])
-        if water_manifest_path:
-            stream.write("Water package: %s\n" % water_manifest_path)
+        stream.write("Studio staging files: %d\n" % len(staged_import_files))
+        stream.write("Studio handoff: StudioHandoff.json\n")
         if audit.get("errors"):
             stream.write("\nERRORS\n")
             for item in audit["errors"]:
@@ -917,7 +1408,6 @@ def write_export_artifacts(output_dir, manifest, audit, estimate,
             stream.write("\nWARNINGS\n")
             for item in audit["warnings"]:
                 stream.write("- %s\n" % item)
-        stream.write("\nStudio handoff: StudioHandoff.json\n")
     return {
         "report": os.path.relpath(report_path, root).replace("\\", "/"),
         "report_text": os.path.relpath(text_path, root).replace("\\", "/"),

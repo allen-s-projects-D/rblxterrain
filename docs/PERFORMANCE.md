@@ -51,6 +51,14 @@ Connected multi-tile mosaic assembly now compares every touching edge before sha
 
 For compatibility, a mismatched but otherwise valid shared edge is still averaged during mosaic assembly, as it was before this validation was added. The warning makes the seam visible but does not silently discard the artist's edits. Correct the seam in Blender or regenerate adjacent tiles with matching world settings before production export.
 
+## Export-time seams and Studio import budgets
+
+The Roblox package audit reads only the outer row/column edges of adjacent tile rasters (memory-mapped) and compares elevation samples using the fixed world elevation mapping, material RGB keys and biome IDs. It also checks shared world bounds, cave portal pairs, hydrology mesh payload/boundary edges and collision package integrity. Material/biome mismatches are warnings because a true ecological or geological transition can cross a tile edge; extreme elevation steps and invalid tile geometry block the handoff. The diagnostics are pre-import checks, not a physical proof of water junction or collision continuity.
+
+The Studio handoff stages uniquely named flat dependency files and imports one terrain tile at a time. Tile rasters are limited to 4,096 samples per axis, and individual Studio file selections are subject to the 100 MB file limit. Terrain writes use 4-stud grid-aligned regions no larger than 1,000,000 voxels each; the Roblox API currently allows up to 4,194,304 voxels per read/write operation. The plugin verifies a small corner/center read-back set after each tile and uses a Workspace registry to protect unrelated Terrain during replacement. The first import automatically scans up to 4,194,304 total voxels per tile for an empty destination; larger first-time tiles require the explicit RBLXTerrainAllowUnregisteredTerrainWrite Workspace attribute only after an operator confirms that the target is empty. This opt-in avoids an infeasible whole-world scan but deliberately bypasses the automatic empty-target proof.
+
+The Studio importer yields between bounded writes and package batches, reports progress, supports cancellation and records complete/partial operations as one Undo. Real Studio-scale responsiveness, cancellation, save/reopen and physics continuity still need the acceptance workflow in docs/STUDIO_VALIDATION.md.
+
 ## Adaptive large-world preview
 
 **Create Adaptive World Preview** builds a separate visual proxy from the already-generated source mesh. It samples at most 256 vertices per axis, preserves the source transform and sampled material-paint colors, and does not regenerate noise or modify the authoring mesh. Recreate the proxy after editing or regenerating the source.
