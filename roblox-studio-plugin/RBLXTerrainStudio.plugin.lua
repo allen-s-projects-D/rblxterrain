@@ -169,6 +169,8 @@ local meshAssetHelpLabel = makeLabel(
 )
 local statusLabel = makeLabel("No tile loaded.", 64, 22)
 local worldHandoffButton = makeButton("Import complete world from StudioHandoff.json", 23)
+local publishEnvironmentLodButton = makeButton("8. Publish custom environment LOD assets", 24)
+local environmentLodHelpLabel = makeLabel("Publish each authored LOD0/1/2 group as a separate Roblox Model asset. Re-import uses one active group per placement. The assets must be owned by or shared with the experience creator, and the client LocalScript requires LoadUnownedAsset when assets are not owned by the experience.", 92, 25)
 
 local imported = nil
 local importedMesh = nil
