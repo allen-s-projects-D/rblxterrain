@@ -582,6 +582,11 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     environment_max_scale: FloatProperty(name="Maximum Instance Scale", default=1.28, min=0.25, max=2.5)
     environment_max_instances_per_tile: IntProperty(name="Maximum Instances per Tile", default=12000, min=1, max=50000)
     environment_collision_enabled: BoolProperty(name="Avoid Environment Collisions", default=True)
+    environment_collision_use_3d_bounds: BoolProperty(
+        name="Use Studio 3D Model-Bounds Collision",
+        description="Defer collision selection to Roblox Studio using actual oriented LOD0 part bounds instead of estimated 2D asset footprints",
+        default=True,
+    )
     environment_collision_margin_studs: FloatProperty(name="Collision Clearance (studs)", default=1.0, min=0.0, max=8.0)
     environment_ecology_enabled: BoolProperty(name="Simulate Ecological Growth", default=True)
     environment_runtime_ecology_enabled: BoolProperty(
@@ -3572,6 +3577,7 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     environment_max_scale=s.environment_max_scale,
                     environment_max_instances_per_tile=s.environment_max_instances_per_tile,
                     environment_collision_enabled=s.environment_collision_enabled,
+                    environment_collision_use_3d_bounds=s.environment_collision_use_3d_bounds,
                     environment_collision_margin_studs=s.environment_collision_margin_studs,
                     environment_ecology_enabled=s.environment_ecology_enabled,
                     environment_runtime_ecology_enabled=s.environment_runtime_ecology_enabled,
