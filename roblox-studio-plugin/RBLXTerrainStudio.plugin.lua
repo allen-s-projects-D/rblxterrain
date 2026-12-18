@@ -840,6 +840,7 @@ local function prepareFiles(files, fileAliases)
                         error("Instances.json contains invalid environmental_context at placement " .. tostring(index))
                     end
                     for field, bounds in pairs({
+                        moisture = {0, 1},
                         water_proximity = {0, 1},
                         snow_cover = {0, 1},
                         glacier_ice = {0, 1},
@@ -2298,6 +2299,7 @@ local function placeEnvironmentInstances(data)
         if placement.environmental_context then
             local context = placement.environmental_context
             for sourceKey, attributeName in pairs({
+                moisture = "RBLXTerrainMoisture",
                 water_proximity = "RBLXTerrainWaterProximity",
                 snow_cover = "RBLXTerrainSnowCover",
                 glacier_ice = "RBLXTerrainGlacierIce",

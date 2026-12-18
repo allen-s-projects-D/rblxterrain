@@ -116,6 +116,11 @@ _ICE_ASSETS = {
     7: (("ice_boulder", 0.34), ("ice_scree", 0.42), ("ice_spire", 0.24)),
     8: (("ice_scree", 0.68), ("ice_boulder", 0.32)), 9: (),
 }
+_GEOLOGY_ROCK_ASSETS = {
+    0: (("rock_sandstone", 0.32), ("rock_limestone", 0.30), ("rock_boulder", 0.22), ("rock_mossy", 0.16)),
+    1: (("rock_basalt", 0.34), ("rock_columnar_basalt", 0.34), ("rock_boulder", 0.20), ("rock_scree", 0.12)),
+    2: (("rock_granite", 0.34), ("rock_mossy", 0.26), ("rock_boulder", 0.24), ("rock_scree", 0.16)),
+}
 _CATEGORY_DEFAULTS = {
     "tree": {"spacing": 88.0, "density": 0.12, "salt": 101},
     "rock": {"spacing": 64.0, "density": 0.055, "salt": 211},
@@ -229,6 +234,27 @@ def _blend_asset_options(asset_table, biome_weights):
             combined[asset_key] = combined.get(asset_key, 0.0) + biome_weight * asset_weight
     return tuple(sorted(
         ((key, weight) for key, weight in combined.items() if weight > 1.0e-8),
+        key=lambda pair: pair[0],
+    ))
+
+
+def _blend_geology_asset_options(biome_options, geology_id, allowed_asset_keys):
+    """Blend surface-geology rock families with the local biome rock pool."""
+    geology_options = tuple(
+        (key, weight)
+        for key, weight in _GEOLOGY_ROCK_ASSETS.get(int(geology_id), ())
+        if key in allowed_asset_keys
+    )
+    if not geology_options:
+        return biome_options
+    combined = {}
+    for key, weight in biome_options:
+        combined[key] = combined.get(key, 0.0) + weight * 0.35
+    for key, weight in geology_options:
+        combined[key] = combined.get(key, 0.0) + weight * 0.65
+    total = sum(combined.values()) or 1.0
+    return tuple(sorted(
+        ((key, weight / total) for key, weight in combined.items() if weight > 1.0e-8),
         key=lambda pair: pair[0],
     ))
 
@@ -991,6 +1017,15 @@ def build_environment_manifest(
                     sample_width, sample_depth,
                 )
                 options = _blend_asset_options(asset_tables[category], biome_weights)
+                geology_id = (
+                    _nearest_grid(geology_id_grid, world_x, world_z, origin_x, origin_z,
+                                  sample_width, sample_depth)
+                    if geology_id_grid is not None else 0
+                )
+                if category == "rock" and geology_id_grid is not None:
+                    options = _blend_geology_asset_options(
+                        options, geology_id, selected_asset_keys,
+                    )
                 if not options:
                     continue
                 moisture = (
@@ -1029,11 +1064,6 @@ def build_environment_manifest(
                     ))) if vegetation_coverage_grid is not None else
                     {1: 0.72, 2: 0.88, 3: 0.68, 4: 0.10, 5: 0.94,
                      6: 0.24, 7: 0.18, 8: 0.08, 9: 0.34}.get(biome_id, 0.45)
-                )
-                geology_id = (
-                    _nearest_grid(geology_id_grid, world_x, world_z, origin_x, origin_z,
-                                  sample_width, sample_depth)
-                    if geology_id_grid is not None else 0
                 )
                 height_value = _sample_grid(height_grid, world_x, world_z, origin_x, origin_z, sample_width, sample_depth)
                 if height_value <= water_below:
@@ -1079,9 +1109,10 @@ def build_environment_manifest(
                     "_soil_nutrient": max(0.0, min(1.0, soil_fertility * (
                         0.72 + 0.28 * _random01(cell_x, cell_z, seed, salt + 21)
                     ))),
-                    "_water_availability": max(0.0, min(1.0, _BIOME_MOISTURE.get(
-                        biome_id, 0.5
-                    ) + (_cluster_noise(world_x, world_z, seed, salt + 22) - 0.5) * 0.16)),
+                    "_water_availability": max(0.0, min(1.0,
+                        moisture * 0.72 + water_influence * 0.28
+                        + (_cluster_noise(world_x, world_z, seed, salt + 22) - 0.5) * 0.16
+                    )),
                     "_fire_risk": _BIOME_FIRE_RISK.get(biome_id, 0.3),
                     "_seedling": False,
                     "id": "%s:%d:%d" % (category, cell_x, cell_z),
@@ -1096,6 +1127,7 @@ def build_environment_manifest(
                     "biome_id": biome_id, "biome": BIOME_NAMES.get(biome_id, "UNKNOWN"),
                     "surface_slope": round(slope, 6),
                     "environmental_context": {
+                        "moisture": round(moisture, 5),
                         "water_proximity": round(water_influence, 5),
                         "snow_cover": round(snow_cover, 5),
                         "glacier_ice": round(glacier_ice, 5),
