@@ -8,7 +8,7 @@ The procedural heightfield engine exposes `generate_heightfield_steps()`. The Nu
 
 The synchronous `generate_heightfield()`, `apply_hydraulic_erosion()` and `apply_thermal_erosion()` APIs remain available for scripts, exporters and unit tests. They consume the same iterators to preserve the existing behavior and output.
 
-Blender data-block access and mesh commits remain on Blender's main thread. This implementation does not create persistent Python worker threads or mutate `bpy` data from a background worker. Pure numerical stages are cooperatively scheduled through the modal operator; isolated process workers can be introduced later for calculations with a serialization boundary and verified platform support.
+Blender data-block access and mesh commits remain on Blender's main thread. The optional **Use Isolated Generation Worker** setting runs the initial pure-Python/NumPy base heightfield calculation in a spawned process and returns the result to the main process; the child never imports or mutates `bpy` data. The modal operator polls worker progress and terminates the process when cancelled. The default remains the existing cooperative in-process path. The worker covers only the base heightfield calculation; erosion, regional layers, mesh creation, UV transfer and export continue on the main Blender process. Benchmark both modes for the target world sizes because process startup and result serialization can outweigh parallel execution for small previews.
 
 ## Resolution strategies
 
