@@ -397,6 +397,249 @@ def blend_albedo_rgba8_layers(
     return bytes(output)
 
 
+
+def blend_pbr_rgba8_layers(
+    base_rgba, overlay_rgba, width, height, *,
+    mode="GRAY", mask_rgba=None, opacity=1.0,
+):
+    """Composite one Non-Color PBR layer over a baked/authored RGBA8 map.
+
+    GRAY mode blends the red channel as a linear scalar and replicates it to
+    RGB. NORMAL mode decodes tangent-space vectors, interpolates them, then
+    normalizes the result so layered normals remain unit length.
+    """
+    width, height = int(width), int(height)
+    if width < 1 or height < 1:
+        raise ValueError("PBR layer dimensions must be positive")
+    expected = width * height * 4
+    base = bytes(base_rgba)
+    overlay = bytes(overlay_rgba)
+    mask = bytes(mask_rgba) if mask_rgba is not None else None
+    if len(base) != expected or len(overlay) != expected:
+        raise ValueError("PBR layers must have matching RGBA8 dimensions")
+    if mask is not None and len(mask) != expected:
+        raise ValueError("PBR mask must match the layer RGBA8 dimensions")
+    blend_mode = str(mode).upper()
+    if blend_mode not in ("GRAY", "NORMAL"):
+        raise ValueError("PBR blend mode must be GRAY or NORMAL")
+    strength = float(opacity)
+    if not math.isfinite(strength) or not 0.0 <= strength <= 1.0:
+        raise ValueError("PBR layer opacity must be finite and from 0 to 1")
+
+    def decoded_length_squared(rgb):
+        return sum((channel / 127.5 - 1.0) ** 2 for channel in rgb)
+
+    output = bytearray(expected)
+    for pixel in range(width * height):
+        offset = pixel * 4
+        base_alpha = base[offset + 3] / 255.0
+        coverage = (mask[offset] / 255.0) if mask is not None else 1.0
+        overlay_weight = overlay[offset + 3] / 255.0 * coverage * strength
+        output_alpha = overlay_weight + base_alpha * (1.0 - overlay_weight)
+        if output_alpha <= 1e-12:
+            output[offset:offset + 4] = b"\x00\x00\x00\x00"
+            continue
+        base_weight = base_alpha * (1.0 - overlay_weight)
+        if blend_mode == "GRAY":
+            value = (
+                (base[offset] / 255.0) * base_weight
+                + (overlay[offset] / 255.0) * overlay_weight
+            ) / output_alpha
+            gray = int(round(max(0.0, min(1.0, value)) * 255.0))
+            output[offset:offset + 3] = bytes((gray, gray, gray))
+        else:
+            base_vector = [
+                base[offset + channel] / 127.5 - 1.0 for channel in range(3)
+            ]
+            overlay_vector = [
+                overlay[offset + channel] / 127.5 - 1.0 for channel in range(3)
+            ]
+            vector = [
+                base_vector[channel] * base_weight
+                + overlay_vector[channel] * overlay_weight
+                for channel in range(3)
+            ]
+            magnitude = math.sqrt(sum(component * component for component in vector))
+            if magnitude <= 1e-12:
+                vector = (0.0, 0.0, 1.0)
+            else:
+                vector = tuple(component / magnitude for component in vector)
+            encoded = [
+                int(round(max(0.0, min(1.0, component * 0.5 + 0.5)) * 255.0))
+                for component in vector
+            ]
+
+            # Independent 8-bit rounding can move a normalized tangent vector
+            # noticeably off the unit sphere (especially around 45-degree
+            # diagonals). Search the six one-byte neighbors and choose the
+            # smallest decoded-length error, breaking ties by least byte change.
+            best = tuple(encoded)
+            best_score = (abs(decoded_length_squared(best) - 1.0), 0)
+            for channel in range(3):
+                for adjustment in (-1, 1):
+                    candidate = list(encoded)
+                    candidate[channel] = max(0, min(255, candidate[channel] + adjustment))
+                    candidate = tuple(candidate)
+                    score = (
+                        abs(decoded_length_squared(candidate) - 1.0),
+                        abs(adjustment),
+                    )
+                    if score < best_score:
+                        best = candidate
+                        best_score = score
+            output[offset:offset + 3] = bytes(best)
+        output[offset + 3] = int(round(output_alpha * 255.0))
+    return bytes(output)
+
+
+def resize_rgba8_image(payload, source_width, source_height, output_size):
+    """Bilinearly resize a top-down RGBA8 payload without color-space conversion."""
+    width, height = int(source_width), int(source_height)
+    out_width, out_height = int(output_size[0]), int(output_size[1])
+    raw = bytes(payload)
+    if width < 1 or height < 1 or len(raw) != width * height * 4:
+        raise ValueError("RGBA8 source payload length does not match its dimensions")
+    if out_width < 1 or out_height < 1 or out_width > 1024 or out_height > 1024:
+        raise ValueError("RGBA8 output dimensions must be from 1 to 1024")
+    if (width, height) == (out_width, out_height):
+        return raw
+    output = bytearray(out_width * out_height * 4)
+    for y in range(out_height):
+        source_y = y * (height - 1) / float(max(1, out_height - 1))
+        y0 = int(math.floor(source_y))
+        y1 = min(height - 1, y0 + 1)
+        ty = source_y - y0
+        for x in range(out_width):
+            source_x = x * (width - 1) / float(max(1, out_width - 1))
+            x0 = int(math.floor(source_x))
+            x1 = min(width - 1, x0 + 1)
+            tx = source_x - x0
+            target = (y * out_width + x) * 4
+            for channel in range(4):
+                a = raw[(y0 * width + x0) * 4 + channel]
+                b = raw[(y0 * width + x1) * 4 + channel]
+                c = raw[(y1 * width + x0) * 4 + channel]
+                d = raw[(y1 * width + x1) * 4 + channel]
+                top = a * (1.0 - tx) + b * tx
+                bottom = c * (1.0 - tx) + d * tx
+                output[target + channel] = int(round(top * (1.0 - ty) + bottom * ty))
+    return bytes(output)
+
+
+def pack_udim_tiles_rgba8(tile_payloads, columns, rows, cell_size):
+    """Pack pre-encoded UDIM tiles into a bounded, bottom-left-origin atlas.
+
+    tile_payloads maps UDIM numbers (1001 + U + 10*V) to square RGBA8 cell
+    payloads. Empty cells remain transparent; callers validate UV references.
+    The resulting atlas uses square texel cells even when it is not square.
+    """
+    columns, rows, cell_size = int(columns), int(rows), int(cell_size)
+    if columns < 1 or rows < 1 or cell_size < 1 or columns * cell_size > 256 or rows * cell_size > 256:
+        raise ValueError("UDIM atlas must fit within 256 pixels per side")
+    cell_bytes = cell_size * cell_size * 4
+    width, height = columns * cell_size, rows * cell_size
+    output = bytearray(width * height * 4)
+    for tile_number, payload in tile_payloads.items():
+        number = int(tile_number)
+        if number < 1001:
+            raise ValueError("UDIM tile numbers must start at 1001")
+        offset = number - 1001
+        column, row = offset % 10, offset // 10
+        if column >= columns or row >= rows:
+            raise ValueError("UDIM tile number lies outside the declared atlas grid")
+        raw = bytes(payload)
+        if len(raw) != cell_bytes:
+            raise ValueError("UDIM tile payload must match the square cell dimensions")
+        destination_x = column * cell_size
+        destination_y = (rows - 1 - row) * cell_size
+        for source_row in range(cell_size):
+            source_start = source_row * cell_size * 4
+            destination_start = ((destination_y + source_row) * width + destination_x) * 4
+            output[destination_start:destination_start + cell_size * 4] = raw[
+                source_start:source_start + cell_size * 4
+            ]
+    return bytes(output), width, height
+
+
+
+def map_udim_uv_to_atlas(uv, layout, *, face_center=None, face_uvs=None):
+    """Map UDIM UVs into a packed atlas while resolving exact tile edges per face.
+
+    Exact integer UV coordinates are shared by two tiles. The polygon's UV
+    center determines which side owns that edge, preventing a face in tile
+    1002 from being rejected because its left edge is exactly U=1.0.
+    """
+    u, v = float(uv[0]), float(uv[1])
+    columns = int(layout["columns"])
+    rows = int(layout["rows"])
+    tiles = {int(number) for number in layout["tiles"]}
+    if columns < 1 or rows < 1:
+        raise ValueError("UDIM atlas dimensions must be positive")
+    if not math.isfinite(u) or not math.isfinite(v) or u < -1e-6 or v < -1e-6:
+        raise ValueError("UDIM UV coordinates must be finite and non-negative")
+    center_u, center_v = (
+        (float(face_center[0]), float(face_center[1]))
+        if face_center is not None else (u, v)
+    )
+    if not math.isfinite(center_u) or not math.isfinite(center_v):
+        raise ValueError("UDIM face UV center must be finite")
+
+    def tile_at(value, center, maximum):
+        nearest = round(value)
+        if value > 0.0 and abs(value - nearest) <= 1e-7:
+            if center > nearest + 1e-7:
+                tile = int(nearest)
+            else:
+                tile = int(nearest) - 1
+        else:
+            tile = int(math.floor(value))
+        if tile < 0 or tile >= maximum:
+            raise ValueError("UDIM UV coordinate lies outside the declared atlas grid")
+        return tile
+
+    tile_u = tile_at(u, center_u, columns)
+    tile_v = tile_at(v, center_v, rows)
+    tile_number = 1001 + tile_u + 10 * tile_v
+    if tile_number not in tiles:
+        raise ValueError(
+            "Active UV map references missing UDIM tile %d. Add that tile or adjust the UV islands."
+            % tile_number
+        )
+
+    # A quad can cross more than one tile without placing a vertex inside each
+    # one. Validate the face's conservative UV bounding rectangle too, so a
+    # missing intermediate tile cannot silently become a transparent atlas hole.
+    if face_uvs:
+        face_values = [(float(point[0]), float(point[1])) for point in face_uvs]
+        if not all(
+            math.isfinite(point[0]) and math.isfinite(point[1])
+            and point[0] >= -1e-6 and point[1] >= -1e-6
+            for point in face_values
+        ):
+            raise ValueError("UDIM face UV coordinates must be finite and non-negative")
+        min_u = min(point[0] for point in face_values)
+        max_u = max(point[0] for point in face_values)
+        min_v = min(point[1] for point in face_values)
+        max_v = max(point[1] for point in face_values)
+        first_u = tile_at(min_u, center_u, columns)
+        last_u = tile_at(max_u, center_u, columns)
+        first_v = tile_at(min_v, center_v, rows)
+        last_v = tile_at(max_v, center_v, rows)
+        for row in range(first_v, last_v + 1):
+            for column in range(first_u, last_u + 1):
+                number = 1001 + column + 10 * row
+                if number not in tiles:
+                    raise ValueError(
+                        "UDIM face spans missing tile %d. Add the tile or split/adjust the UV island."
+                        % number
+                    )
+
+    mapped = (u / float(columns), v / float(rows))
+    if any(value < -1e-6 or value > 1.000001 for value in mapped):
+        raise ValueError("Packed UDIM UV coordinates lie outside the normalized atlas")
+    return tuple(max(0.0, min(1.0, value)) for value in mapped)
+
+
 def write_image_texture_rgba(
     path, pixels, source_width, source_height, *,
     output_size=None, max_dimension=TEXTURE_MAX_DIMENSION,

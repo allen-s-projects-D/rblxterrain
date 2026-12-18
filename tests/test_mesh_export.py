@@ -171,6 +171,87 @@ class MeshExportTests(unittest.TestCase):
                 bytes(4), bytes(4), 1, 1, opacity=float("nan")
             )
 
+    def test_pbr_layers_blend_masks_and_renormalize_tangent_normals(self):
+        from rblxterrain.mesh_export import blend_pbr_rgba8_layers
+        base_gray = bytes((64, 64, 64, 255))
+        overlay_gray = bytes((192, 192, 192, 255))
+        full_mask = bytes((255, 255, 255, 255))
+        gray = blend_pbr_rgba8_layers(
+            base_gray, overlay_gray, 1, 1, mode="GRAY",
+            mask_rgba=full_mask, opacity=0.5,
+        )
+        self.assertEqual(gray, bytes((128, 128, 128, 255)))
+
+        base_normal = bytes((127, 127, 255, 255))
+        overlay_normal = bytes((255, 127, 127, 255))
+        normal = blend_pbr_rgba8_layers(
+            base_normal, overlay_normal, 1, 1, mode="NORMAL",
+            mask_rgba=full_mask, opacity=0.5,
+        )
+        vector = tuple(component / 127.5 - 1.0 for component in normal[:3])
+        self.assertAlmostEqual(sum(component * component for component in vector), 1.0, places=2)
+        # Multiple overlays can be composed serially without losing the
+        # unit-length tangent-space invariant.
+        second_normal = bytes((127, 255, 127, 255))
+        multilayer = blend_pbr_rgba8_layers(
+            normal, second_normal, 1, 1, mode="NORMAL",
+            mask_rgba=full_mask, opacity=0.35,
+        )
+        multilayer_vector = tuple(component / 127.5 - 1.0 for component in multilayer[:3])
+        multilayer_length = sum(component * component for component in multilayer_vector)
+        self.assertAlmostEqual(multilayer_length, 1.0, places=2)
+        with self.assertRaisesRegex(ValueError, "mode"):
+            blend_pbr_rgba8_layers(base_gray, overlay_gray, 1, 1, mode="BAD")
+
+    def test_udim_uv_integer_boundaries_follow_face_interior_tile(self):
+        from rblxterrain.mesh_export import map_udim_uv_to_atlas
+        right_tile = {"columns": 2, "rows": 1, "tiles": [1002]}
+        right_face = ((1.0, 0.1), (1.2, 0.1), (1.2, 0.3), (1.0, 0.3))
+        mapped = map_udim_uv_to_atlas(
+            (1.0, 0.1), right_tile,
+            face_center=(1.1, 0.2), face_uvs=right_face,
+        )
+        self.assertEqual(mapped, (0.5, 0.1))
+
+        left_tile = {"columns": 1, "rows": 1, "tiles": [1001]}
+        left_face = ((0.8, 0.1), (1.0, 0.1), (1.0, 0.3), (0.8, 0.3))
+        mapped = map_udim_uv_to_atlas(
+            (1.0, 0.1), left_tile,
+            face_center=(0.9, 0.2), face_uvs=left_face,
+        )
+        self.assertEqual(mapped, (1.0, 0.1))
+
+    def test_udim_uv_rejects_missing_tile_covered_by_face(self):
+        from rblxterrain.mesh_export import map_udim_uv_to_atlas
+        layout = {"columns": 3, "rows": 1, "tiles": [1001, 1003]}
+        face = ((0.2, 0.1), (2.2, 0.1), (2.2, 0.3), (0.2, 0.3))
+        with self.assertRaisesRegex(ValueError, "spans missing tile 1002"):
+            map_udim_uv_to_atlas(
+                (0.2, 0.1), layout,
+                face_center=(1.2, 0.2), face_uvs=face,
+            )
+
+    def test_udim_atlas_packs_tiles_in_udim_row_order(self):
+        from rblxterrain.mesh_export import pack_udim_tiles_rgba8
+        red = bytes((255, 0, 0, 255))
+        green = bytes((0, 255, 0, 255))
+        blue = bytes((0, 0, 255, 255))
+        payload, width, height = pack_udim_tiles_rgba8(
+            {1001: red, 1002: green, 1011: blue},
+            columns=2, rows=2, cell_size=1,
+        )
+        self.assertEqual((width, height), (2, 2))
+        # Top row is UDIM 1011 then the unused 1012 cell; bottom is 1001,1002.
+        self.assertEqual(payload, bytes((0, 0, 255, 255, 0, 0, 0, 0,
+                                         255, 0, 0, 255, 0, 255, 0, 255)))
+
+    def test_rgba8_resampling_keeps_dimensions_and_endpoints(self):
+        from rblxterrain.mesh_export import resize_rgba8_image
+        source = bytes((0, 0, 0, 255, 255, 255, 255, 255))
+        resized = resize_rgba8_image(source, 2, 1, (3, 1))
+        self.assertEqual(resized, bytes((0, 0, 0, 255, 128, 128, 128, 255,
+                                         255, 255, 255, 255)))
+
     def test_authored_image_rejects_invalid_pixel_buffers(self):
         from rblxterrain.mesh_export import encode_image_pixels_rgba
         with self.assertRaisesRegex(ValueError, "buffer length"):

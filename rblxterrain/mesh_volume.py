@@ -528,6 +528,64 @@ def _extract_surface(field, x_values, y_values, z_values, origin,
     return pieces
 
 
+
+def validate_closed_triangle_mesh(vertices, triangles, *, area_tolerance=1e-10):
+    """Validate an authored collision surface as a finite, oriented 2-manifold.
+
+    Every undirected edge must occur exactly twice, once in each direction.
+    Self-intersections are not inferred here; callers should keep authored
+    collision surfaces geometrically valid and use Studio visual/physics review.
+    """
+    points = []
+    for vertex in vertices:
+        if len(vertex) != 3:
+            raise ValueError("Authored collision vertices must contain XYZ triplets")
+        point = tuple(float(value) for value in vertex)
+        if not all(math.isfinite(value) for value in point):
+            raise ValueError("Authored collision mesh contains non-finite vertices")
+        points.append(point)
+    if len(points) < 4:
+        raise ValueError("Authored collision mesh needs at least four vertices")
+
+    faces = []
+    edges = {}
+    for triangle_index, triangle in enumerate(triangles):
+        if len(triangle) != 3:
+            raise ValueError("Authored collision faces must be triangles")
+        indices = tuple(int(value) for value in triangle)
+        if len(set(indices)) != 3 or any(value < 0 or value >= len(points) for value in indices):
+            raise ValueError("Authored collision face %d has invalid vertex indices" % triangle_index)
+        a, b, c = (points[index] for index in indices)
+        ab = tuple(b[axis] - a[axis] for axis in range(3))
+        ac = tuple(c[axis] - a[axis] for axis in range(3))
+        cross = (
+            ab[1] * ac[2] - ab[2] * ac[1],
+            ab[2] * ac[0] - ab[0] * ac[2],
+            ab[0] * ac[1] - ab[1] * ac[0],
+        )
+        if sum(value * value for value in cross) <= float(area_tolerance) ** 2:
+            raise ValueError("Authored collision mesh contains a degenerate triangle")
+        faces.append(indices)
+        for start, end in ((indices[0], indices[1]), (indices[1], indices[2]), (indices[2], indices[0])):
+            key = (min(start, end), max(start, end))
+            count, direction = edges.get(key, (0, 0))
+            edges[key] = (count + 1, direction + (1 if start < end else -1))
+    if not faces:
+        raise ValueError("Authored collision mesh contains no triangles")
+    invalid = [edge for edge, (count, direction) in edges.items() if count != 2 or direction != 0]
+    if invalid:
+        raise ValueError(
+            "Authored collision mesh must be watertight and consistently oriented; "
+            "%d edge(s) are open, duplicated or inconsistently wound" % len(invalid)
+        )
+    return {
+        "vertex_count": len(points),
+        "triangle_count": len(faces),
+        "edge_count": len(edges),
+        "watertight": True,
+        "consistently_oriented": True,
+    }
+
 def build_collision_volume(top_grid, width_studs, depth_studs, origin,
                            bottom_depth_studs=256.0, voxel_size_studs=16.0,
                            cave_segments=None, cave_chambers=None, overhangs=None,

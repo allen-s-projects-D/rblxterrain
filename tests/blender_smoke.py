@@ -43,6 +43,88 @@ try:
 
     # Exercise the NumPy DEM path with NaN-marked NoData samples. Blender
     # bundles NumPy, while the pure suite also verifies the scalar fallback.
+    from rblx_terrain_studio.rblxterrain import TerrainConfig, generate_heightfield
+    from rblx_terrain_studio.rblxterrain.workers import generate_heightfield_process_steps
+
+    worker_config = TerrainConfig(resolution=17, seed=43)
+    synchronous_field = generate_heightfield(worker_config)
+    worker_steps = generate_heightfield_process_steps(worker_config, poll_seconds=0.02)
+    worker_updates = []
+    while True:
+        try:
+            worker_updates.append(next(worker_steps))
+        except StopIteration as completed:
+            worker_field = completed.value
+            break
+    if hasattr(synchronous_field, "tolist"):
+        synchronous_field = synchronous_field.tolist()
+        worker_field = worker_field.tolist()
+    assert worker_field == synchronous_field
+    assert worker_updates and all(
+        update.get("stage") == "base"
+        and 0.0 <= update.get("progress", -1.0) <= 1.0
+        for update in worker_updates
+    )
+    worker_progress = [update["progress"] for update in worker_updates]
+    assert worker_progress == sorted(worker_progress)
+
+    from rblx_terrain_studio.rblxterrain.engine import iter_thermal_erosion
+    from rblx_terrain_studio.rblxterrain.geology import iter_scree_transport
+    from rblx_terrain_studio.rblxterrain.workers import generate_grid_process_steps
+
+    source_grid = [
+        [float(20 + 0.35 * x + 0.18 * y + ((x * y) % 5) * 0.07)
+         for x in range(17)]
+        for y in range(17)
+    ]
+    thermal_scree_settings = {
+        "iterations": 2,
+        "scree_iterations": 2,
+        "talus": 0.035,
+        "strength": 0.18,
+        "scree_angle": 32.0,
+        "scree_strength": 0.14,
+        "height_scale": 180.0,
+        "spacing_x": 2.0,
+        "spacing_y": 2.5,
+    }
+    expected_grid = [row[:] for row in source_grid]
+    thermal_steps = iter_thermal_erosion(expected_grid, 2, 0.035, 0.18)
+    while True:
+        try:
+            next(thermal_steps)
+        except StopIteration as completed:
+            expected_grid = completed.value
+            break
+    scree_steps = iter_scree_transport(
+        expected_grid, 2.0, 2.5, talus_angle_degrees=32.0,
+        strength=0.14, iterations=2, height_scale=180.0,
+    )
+    while True:
+        try:
+            next(scree_steps)
+        except StopIteration as completed:
+            expected_grid = completed.value
+            break
+    grid_worker = generate_grid_process_steps(
+        "thermal_scree", [row[:] for row in source_grid],
+        thermal_scree_settings, poll_seconds=0.02,
+    )
+    grid_worker_updates = []
+    while True:
+        try:
+            grid_worker_updates.append(next(grid_worker))
+        except StopIteration as completed:
+            isolated_grid = completed.value
+            break
+    if hasattr(isolated_grid, "tolist"):
+        isolated_grid = isolated_grid.tolist()
+    assert isolated_grid == expected_grid
+    assert grid_worker_updates
+    grid_worker_progress = [update["progress"] for update in grid_worker_updates]
+    assert grid_worker_progress == sorted(grid_worker_progress)
+    assert grid_worker_progress[-1] == 1.0
+
     import numpy as np
     from rblx_terrain_studio.rblxterrain.reference import (
         downsample_reference_grid,

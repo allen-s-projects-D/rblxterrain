@@ -640,14 +640,15 @@ def _propagate_fire_events(candidates):
 
 
 def _ecological_survivor_ids(
-    candidates, collision_enabled, collision_margin,
-    ecology_years, seasonal_climate_variability, fire_return_interval_years,
+    candidates, collision_enabled, collision_margin, ecology_years,
+    seasonal_climate_variability, fire_return_interval_years,
+    defer_collision_to_studio=False,
 ):
     """Return the IDs that survive collision exclusion and the ecology snapshot."""
     # _ecological_snapshot replaces top-level fields and adds temporary flags.
     # Shallow copies isolate those changes without copying each position/normal list.
     preview = [dict(item) for item in candidates]
-    if collision_enabled:
+    if collision_enabled and not defer_collision_to_studio:
         preview, _ = _collision_filter(preview, collision_margin)
     survivors, _, _ = _ecological_snapshot(
         preview, True, ecology_years,
@@ -851,7 +852,8 @@ def build_environment_manifest(
     debris_spacing_studs=None, riverbank_spacing_studs=None, ice_spacing_studs=None,
     minimum_scale=0.78, maximum_scale=1.28, max_instances_per_tile=12000,
     water_below=0.015, collision_enabled=True, collision_margin_studs=1.0,
-    ecology_enabled=True, ecology_years=30, lod_enabled=True,
+    defer_collision_to_studio=False,
+    ecology_enabled=True, runtime_ecology_enabled=False, ecology_years=30, lod_enabled=True,
     interaction_buffer_studs=ENVIRONMENT_INTERACTION_BUFFER_STUDS,
     soil_fertility=0.68, seasonal_climate_variability=0.35,
     fire_return_interval_years=60, seed_dispersal_enabled=True,
@@ -883,6 +885,8 @@ def build_environment_manifest(
         raise ValueError("Environment interaction buffer must be from 0 to 64 studs")
     if not 0 <= collision_margin <= 8:
         raise ValueError("Collision margin must be from 0 to 8 studs")
+    if runtime_ecology_enabled and not ecology_enabled:
+        raise ValueError("Runtime ecology requires the environmental ecology system to be enabled")
     sample_width = _finite(sample_width_studs if sample_width_studs is not None else width, "Sample width")
     sample_depth = _finite(sample_depth_studs if sample_depth_studs is not None else depth, "Sample depth")
     required_margin = buffer_studs + 4.0
@@ -1149,6 +1153,7 @@ def build_environment_manifest(
         surviving_source_ids = _ecological_survivor_ids(
             emitted, collision_enabled, collision_margin, ecology_years,
             seasonal_climate_variability, fire_return_interval_years,
+            defer_collision_to_studio,
         )
         seedling_parents = [
             item for item in emitted
@@ -1182,6 +1187,7 @@ def build_environment_manifest(
             surviving_ids = _ecological_survivor_ids(
                 emitted + seedling_candidates, collision_enabled, collision_margin,
                 ecology_years, seasonal_climate_variability, fire_return_interval_years,
+                defer_collision_to_studio,
             )
             surviving_generation_ids = {
                 identifier for identifier in generation_ids
@@ -1193,7 +1199,7 @@ def build_environment_manifest(
             ]
         emitted.extend(seedling_candidates)
     candidate_count = len(emitted)
-    if collision_enabled:
+    if collision_enabled and not defer_collision_to_studio:
         collision_survivors, collision_rejected = _collision_filter(emitted, collision_margin)
     else:
         collision_survivors, collision_rejected = emitted, 0
@@ -1259,10 +1265,24 @@ def build_environment_manifest(
             "minimum_scale": minimum_scale, "maximum_scale": maximum_scale,
             "max_instances_per_tile": max_instances_per_tile,
             "candidate_count_before_interactions": candidate_count,
-            "collision": {"enabled": bool(collision_enabled), "margin_studs": collision_margin,
-                          "rejected_candidates": collision_rejected},
+            "collision": {
+                "enabled": bool(collision_enabled),
+                "mode": "studio_3d_oriented_part_bounds" if defer_collision_to_studio and collision_enabled else "offline_2d_footprints",
+                "margin_studs": collision_margin,
+                "deferred_to_studio": bool(defer_collision_to_studio and collision_enabled),
+                "rejected_candidates": collision_rejected,
+            },
             "ecology": {
                 "enabled": bool(ecology_enabled),
+                "runtime_enabled": bool(runtime_ecology_enabled and ecology_enabled),
+                "runtime_model": (
+                    "server-authoritative growth, drought stress, fire propagation and bounded seed dispersal"
+                    if runtime_ecology_enabled and ecology_enabled else "offline snapshot only"
+                ),
+                "runtime_climate_attributes": {
+                    "dryness": "Workspace.RBLXTerrainClimateDryness (0-1)",
+                    "fire_pressure": "Workspace.RBLXTerrainFirePressure (0-1)",
+                },
                 "simulation_years": ecology_years if ecology_enabled else 0,
                 "model": "seeded age cohorts, nutrient/moisture stress, seasonal drought, seeded ignition with up to four spatial fire-spread waves, competition, canopy shade and local seed dispersal",
                 "soil_fertility": soil_fertility,
@@ -1276,6 +1296,7 @@ def build_environment_manifest(
                 "seed_dispersal_probability": seed_dispersal_probability,
                 "seed_dispersal_distance_studs": seed_dispersal_distance_studs,
                 "seed_dispersal_generations_requested": seed_dispersal_generations,
+                "max_seedlings_per_tile": max_seedlings_per_tile,
                 "seed_dispersal_generations_generated": sum(
                     1 for count in seedling_generation_counts if count > 0
                 ),

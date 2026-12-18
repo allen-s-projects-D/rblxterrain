@@ -11,6 +11,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local StarterPlayer = game:GetService("StarterPlayer")
 local StudioService = game:GetService("StudioService")
 local ServerStorage = game:GetService("ServerStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
 local Terrain = workspace.Terrain
 
 -- These limits are shared with the Blender package exporter.
@@ -168,6 +169,8 @@ local meshAssetHelpLabel = makeLabel(
 )
 local statusLabel = makeLabel("No tile loaded.", 64, 22)
 local worldHandoffButton = makeButton("Import complete world from StudioHandoff.json", 23)
+local publishEnvironmentLodButton = makeButton("8. Publish custom environment LOD assets", 24)
+local environmentLodHelpLabel = makeLabel("Publish each authored LOD0/1/2 group as a separate plain Roblox Model asset. Add an optional simplified RBLXTerrainCollision Model to each template for persistent physics while render LODs unload; without it, hidden LOD0 remains as the collision proxy. Publishing requires File > Studio Settings > Advanced > Allow Local Plugins To Create Assets (or the Creator Store plugin's Asset Creation permission). Assets must be owned by/shared with the experience creator, or public third-party loading must be enabled in Experience Settings. Sandboxed client scripts also need the LoadUnownedAsset capability.", 92, 25)
 
 local imported = nil
 local importedMesh = nil
@@ -1987,69 +1990,228 @@ end
 
 
 local CLIENT_ENVIRONMENT_LOD_CONTROLLER_SOURCE = [==[
+local AssetService = game:GetService("AssetService")
 local CollectionService = game:GetService("CollectionService")
 local TAG = "RBLXTerrainEnvironmentLODGroup"
 local states = {}
-local function collectParts(group)
-    local parts = {}
-    if group:IsA("BasePart") then table.insert(parts, group) end
+
+local function forEachPart(group, callback)
+    if not group then return end
+    if group:IsA("BasePart") then callback(group) end
     for _, descendant in ipairs(group:GetDescendants()) do
-        if descendant:IsA("BasePart") then table.insert(parts, descendant) end
+        if descendant:IsA("BasePart") then callback(descendant) end
     end
-    return parts
 end
-local function setTier(state, tier)
-    for index, parts in ipairs(state.parts) do
-        local visible = (index - 1) == tier
-        for _, part in ipairs(parts) do
-            if part and part.Parent then part.LocalTransparencyModifier = visible and 0 or 1 end
+
+local function setGroupPhysics(group, enabled)
+    if enabled then return end
+    forEachPart(group, function(part)
+        part.CanCollide = false
+        part.CanTouch = false
+        part.CanQuery = false
+    end)
+end
+
+local function setGroupLocalTransparency(group, transparency)
+    forEachPart(group, function(part)
+        part.LocalTransparencyModifier = transparency
+    end)
+end
+
+local function loadedGroup(model)
+    local group = model:FindFirstChild("RBLXTerrainLOD0")
+    if group then return group, 0 end
+    for tier = 1, 2 do
+        group = model:FindFirstChild("RBLXTerrainLOD" .. tostring(tier))
+        if group then return group, tier end
+    end
+    return nil, nil
+end
+
+local function loadTier(state, tier, requestId)
+    local function finish()
+        if requestId == state.requestId then
+            state.loading = false
         end
     end
+    local function fail(message)
+        if requestId == state.requestId then
+            state.failedTier = tier
+            state.retryAfter = os.clock() + 10
+            state.loading = false
+        end
+        warn(message)
+    end
+    local assetId = state.assetIds[tier]
+    if not assetId or assetId <= 0 then
+        fail("RBLX Terrain custom LOD has no published asset for tier " .. tostring(tier))
+        return
+    end
+    local ok, assetModel = pcall(function()
+        return AssetService:LoadAssetAsync(assetId)
+    end)
+    if not ok then
+        fail("RBLX Terrain could not load environment LOD asset " .. tostring(assetId) ..
+            ". The active tier and collision proxy are retained. Check asset ownership, third-party asset permission and sandbox capabilities. " ..
+            tostring(assetModel))
+        return
+    end
+    if state.cancelled or requestId ~= state.requestId or not state.model.Parent then
+        if assetModel then assetModel:Destroy() end
+        finish()
+        return
+    end
+    if not assetModel or not assetModel:IsA("Model") then
+        if assetModel then assetModel:Destroy() end
+        fail("RBLX Terrain LOD asset " .. tostring(assetId) .. " did not load as a Model")
+        return
+    end
+    local children = assetModel:GetChildren()
+    if #children ~= 1 or (not children[1]:IsA("Model") and not children[1]:IsA("BasePart")) then
+        assetModel:Destroy()
+        fail("RBLX Terrain LOD asset " .. tostring(assetId) .. " must contain exactly one Model or BasePart")
+        return
+    end
+    local nextGroup = children[1]
+    local transformOk, transformError = pcall(function()
+        assetModel:ScaleTo(state.model:GetScale())
+        assetModel:PivotTo(state.model:GetPivot())
+    end)
+    if not transformOk then
+        assetModel:Destroy()
+        fail("RBLX Terrain could not position environment LOD tier " .. tostring(tier) .. ": " .. tostring(transformError))
+        return
+    end
+    nextGroup.Name = "RBLXTerrainLOD" .. tostring(tier)
+    -- Render LODs are never authoritative colliders. Collision stays in the
+    -- dedicated RBLXTerrainCollision group or in the hidden LOD0 fallback.
+    setGroupPhysics(nextGroup, false)
+    nextGroup.Parent = state.model
+    assetModel:Destroy()
+    if state.cancelled or requestId ~= state.requestId or not state.model.Parent then
+        nextGroup:Destroy()
+        finish()
+        return
+    end
+
+    local oldGroup = state.group
+    state.group = nextGroup
     state.tier = tier
+    state.failedTier = nil
+    state.retryAfter = nil
+    setGroupLocalTransparency(state.collisionProxy, 1)
+    if oldGroup and oldGroup ~= state.collisionProxy and oldGroup.Parent then
+        oldGroup:Destroy()
+    end
+    if state.initialLod0 ~= state.collisionProxy
+        and state.initialLod0 ~= nextGroup
+        and state.initialLod0.Parent then
+        state.initialLod0:Destroy()
+    end
+    finish()
 end
+
+local function requestTier(state, tier)
+    state.desiredTier = tier
+    if tier == state.tier then return end
+
+    -- When LOD0 itself is the collision proxy, reuse it instead of loading a
+    -- duplicate LOD0 asset. A stale in-flight load is invalidated safely.
+    if tier == 0 and state.collisionProxy == state.initialLod0 then
+        state.requestId += 1
+        state.loading = false
+        state.failedTier = nil
+        state.retryAfter = nil
+        local oldGroup = state.group
+        state.group = state.collisionProxy
+        state.tier = 0
+        setGroupLocalTransparency(state.collisionProxy, 0)
+        if oldGroup and oldGroup ~= state.collisionProxy and oldGroup.Parent then
+            oldGroup:Destroy()
+        end
+        return
+    end
+
+    if state.failedTier == tier and os.clock() < (state.retryAfter or 0) then
+        return
+    end
+    if state.loading then return end
+    state.loading = true
+    state.requestId += 1
+    local requestId = state.requestId
+    task.spawn(function()
+        loadTier(state, tier, requestId)
+        if state.cancelled then return end
+        if not state.loading and state.desiredTier ~= state.tier then
+            requestTier(state, state.desiredTier)
+        end
+    end)
+end
+
 local function attach(model)
     if states[model] or not model:IsA("Model") then return end
-    local groups = {
-        model:FindFirstChild("RBLXTerrainLOD0"),
-        model:FindFirstChild("RBLXTerrainLOD1"),
-        model:FindFirstChild("RBLXTerrainLOD2"),
+    local group, tier = loadedGroup(model)
+    if not group then return end
+    local assetIds = {
+        [0] = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODAsset0")),
+        [1] = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODAsset1")),
+        [2] = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODAsset2")),
     }
-    if not groups[1] or not groups[2] or not groups[3] then return end
-    local parts = {collectParts(groups[1]), collectParts(groups[2]), collectParts(groups[3])}
-    if #parts[1] == 0 or #parts[2] == 0 or #parts[3] == 0 then return end
-    local boundsCFrame, boundsSize = model:GetBoundingBox()
+    if not assetIds[0] or not assetIds[1] or not assetIds[2] then
+        warn(model:GetFullName() .. " is missing a published environment LOD asset ID. Keeping its authored LOD0 group.")
+        return
+    end
+    local offset = model:GetAttribute("RBLXTerrainEnvironmentLODCenterOffset")
+    if typeof(offset) ~= "Vector3" then offset = Vector3.zero end
+    local dedicatedCollision = model:FindFirstChild("RBLXTerrainCollision")
+    local collisionProxy = dedicatedCollision or group
+    if dedicatedCollision then
+        setGroupPhysics(group, false)
+        setGroupLocalTransparency(collisionProxy, 1)
+    end
     states[model] = {
-        parts = parts, center = boundsCFrame.Position, radius = boundsSize.Magnitude * 0.5,
+        model = model,
+        group = group,
+        tier = tier,
+        desiredTier = tier,
+        initialLod0 = group,
+        collisionProxy = collisionProxy,
+        assetIds = assetIds,
+        center = model:GetPivot():PointToWorldSpace(offset),
+        radius = math.max(0, tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODBoundsRadius")) or 0),
         medium = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODMedium")) or 320,
         low = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODLow")) or 900,
         hysteresis = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODHysteresis")) or 40,
-        tier = -1,
+        loading = false,
+        requestId = 0,
+        failedTier = nil,
+        retryAfter = 0,
+        cancelled = false,
     }
-    setTier(states[model], 0)
 end
+
 local function detach(model)
     local state = states[model]
     if not state then return end
-    for _, groupParts in ipairs(state.parts) do
-        for _, part in ipairs(groupParts) do
-            if part and part.Parent then part.LocalTransparencyModifier = 0 end
-        end
-    end
+    state.cancelled = true
+    state.requestId += 1
     states[model] = nil
 end
+
 for _, model in ipairs(CollectionService:GetTagged(TAG)) do task.spawn(attach, model) end
 CollectionService:GetInstanceAddedSignal(TAG):Connect(function(model) task.spawn(attach, model) end)
 CollectionService:GetInstanceRemovedSignal(TAG):Connect(detach)
+
 while true do
     local camera = workspace.CurrentCamera
     if camera then
         local position = camera.CFrame.Position
         for model, state in pairs(states) do
             if not model.Parent then
-                states[model] = nil
+                detach(model)
             else
                 local distance = math.max(0, (position - state.center).Magnitude - state.radius)
-                local tier = state.tier
+                local tier = state.desiredTier
                 if tier == 0 then
                     if distance > state.low + state.hysteresis then tier = 2
                     elseif distance > state.medium + state.hysteresis then tier = 1 end
@@ -2060,13 +2222,384 @@ while true do
                     if distance < state.medium - state.hysteresis then tier = 0
                     elseif distance < state.low - state.hysteresis then tier = 1 end
                 end
-                if tier ~= state.tier then setTier(state, tier) end
+                if tier ~= state.desiredTier then
+                    requestTier(state, tier)
+                elseif not state.loading and tier ~= state.tier then
+                    requestTier(state, tier)
+                end
             end
         end
     end
     task.wait(0.2)
 end
 ]==]
+
+local SERVER_LIVE_ECOLOGY_SOURCE = [==[
+local CollectionService = game:GetService("CollectionService")
+local ServerStorage = game:GetService("ServerStorage")
+local Workspace = game:GetService("Workspace")
+
+local TAG = "RBLXTerrainLiveEcology"
+local INTERVAL = 20
+local MAX_FIRE_SPREAD_TARGETS = 12
+local MAX_ACTIVE_FIRES = 8
+local MAX_SEEDLINGS_PER_TILE = 5000
+local liveFires = {}
+local tileSeedlingCounts = setmetatable({}, {__mode = "k"})
+local randomByModel = setmetatable({}, {__mode = "k"})
+
+local function clamp(value, minimum, maximum)
+    return math.max(minimum, math.min(maximum, value))
+end
+
+local function modelRandom(model)
+    local random = randomByModel[model]
+    if random then return random end
+    local id = tostring(model:GetAttribute("RBLXTerrainPlacementId") or model.Name)
+    local seed = 2166136261
+    for index = 1, #id do
+        seed = bit32.bxor(seed, string.byte(id, index))
+        seed = (seed * 16777619) % 2147483647
+    end
+    random = Random.new(math.max(1, seed))
+    randomByModel[model] = random
+    return random
+end
+
+local function findPart(model)
+    if model:IsA("BasePart") then return model end
+    if model:IsA("Model") then
+        local lod0 = model:FindFirstChild("RBLXTerrainLOD0")
+        if lod0 then
+            if lod0:IsA("BasePart") then return lod0 end
+            local lod0Part = lod0:FindFirstChildWhichIsA("BasePart", true)
+            if lod0Part then return lod0Part end
+        end
+        if model.PrimaryPart then return model.PrimaryPart end
+        return model:FindFirstChildWhichIsA("BasePart", true)
+    end
+    return nil
+end
+
+local function setBurning(model, burning)
+    local part = findPart(model)
+    if not part then return end
+    local fire = part:FindFirstChild("RBLXTerrainRuntimeFire")
+    if burning and not fire then
+        fire = Instance.new("Fire")
+        fire.Name = "RBLXTerrainRuntimeFire"
+        fire.Heat = 7
+        fire.Size = math.max(3, math.min(12, part.Size.Magnitude * 0.25))
+        fire.Parent = part
+    elseif not burning and fire then
+        fire:Destroy()
+    end
+end
+
+local function findEnvironmentTileFolder(instance)
+    local current = instance
+    while current and current ~= Workspace do
+        if current:IsA("Folder") and current:GetAttribute("RBLXTerrainManifestVersion") ~= nil then
+            return current
+        end
+        current = current.Parent
+    end
+    return nil
+end
+
+local function taggedModelFromPart(part)
+    local current = part
+    while current and current ~= Workspace do
+        if (current:IsA("Model") or current:IsA("BasePart"))
+            and CollectionService:HasTag(current, TAG) then
+            return current
+        end
+        current = current.Parent
+    end
+    return nil
+end
+
+local function trySpreadFire(source, now)
+    if #liveFires >= MAX_ACTIVE_FIRES then return end
+    local sourcePart = findPart(source)
+    if not sourcePart then return end
+    local parameters = OverlapParams.new()
+    parameters.FilterType = Enum.RaycastFilterType.Exclude
+    parameters.FilterDescendantsInstances = {source}
+    parameters.MaxParts = 256
+    local nearbyParts = Workspace:GetPartBoundsInRadius(sourcePart.Position, 18, parameters)
+    local seen = {}
+    local candidates = {}
+    for _, part in ipairs(nearbyParts) do
+        local target = taggedModelFromPart(part)
+        if target and target ~= source and not seen[target] then
+            seen[target] = true
+            local category = target:GetAttribute("RBLXTerrainCategory")
+            if (category == "tree" or category == "vegetation" or category == "riverbank")
+                and not target:GetAttribute("RBLXTerrainDead")
+                and not target:GetAttribute("RBLXTerrainBurning") then
+                table.insert(candidates, target)
+            end
+        end
+        if #candidates >= MAX_FIRE_SPREAD_TARGETS then break end
+    end
+    local random = modelRandom(source)
+    for _, target in ipairs(candidates) do
+        local moisture = clamp(tonumber(target:GetAttribute("RBLXTerrainWaterAvailability")) or 0.5, 0, 1)
+        local dryness = clamp(tonumber(Workspace:GetAttribute("RBLXTerrainClimateDryness")) or 0, 0, 1)
+        local pressure = clamp(tonumber(Workspace:GetAttribute("RBLXTerrainFirePressure")) or 0, 0, 1)
+        local probability = clamp((0.08 + 0.32 * dryness + 0.35 * pressure) * (1 - 0.55 * moisture), 0, 0.85)
+        if random:NextNumber() < probability then
+            target:SetAttribute("RBLXTerrainBurning", true)
+            target:SetAttribute("RBLXTerrainBurnUntil", now + random:NextNumber(18, 35))
+            table.insert(liveFires, target)
+            if #liveFires >= MAX_ACTIVE_FIRES then break end
+        end
+    end
+end
+
+local function tryCreateSeedling(parentModel, now)
+    local category = parentModel:GetAttribute("RBLXTerrainCategory")
+    if category ~= "tree" then return end
+    local generation = tonumber(parentModel:GetAttribute("RBLXTerrainSeedlingGeneration")) or 0
+    local maximumGenerations = tonumber(parentModel:GetAttribute("RBLXTerrainSeedDispersalGenerations")) or 3
+    if generation >= maximumGenerations then return end
+    local probability = clamp(tonumber(parentModel:GetAttribute("RBLXTerrainSeedDispersalProbability")) or 0.32, 0, 1)
+    if modelRandom(parentModel):NextNumber() >= probability * 0.00002 then return end
+
+    local tile = findEnvironmentTileFolder(parentModel)
+    if not tile then return end
+    local count = tileSeedlingCounts[tile]
+    if count == nil then
+        count = 0
+        for _, instance in ipairs(tile:GetDescendants()) do
+            if instance:GetAttribute("RBLXTerrainSeedling") == true then count += 1 end
+        end
+        tileSeedlingCounts[tile] = count
+    end
+    local maximum = tonumber(parentModel:GetAttribute("RBLXTerrainMaxSeedlings")) or MAX_SEEDLINGS_PER_TILE
+    if count >= math.min(MAX_SEEDLINGS_PER_TILE, maximum) then return end
+
+    local assetKey = parentModel:GetAttribute("RBLXTerrainAssetKey")
+    if type(assetKey) ~= "string" or assetKey == "" then return end
+    local folder = ServerStorage:FindFirstChild("RBLXTerrainAssets")
+    local template = folder and folder:FindFirstChild(assetKey)
+    if not template
+        or (not template:IsA("Model") and not template:IsA("BasePart"))
+        or not template.Archivable then return end
+    local sourcePart = findPart(parentModel)
+    if not sourcePart then return end
+
+    local random = modelRandom(parentModel)
+    local angle = random:NextNumber(0, math.pi * 2)
+    local distance = random:NextNumber(8, 36)
+    local candidate = sourcePart.Position + Vector3.new(math.cos(angle) * distance, 36, math.sin(angle) * distance)
+    local origin = parentModel:GetAttribute("RBLXTerrainSeedOrigin")
+    if typeof(origin) ~= "Vector3" then origin = sourcePart.Position end
+    local maximumDistance = math.max(8, tonumber(parentModel:GetAttribute("RBLXTerrainSeedDispersalDistance")) or 48)
+    local rayParameters = RaycastParams.new()
+    rayParameters.FilterType = Enum.RaycastFilterType.Exclude
+    rayParameters.FilterDescendantsInstances = {parentModel}
+    local hit = Workspace:Raycast(candidate, Vector3.new(0, -100, 0), rayParameters)
+    if not hit or hit.Normal.Y < 0.45 then return end
+    local flatOffset = Vector3.new(hit.Position.X - origin.X, 0, hit.Position.Z - origin.Z)
+    if flatOffset.Magnitude > maximumDistance then return end
+
+    local seedling = template:Clone()
+    if seedling:IsA("Model") then
+        local collisionProxy = seedling:FindFirstChild("RBLXTerrainCollision")
+        if collisionProxy then collisionProxy:Destroy() end
+        for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
+            local inactive = seedling:FindFirstChild(name)
+            if inactive then inactive:Destroy() end
+        end
+    end
+    local scale = math.max(0.15, (tonumber(parentModel:GetAttribute("RBLXTerrainBaseScale")) or 1) * 0.24)
+    if seedling:IsA("Model") then
+        seedling:ScaleTo(scale)
+    else
+        seedling.Size = template.Size * scale
+    end
+    seedling:PivotTo(CFrame.new(hit.Position) * CFrame.Angles(0, random:NextNumber(0, math.pi * 2), 0))
+    seedling.Name = tostring(assetKey) .. "_RuntimeSeedling"
+    seedling:SetAttribute("RBLXTerrainGenerated", true)
+    seedling:SetAttribute("RBLXTerrainAssetKey", assetKey)
+    seedling:SetAttribute("RBLXTerrainCategory", "tree")
+    seedling:SetAttribute("RBLXTerrainSeedling", true)
+    seedling:SetAttribute("RBLXTerrainSeedlingGeneration", generation + 1)
+    seedling:SetAttribute("RBLXTerrainAgeYears", 0)
+    seedling:SetAttribute("RBLXTerrainGrowth", 0.02)
+    seedling:SetAttribute("RBLXTerrainHealth", 0.75)
+    seedling:SetAttribute("RBLXTerrainBaseScale", scale / (0.62 + 0.38 * 0.02))
+    seedling:SetAttribute("RBLXTerrainLastScale", scale)
+    seedling:SetAttribute("RBLXTerrainPlacementId",
+        tostring(parentModel:GetAttribute("RBLXTerrainPlacementId") or parentModel.Name) .. ":seedling:" .. tostring(count + 1))
+    seedling:SetAttribute("RBLXTerrainSoilNutrient", tonumber(parentModel:GetAttribute("RBLXTerrainSoilNutrient")) or 0.5)
+    seedling:SetAttribute("RBLXTerrainWaterAvailability", tonumber(parentModel:GetAttribute("RBLXTerrainWaterAvailability")) or 0.5)
+    seedling:SetAttribute("RBLXTerrainRuntimeSeed", true)
+    seedling:SetAttribute("RBLXTerrainSeedOrigin", origin)
+    seedling:SetAttribute("RBLXTerrainSeedDispersalDistance", maximumDistance)
+    seedling:SetAttribute("RBLXTerrainSeedDispersalProbability", probability)
+    seedling:SetAttribute("RBLXTerrainSeedDispersalGenerations", maximumGenerations)
+    seedling:SetAttribute("RBLXTerrainMaxSeedlings", maximum)
+    local seedlingParts = {}
+    if seedling:IsA("BasePart") then
+        table.insert(seedlingParts, seedling)
+    end
+    for _, descendant in ipairs(seedling:GetDescendants()) do
+        if descendant:IsA("BasePart") then
+            table.insert(seedlingParts, descendant)
+        end
+    end
+    for _, part in ipairs(seedlingParts) do
+        part.Anchored = true
+        if part.Name ~= "RBLXTerrainLOD0" then
+            part.CanQuery = true
+        end
+    end
+    local parent = parentModel.Parent
+    seedling.Parent = parent
+    CollectionService:AddTag(seedling, TAG)
+    tileSeedlingCounts[tile] = count + 1
+end
+
+local function updateModel(model, now, dryness)
+    if not model.Parent then
+        randomByModel[model] = nil
+        return
+    end
+    local category = model:GetAttribute("RBLXTerrainCategory")
+    if category ~= "tree" and category ~= "vegetation" and category ~= "riverbank" then return end
+    if model:GetAttribute("RBLXTerrainDead") == true then
+        model:SetAttribute("RBLXTerrainFireEvent", false)
+        model:SetAttribute("RBLXTerrainBurning", false)
+        setBurning(model, false)
+        return
+    end
+
+    local health = clamp(tonumber(model:GetAttribute("RBLXTerrainHealth")) or 0.75, 0, 1)
+    local growth = clamp(tonumber(model:GetAttribute("RBLXTerrainGrowth")) or 0, 0, 1)
+    local soil = clamp(tonumber(model:GetAttribute("RBLXTerrainSoilNutrient")) or 0.5, 0, 1)
+    local water = clamp(tonumber(model:GetAttribute("RBLXTerrainWaterAvailability")) or 0.5, 0, 1)
+    local stress = clamp(dryness * (1 - water) * (1.1 - soil * 0.45), 0, 1)
+    local firePressure = clamp(tonumber(Workspace:GetAttribute("RBLXTerrainFirePressure")) or 0, 0, 1)
+    local previousTick = tonumber(model:GetAttribute("RBLXTerrainRuntimeLastTick")) or now
+    local elapsedMinutes = clamp((now - previousTick) / 60, 0, 10)
+    model:SetAttribute("RBLXTerrainRuntimeLastTick", now)
+
+    local healthDelta = (0.0025 * (soil + water) - 0.0035 * stress) * elapsedMinutes
+    if model:GetAttribute("RBLXTerrainBurning") == true then
+        healthDelta -= 0.08 * elapsedMinutes
+        if now >= (tonumber(model:GetAttribute("RBLXTerrainBurnUntil")) or now) then
+            model:SetAttribute("RBLXTerrainBurning", false)
+            model:SetAttribute("RBLXTerrainFireEvent", false)
+            model:SetAttribute("RBLXTerrainDead", true)
+            model:SetAttribute("RBLXTerrainBurnUntil", nil)
+            setBurning(model, false)
+            health = 0
+        end
+    end
+    health = clamp(health + healthDelta, 0, 1)
+    growth = clamp(growth + (0.0015 * soil * water - 0.001 * stress) * elapsedMinutes, 0, 1)
+    model:SetAttribute("RBLXTerrainHealth", health)
+    model:SetAttribute("RBLXTerrainGrowth", growth)
+    model:SetAttribute("RBLXTerrainDroughtStress", stress)
+    model:SetAttribute("RBLXTerrainAgeYears",
+        math.max(0, (tonumber(model:GetAttribute("RBLXTerrainAgeYears")) or 0) + elapsedMinutes / 525600))
+    local scale = tonumber(model:GetAttribute("RBLXTerrainBaseScale")) or 1
+    local currentScale = math.max(0.1, scale * (0.62 + 0.38 * growth))
+    if model:IsA("Model") then
+        pcall(function() model:ScaleTo(currentScale) end)
+    elseif model:IsA("BasePart") then
+        local ratio = currentScale / math.max(0.01, tonumber(model:GetAttribute("RBLXTerrainLastScale")) or currentScale)
+        model.Size = model.Size * ratio
+    end
+    model:SetAttribute("RBLXTerrainLastScale", currentScale)
+
+    if health <= 0.02 and model:GetAttribute("RBLXTerrainDead") ~= true then
+        model:SetAttribute("RBLXTerrainDead", true)
+        model:SetAttribute("RBLXTerrainFireEvent", false)
+        setBurning(model, false)
+    end
+
+    local alive = health > 0.02 and model:GetAttribute("RBLXTerrainDead") ~= true
+    if model:GetAttribute("RBLXTerrainDead") == true then
+        model:SetAttribute("RBLXTerrainFireEvent", false)
+    end
+    if alive and firePressure > 0 and dryness > 0.35
+        and model:GetAttribute("RBLXTerrainBurning") ~= true
+        and #liveFires < MAX_ACTIVE_FIRES
+        and modelRandom(model):NextNumber() < firePressure * dryness * 0.00002 then
+        model:SetAttribute("RBLXTerrainBurning", true)
+        model:SetAttribute("RBLXTerrainBurnUntil", now + 25)
+        table.insert(liveFires, model)
+    end
+    if alive and model:GetAttribute("RBLXTerrainFireEvent") == true
+        and model:GetAttribute("RBLXTerrainBurning") ~= true then
+        -- Fire events are one-shot inputs from the offline snapshot or game logic.
+        model:SetAttribute("RBLXTerrainFireEvent", false)
+        model:SetAttribute("RBLXTerrainBurning", true)
+        model:SetAttribute("RBLXTerrainBurnUntil", now + 25)
+        table.insert(liveFires, model)
+    end
+    if model:GetAttribute("RBLXTerrainBurning") == true and alive then
+        setBurning(model, true)
+        trySpreadFire(model, now)
+    elseif not alive and model:GetAttribute("RBLXTerrainBurning") == true then
+        model:SetAttribute("RBLXTerrainBurning", false)
+        setBurning(model, false)
+    end
+    if health > 0.45 and growth > 0.45 and not model:GetAttribute("RBLXTerrainDead") then
+        tryCreateSeedling(model, now)
+    end
+end
+
+while true do
+    local now = os.clock()
+    local dryness = clamp(tonumber(Workspace:GetAttribute("RBLXTerrainClimateDryness")) or 0, 0, 1)
+    local tagged = CollectionService:GetTagged(TAG)
+    for firstIndex = 1, #tagged, 64 do
+        local lastIndex = math.min(#tagged, firstIndex + 63)
+        for index = firstIndex, lastIndex do
+            updateModel(tagged[index], now, dryness)
+        end
+        if lastIndex < #tagged then
+            task.wait()
+        end
+    end
+    local active = {}
+    for _, model in ipairs(liveFires) do
+        if model.Parent and model:GetAttribute("RBLXTerrainBurning") == true then
+            table.insert(active, model)
+        end
+    end
+    liveFires = active
+    task.wait(INTERVAL)
+end
+]==]
+
+local function ensureLiveEcologyController()
+    local existing = ServerScriptService:FindFirstChild("RBLXTerrainLiveEcology")
+    if existing and (
+        not existing:IsA("Script") or existing:GetAttribute("RBLXTerrainGenerated") ~= true
+    ) then
+        error("ServerScriptService.RBLXTerrainLiveEcology already exists and is not managed by RBLX Terrain Studio.")
+    end
+    local controller = existing
+    if not controller then
+        controller = Instance.new("Script")
+        controller.Name = "RBLXTerrainLiveEcology"
+        controller:SetAttribute("RBLXTerrainGenerated", true)
+        controller.Enabled = false
+        controller.Source = SERVER_LIVE_ECOLOGY_SOURCE
+        controller.Parent = ServerScriptService
+        controller.Enabled = true
+        environmentWriteCount += 1
+    else
+        controller.Source = SERVER_LIVE_ECOLOGY_SOURCE
+    end
+    return controller
+end
 
 local function ensureEnvironmentLodController()
     local scripts = StarterPlayer:FindFirstChildOfClass("StarterPlayerScripts")
@@ -2084,10 +2617,12 @@ local function ensureEnvironmentLodController()
         controller = Instance.new("LocalScript")
         controller.Name = "RBLXTerrainEnvironmentLODController"
         controller:SetAttribute("RBLXTerrainGenerated", true)
+        controller.Source = CLIENT_ENVIRONMENT_LOD_CONTROLLER_SOURCE
         controller.Parent = scripts
         environmentWriteCount += 1
+    else
+        controller.Source = CLIENT_ENVIRONMENT_LOD_CONTROLLER_SOURCE
     end
-    controller.Source = CLIENT_ENVIRONMENT_LOD_CONTROLLER_SOURCE
     return controller
 end
 
@@ -2098,6 +2633,162 @@ local function collectEnvironmentLodParts(group)
         if descendant:IsA("BasePart") then table.insert(parts, descendant) end
     end
     return parts
+end
+
+local ENVIRONMENT_COLLISION_CELL_STUDS = 48
+local ENVIRONMENT_COLLISION_MAX_CELLS_PER_PART = 256
+
+local function collectEnvironmentCollisionParts(instance)
+    local root = instance
+    if instance:IsA("Model") then
+        local collision = instance:FindFirstChild("RBLXTerrainCollision")
+        local lod0 = instance:FindFirstChild("RBLXTerrainLOD0")
+        if collision then
+            root = collision
+        elseif lod0 then
+            root = lod0
+        end
+    end
+    local parts = {}
+    if root:IsA("BasePart") and root:GetAttribute("RBLXTerrainCollisionIgnore") ~= true then
+        table.insert(parts, root)
+    end
+    for _, descendant in ipairs(root:GetDescendants()) do
+        if descendant:IsA("BasePart") and descendant:GetAttribute("RBLXTerrainCollisionIgnore") ~= true then
+            table.insert(parts, descendant)
+        end
+    end
+    return parts
+end
+
+local function environmentPartOBB(part)
+    local frame = part.CFrame
+    local half = part.Size * 0.5
+    local axes = {frame.RightVector, frame.UpVector, frame.LookVector}
+    local extent = Vector3.new(
+        math.abs(axes[1].X) * half.X + math.abs(axes[2].X) * half.Y + math.abs(axes[3].X) * half.Z,
+        math.abs(axes[1].Y) * half.X + math.abs(axes[2].Y) * half.Y + math.abs(axes[3].Y) * half.Z,
+        math.abs(axes[1].Z) * half.X + math.abs(axes[2].Z) * half.Y + math.abs(axes[3].Z) * half.Z
+    )
+    return {
+        part = part,
+        center = frame.Position,
+        axes = axes,
+        half = half,
+        minimum = frame.Position - extent,
+        maximum = frame.Position + extent,
+    }
+end
+
+local function obbIntersectsEnvironment(left, right, margin)
+    local delta = right.center - left.center
+    local function separates(axis)
+        local magnitude = axis.Magnitude
+        if magnitude < 1e-6 then return false end
+        local unit = axis / magnitude
+        local leftRadius =
+            math.abs(unit:Dot(left.axes[1])) * left.half.X +
+            math.abs(unit:Dot(left.axes[2])) * left.half.Y +
+            math.abs(unit:Dot(left.axes[3])) * left.half.Z
+        local rightRadius =
+            math.abs(unit:Dot(right.axes[1])) * right.half.X +
+            math.abs(unit:Dot(right.axes[2])) * right.half.Y +
+            math.abs(unit:Dot(right.axes[3])) * right.half.Z
+        return math.abs(delta:Dot(unit)) >= leftRadius + rightRadius + margin
+    end
+    for _, axis in ipairs(left.axes) do
+        if separates(axis) then return false end
+    end
+    for _, axis in ipairs(right.axes) do
+        if separates(axis) then return false end
+    end
+    for _, leftAxis in ipairs(left.axes) do
+        for _, rightAxis in ipairs(right.axes) do
+            if separates(leftAxis:Cross(rightAxis)) then return false end
+        end
+    end
+    return true
+end
+
+local function environmentOBBCellKeys(box, padding)
+    local cell = ENVIRONMENT_COLLISION_CELL_STUDS
+    local margin = math.max(0, tonumber(padding) or 0)
+    local minX = math.floor((box.minimum.X - margin) / cell)
+    local minY = math.floor((box.minimum.Y - margin) / cell)
+    local minZ = math.floor((box.minimum.Z - margin) / cell)
+    local maxX = math.floor((box.maximum.X + margin) / cell)
+    local maxY = math.floor((box.maximum.Y + margin) / cell)
+    local maxZ = math.floor((box.maximum.Z + margin) / cell)
+    local volume = (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1)
+    if volume > ENVIRONMENT_COLLISION_MAX_CELLS_PER_PART then return nil end
+    local keys = {}
+    for x = minX, maxX do
+        for y = minY, maxY do
+            for z = minZ, maxZ do
+                table.insert(keys, tostring(x) .. ":" .. tostring(y) .. ":" .. tostring(z))
+            end
+        end
+    end
+    return keys
+end
+
+local function environmentCollisionOverlaps(candidateBoxes, buckets, largeBoxes, allBoxes, margin)
+    for _, candidate in ipairs(candidateBoxes) do
+        local seen = {}
+        local keys = environmentOBBCellKeys(candidate, margin)
+        local possible = {}
+        if keys then
+            for _, box in ipairs(largeBoxes) do
+                if not seen[box] then
+                    seen[box] = true
+                    table.insert(possible, box)
+                end
+            end
+            for _, key in ipairs(keys) do
+                for _, box in ipairs(buckets[key] or {}) do
+                    if not seen[box] then
+                        seen[box] = true
+                        table.insert(possible, box)
+                    end
+                end
+            end
+        else
+            possible = allBoxes
+        end
+        for _, other in ipairs(possible) do
+            if obbIntersectsEnvironment(candidate, other, margin) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function insertEnvironmentCollisionBoxes(boxes, buckets, largeBoxes, allBoxes)
+    for _, box in ipairs(boxes) do
+        table.insert(allBoxes, box)
+        local keys = environmentOBBCellKeys(box)
+        if not keys then
+            table.insert(largeBoxes, box)
+        else
+            for _, key in ipairs(keys) do
+                local bucket = buckets[key]
+                if not bucket then
+                    bucket = {}
+                    buckets[key] = bucket
+                end
+                table.insert(bucket, box)
+            end
+        end
+    end
+end
+
+local function buildEnvironmentCollisionBoxes(instance)
+    local boxes = {}
+    for _, part in ipairs(collectEnvironmentCollisionParts(instance)) do
+        table.insert(boxes, environmentPartOBB(part))
+    end
+    return boxes
 end
 
 getCustomEnvironmentLodGroups = function(template)
@@ -2119,6 +2810,89 @@ getCustomEnvironmentLodGroups = function(template)
         end
     end
     return true
+end
+
+local function publishEnvironmentLodAssets()
+    local assetFolder = ServerStorage:FindFirstChild("RBLXTerrainAssets")
+    if not assetFolder or not assetFolder:IsA("Folder") then
+        error("Create ServerStorage/RBLXTerrainAssets and add environment templates first.")
+    end
+    local creatorTypeText = string.lower(string.gsub(assetCreatorTypeInput.Text, "%s+", ""))
+    local creatorType = creatorTypeText == "group" and Enum.AssetCreatorType.Group
+        or creatorTypeText == "user" and Enum.AssetCreatorType.User
+        or nil
+    if not creatorType then error("Asset creator type must be User or Group.") end
+    local creatorIdText = string.gsub(assetCreatorIdInput.Text, "%s+", "")
+    local creatorId = nil
+    if creatorIdText ~= "" then
+        creatorId = tonumber(creatorIdText)
+        if not creatorId or creatorId <= 0 or creatorId % 1 ~= 0 then
+            error("Creator ID must be a positive whole number.")
+        end
+    elseif creatorType == Enum.AssetCreatorType.Group then
+        error("A Group creator requires an explicit group ID.")
+    end
+
+    local templates = assetFolder:GetChildren()
+    table.sort(templates, function(left, right) return left.Name < right.Name end)
+    local published = 0
+    local alreadyRegistered = 0
+    local eligible = 0
+    for _, template in ipairs(templates) do
+        if cancelRequested then
+            setStatus(string.format("Environment LOD publishing cancelled after %d new assets. Uploaded assets remain in the creator inventory.", published))
+            return
+        end
+        if getCustomEnvironmentLodGroups(template) then
+            eligible += 1
+            for tier = 0, 2 do
+                local attributeName = "RBLXTerrainEnvironmentLODAsset" .. tostring(tier)
+                local registeredId = tonumber(template:GetAttribute(attributeName))
+                if registeredId and registeredId > 0 then
+                    alreadyRegistered += 1
+                else
+                    local sourceGroup = template:FindFirstChild("RBLXTerrainLOD" .. tostring(tier))
+                    local wrapper = Instance.new("Model")
+                    wrapper.Name = template.Name .. "_LOD" .. tostring(tier)
+                    local copy = sourceGroup:Clone()
+                    copy.Parent = wrapper
+                    wrapper:PivotTo(template:GetPivot())
+                    local options = {
+                        Name = string.sub("RBLX Terrain " .. template.Name .. " LOD" .. tostring(tier), 1, 50),
+                        Description = "RBLX Terrain Studio authored environment LOD tier " .. tostring(tier),
+                        CreatorType = creatorType,
+                        IsPackage = false,
+                    }
+                    if creatorId then options.CreatorId = creatorId end
+                    local ok, content = pcall(function()
+                        return AssetService:CreatePlatformContentAsync(wrapper, Enum.AssetType.Model, options)
+                    end)
+                    wrapper:Destroy()
+                    if not ok then
+                        error("Could not publish " .. template.Name .. " LOD" .. tostring(tier) ..
+                            ". Check Studio asset-creation permission, creator rights and asset moderation: " .. tostring(content))
+                    end
+                    local uriOk, uri = pcall(function() return content.Uri end)
+                    local idText = uriOk and type(uri) == "string" and string.match(uri, "^rbxassetid://(%d+)") or nil
+                    local assetId = tonumber(idText)
+                    if not assetId or assetId <= 0 then
+                        error("Roblox returned an unrecognized Model asset URI for " .. template.Name .. " LOD" .. tostring(tier))
+                    end
+                    template:SetAttribute(attributeName, assetId)
+                    environmentWriteCount += 1
+                    published += 1
+                    setStatus(string.format("Published %d custom environment LOD asset(s); processing %s tier %d.", published, template.Name, tier))
+                end
+            end
+        end
+    end
+    if eligible == 0 then
+        error("No templates with complete RBLXTerrainLOD0/1/2 groups were found.")
+    end
+    setStatus(string.format(
+        "Environment LOD assets ready: %d template(s), %d new Model asset(s), %d existing registrations reused. Clear a template's RBLXTerrainEnvironmentLODAsset0/1/2 attribute to republish that tier.",
+        eligible, published, alreadyRegistered
+    ))
 end
 
 local function placeEnvironmentInstances(data)
@@ -2156,7 +2930,24 @@ local function placeEnvironmentInstances(data)
         hasCustomEnvironmentLod = hasCustomEnvironmentLod or hasCustomLod
     end
     local environmentLod = manifest.generation.lod or {}
+    local ecologySettings = manifest.generation.ecology or {}
+    if ecologySettings.runtime_enabled == true then
+        ensureLiveEcologyController()
+    end
     if environmentLod.enabled and hasCustomEnvironmentLod then
+        for _, assetKey in ipairs(manifest.asset_library.asset_keys) do
+            if templateCustomLod[assetKey] then
+                for tier = 0, 2 do
+                    local assetId = tonumber(templates[assetKey]:GetAttribute(
+                        "RBLXTerrainEnvironmentLODAsset" .. tostring(tier)
+                    ))
+                    if not assetId or assetId <= 0 then
+                        error("Publish custom environment LOD Model assets before placing " .. assetKey ..
+                            ". Use the Studio companion's Publish custom environment LOD assets action.")
+                    end
+                end
+            end
+        end
         ensureEnvironmentLodController()
     end
 
@@ -2203,6 +2994,34 @@ local function placeEnvironmentInstances(data)
     local spatialSectorSize = 256
     local spatialSectors = {}
     local spatialSectorCount = 0
+    local collisionConfig = manifest.generation.collision or {}
+    local useThreeDimensionalCollision =
+        collisionConfig.enabled == true and collisionConfig.deferred_to_studio == true
+    local collisionMargin = tonumber(collisionConfig.margin_studs) or 1
+    local collisionBuckets = {}
+    local largeCollisionBoxes = {}
+    local acceptedCollisionBoxes = {}
+    local rejectedByThreeDimensionalCollision = 0
+    -- Include placements from already imported neighboring tile folders so
+    -- the per-tile Studio pass also catches overlaps across tile boundaries.
+    if useThreeDimensionalCollision then
+        for _, existingTile in ipairs(environmentRoot:GetChildren()) do
+            if existingTile ~= tileFolder
+                and existingTile:IsA("Folder")
+                and existingTile:GetAttribute("RBLXTerrainGenerated") == true then
+                for _, existingPlacement in ipairs(existingTile:GetDescendants()) do
+                    if existingPlacement:IsA("Model")
+                        and existingPlacement:GetAttribute("RBLXTerrainGenerated") == true
+                        and existingPlacement:GetAttribute("RBLXTerrainAssetKey") ~= nil then
+                        insertEnvironmentCollisionBoxes(
+                            buildEnvironmentCollisionBoxes(existingPlacement),
+                            collisionBuckets, largeCollisionBoxes, acceptedCollisionBoxes
+                        )
+                    end
+                end
+            end
+        end
+    end
     for index, placement in ipairs(manifest.instances) do
         if cancelRequested then
             importCancelled = true
@@ -2223,9 +3042,26 @@ local function placeEnvironmentInstances(data)
             clone:ScaleTo(scale)
             local hasCustomLod = templateCustomLod[placement.asset_key]
             local customLodEnabled = environmentLod.enabled and hasCustomLod
-            if hasCustomLod and not customLodEnabled then
-                -- Keep only the highest-quality group when custom LOD is disabled.
-                -- The source template in ServerStorage remains unchanged.
+            if customLodEnabled then
+                local boundsCFrame, boundsSize = clone:GetBoundingBox()
+                local pivot = clone:GetPivot()
+                clone:SetAttribute("RBLXTerrainEnvironmentLODScale", scale)
+                clone:SetAttribute("RBLXTerrainEnvironmentLODBoundsRadius", boundsSize.Magnitude * 0.5)
+                clone:SetAttribute(
+                    "RBLXTerrainEnvironmentLODCenterOffset",
+                    pivot:PointToObjectSpace(boundsCFrame.Position)
+                )
+                for tier = 0, 2 do
+                    local assetId = tonumber(template:GetAttribute(
+                        "RBLXTerrainEnvironmentLODAsset" .. tostring(tier)
+                    ))
+                    clone:SetAttribute("RBLXTerrainEnvironmentLODAsset" .. tostring(tier), assetId)
+                end
+                for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
+                    local inactive = clone:FindFirstChild(name)
+                    if inactive then inactive:Destroy() end
+                end
+            elseif hasCustomLod then
                 for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
                     local inactive = clone:FindFirstChild(name)
                     if inactive then inactive:Destroy() end
@@ -2254,6 +3090,18 @@ local function placeEnvironmentInstances(data)
             end)
         end
         clone:PivotTo(target)
+        local candidateCollisionBoxes = {}
+        if useThreeDimensionalCollision then
+            candidateCollisionBoxes = buildEnvironmentCollisionBoxes(clone)
+            if environmentCollisionOverlaps(
+                candidateCollisionBoxes, collisionBuckets, largeCollisionBoxes,
+                acceptedCollisionBoxes, collisionMargin
+            ) then
+                clone:Destroy()
+                rejectedByThreeDimensionalCollision += 1
+                continue
+            end
+        end
         clone:SetAttribute("RBLXTerrainGenerated", true)
         clone:SetAttribute("RBLXTerrainAssetKey", placement.asset_key)
         clone:SetAttribute("RBLXTerrainCategory", placement.category)
@@ -2266,15 +3114,18 @@ local function placeEnvironmentInstances(data)
                 tonumber(environmentLod.custom_low_distance_studs) or 900)
             clone:SetAttribute("RBLXTerrainEnvironmentLODHysteresis",
                 tonumber(environmentLod.custom_hysteresis_studs) or 40)
-            for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
-                local group = clone:FindFirstChild(name)
-                for _, part in ipairs(collectEnvironmentLodParts(group)) do
-                    part.CanCollide = false
-                    part.CanTouch = false
-                    part.CanQuery = false
-                end
-            end
             CollectionService:AddTag(clone, "RBLXTerrainEnvironmentLODGroup")
+        end
+        if ecologySettings.runtime_enabled == true and placement.ecology then
+            local growth = math.max(0, math.min(1, tonumber(placement.ecology.growth) or 0))
+            clone:SetAttribute("RBLXTerrainRuntimeEcology", true)
+            clone:SetAttribute("RBLXTerrainBaseScale", scale / math.max(0.62, 0.62 + 0.38 * growth))
+            clone:SetAttribute("RBLXTerrainLastScale", scale)
+            clone:SetAttribute("RBLXTerrainSeedDispersalProbability", tonumber(ecologySettings.seed_dispersal_probability) or 0.32)
+            clone:SetAttribute("RBLXTerrainSeedDispersalGenerations", tonumber(ecologySettings.seed_dispersal_generations_requested) or 3)
+            clone:SetAttribute("RBLXTerrainMaxSeedlings", tonumber(ecologySettings.max_seedlings_per_tile) or 5000)
+            clone:SetAttribute("RBLXTerrainSeedOrigin", clone:GetPivot().Position)
+            clone:SetAttribute("RBLXTerrainSeedDispersalDistance", tonumber(ecologySettings.seed_dispersal_distance_studs) or 48)
         end
         if placement.ecology then
             clone:SetAttribute("RBLXTerrainAgeYears", placement.ecology.age_years)
@@ -2345,6 +3196,15 @@ local function placeEnvironmentInstances(data)
             spatialSectorCount += 1
         end
         clone.Parent = sector
+        if useThreeDimensionalCollision then
+            insertEnvironmentCollisionBoxes(
+                candidateCollisionBoxes, collisionBuckets, largeCollisionBoxes,
+                acceptedCollisionBoxes
+            )
+        end
+        if clone:GetAttribute("RBLXTerrainRuntimeEcology") == true then
+            CollectionService:AddTag(clone, "RBLXTerrainLiveEcology")
+        end
         placed += 1
         environmentWriteCount += 1
         if placed % batchSize == 0 then
@@ -2358,10 +3218,11 @@ local function placeEnvironmentInstances(data)
     if not importCancelled then
         local counts = manifest.generation.counts or {}
         setStatus(string.format(
-            "Placed %d ecosystem instances in %d stream sectors for %s (%d trees, %d rocks, %d ground plants, %d riparian plants, %d debris pieces, %d ice features).",
+            "Placed %d ecosystem instances in %d stream sectors for %s (%d trees, %d rocks, %d ground plants, %d riparian plants, %d debris pieces, %d ice features); %d rejected by 3D model bounds.",
             placed, spatialSectorCount, tileName,
             counts.tree or 0, counts.rock or 0, counts.vegetation or 0,
-            counts.riverbank or 0, counts.debris or 0, counts.ice or 0
+            counts.riverbank or 0, counts.debris or 0, counts.ice or 0,
+            rejectedByThreeDimensionalCollision
         ))
     end
 end
@@ -3940,6 +4801,52 @@ end
 
 generateAssetsButton.Activated:Connect(generateMissingStarterAssets)
 
+publishEnvironmentLodButton.Activated:Connect(function()
+    if importing then return end
+    importing = true
+    cancelRequested = false
+    environmentWriteCount = 0
+    publishEnvironmentLodButton.Active = false
+    generateAssetsButton.Active = false
+    environmentButton.Active = false
+    importButton.Active = false
+    buildButton.Active = false
+    local recording = ChangeHistoryService:TryBeginRecording(
+        "RBLXTerrainStudioEnvironmentLODAssets",
+        "Publish RBLX Terrain Environment LOD Assets"
+    )
+    if not recording then
+        importing = false
+        publishEnvironmentLodButton.Active = true
+        generateAssetsButton.Active = true
+        environmentButton.Active = imported ~= nil and imported.environment ~= nil
+        importButton.Active = true
+        buildButton.Active = imported ~= nil
+        setStatus("Could not start a Studio Undo recording. No environment LOD assets were published.")
+        return
+    end
+    local ok, err = pcall(publishEnvironmentLodAssets)
+    local finishOperation = environmentWriteCount > 0
+        and Enum.FinishRecordingOperation.Commit
+        or Enum.FinishRecordingOperation.Cancel
+    local finishOk, finishError = pcall(function()
+        ChangeHistoryService:FinishRecording(recording, finishOperation)
+    end)
+    if not finishOk then
+        setStatus("Environment LOD publishing finished, but Studio could not finalize its Undo record: " .. tostring(finishError))
+    elseif not ok then
+        setStatus("Environment LOD publishing stopped after " .. tostring(environmentWriteCount) ..
+            " registry change(s): " .. tostring(err) ..
+            ". Any uploaded Models remain in the creator inventory.")
+    end
+    importing = false
+    publishEnvironmentLodButton.Active = true
+    generateAssetsButton.Active = true
+    environmentButton.Active = imported ~= nil and imported.environment ~= nil
+    importButton.Active = true
+    buildButton.Active = imported ~= nil
+end)
+
 
 local function indexSelectedFiles(files)
     local byName = {}
@@ -4197,6 +5104,7 @@ end
 
 local function setWorldImportControlsEnabled(enabled)
     worldHandoffButton.Active = enabled
+    publishEnvironmentLodButton.Active = enabled
     importButton.Active = enabled
     buildButton.Active = enabled and imported ~= nil
     environmentButton.Active = enabled and imported ~= nil and imported.environment ~= nil

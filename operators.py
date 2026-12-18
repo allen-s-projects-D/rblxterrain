@@ -25,11 +25,13 @@ from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight
 from .rblxterrain.mesh_export import (
     grid_lod_indices, write_mesh_binary, encode_texture_rgba,
     write_image_texture_rgba, encode_image_pixels_rgba,
-    blend_albedo_rgba8_layers,
+    blend_albedo_rgba8_layers, blend_pbr_rgba8_layers,
+    pack_udim_tiles_rgba8, resize_rgba8_image,
+    map_udim_uv_to_atlas,
     MAX_MESH_PACKAGE_BYTES, MAX_MESH_PACKAGE_TEXTURE_BYTES,
     validate_mesh_package_budgets,
 )
-from .rblxterrain.mesh_volume import build_collision_volume, rasterize_displaced_heightfield, MAX_VOLUME_GRID_POINTS
+from .rblxterrain.mesh_volume import build_collision_volume, rasterize_displaced_heightfield, validate_closed_triangle_mesh, MAX_VOLUME_GRID_POINTS
 from .rblxterrain.pbr import bake_pbr_texture_maps, build_pbr_paint_grid
 from .rblxterrain.caves import build_geology_features, clip_manual_cave_features
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MAX_MESH_CHUNKS
@@ -464,6 +466,11 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         description="Refuse generation when the calibrated peak estimate exceeds this limit",
         default=4096, min=256, max=65536,
     )
+    generation_use_process_worker: BoolProperty(
+        name="Use Isolated Generation Worker",
+        description="Run base heightfield, hydraulic erosion and thermal/scree calculations in an isolated background process; Blender data is only touched on the foreground thread",
+        default=False,
+    )
     generation_memory_calibration_ratio: FloatProperty(
         name="Measured RAM Calibration",
         description="Per-user multiplier learned from observed process RSS during completed generations",
@@ -575,8 +582,18 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     environment_max_scale: FloatProperty(name="Maximum Instance Scale", default=1.28, min=0.25, max=2.5)
     environment_max_instances_per_tile: IntProperty(name="Maximum Instances per Tile", default=12000, min=1, max=50000)
     environment_collision_enabled: BoolProperty(name="Avoid Environment Collisions", default=True)
+    environment_collision_use_3d_bounds: BoolProperty(
+        name="Use Studio 3D Model-Bounds Collision",
+        description="Defer collision selection to Roblox Studio using actual oriented LOD0 part bounds instead of estimated 2D asset footprints",
+        default=True,
+    )
     environment_collision_margin_studs: FloatProperty(name="Collision Clearance (studs)", default=1.0, min=0.0, max=8.0)
     environment_ecology_enabled: BoolProperty(name="Simulate Ecological Growth", default=True)
+    environment_runtime_ecology_enabled: BoolProperty(
+        name="Enable Live Runtime Ecology",
+        description="Generate an optional server-side ecology controller for runtime growth, drought stress, fire and bounded seed dispersal",
+        default=False,
+    )
     environment_ecology_years: IntProperty(name="Ecological Age (years)", default=30, min=0, max=300)
     environment_soil_fertility: FloatProperty(name="Soil Fertility", default=0.68, min=0.0, max=1.0)
     environment_seasonal_variability: FloatProperty(name="Seasonal Climate Variability", default=0.35, min=0.0, max=1.0)
@@ -639,6 +656,160 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     )
     mesh_albedo_layer3_opacity: FloatProperty(
         name="Albedo Overlay 3 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_albedo_layer4_image: PointerProperty(
+        name="Albedo Overlay 4 Image", type=bpy.types.Image,
+        description="Optional additional albedo layer; blended over previous layers with a grayscale mask",
+    )
+    mesh_albedo_layer4_mask: PointerProperty(
+        name="Albedo Overlay 4 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask; white shows this layer and black hides it",
+    )
+    mesh_albedo_layer4_opacity: FloatProperty(
+        name="Albedo Overlay 4 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_albedo_layer5_image: PointerProperty(
+        name="Albedo Overlay 5 Image", type=bpy.types.Image,
+        description="Optional additional albedo layer; blended over previous layers with a grayscale mask",
+    )
+    mesh_albedo_layer5_mask: PointerProperty(
+        name="Albedo Overlay 5 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask; white shows this layer and black hides it",
+    )
+    mesh_albedo_layer5_opacity: FloatProperty(
+        name="Albedo Overlay 5 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_albedo_layer6_image: PointerProperty(
+        name="Albedo Overlay 6 Image", type=bpy.types.Image,
+        description="Optional additional albedo layer; blended over previous layers with a grayscale mask",
+    )
+    mesh_albedo_layer6_mask: PointerProperty(
+        name="Albedo Overlay 6 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask; white shows this layer and black hides it",
+    )
+    mesh_albedo_layer6_opacity: FloatProperty(
+        name="Albedo Overlay 6 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_albedo_layer7_image: PointerProperty(
+        name="Albedo Overlay 7 Image", type=bpy.types.Image,
+        description="Optional additional albedo layer; blended over previous layers with a grayscale mask",
+    )
+    mesh_albedo_layer7_mask: PointerProperty(
+        name="Albedo Overlay 7 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask; white shows this layer and black hides it",
+    )
+    mesh_albedo_layer7_opacity: FloatProperty(
+        name="Albedo Overlay 7 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_albedo_layer8_image: PointerProperty(
+        name="Albedo Overlay 8 Image", type=bpy.types.Image,
+        description="Optional additional albedo layer; blended over previous layers with a grayscale mask",
+    )
+    mesh_albedo_layer8_mask: PointerProperty(
+        name="Albedo Overlay 8 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask; white shows this layer and black hides it",
+    )
+    mesh_albedo_layer8_opacity: FloatProperty(
+        name="Albedo Overlay 8 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_normal_overlay_image: PointerProperty(
+        name="Normal Overlay Image", type=bpy.types.Image,
+        description="Optional additional normal map blended over the generated or authored base map",
+    )
+    mesh_normal_overlay_mask: PointerProperty(
+        name="Normal Overlay Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for the normal overlay",
+    )
+    mesh_normal_overlay_opacity: FloatProperty(
+        name="Normal Overlay Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_roughness_overlay_image: PointerProperty(
+        name="Roughness Overlay Image", type=bpy.types.Image,
+        description="Optional additional roughness map blended over the generated or authored base map",
+    )
+    mesh_roughness_overlay_mask: PointerProperty(
+        name="Roughness Overlay Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for the roughness overlay",
+    )
+    mesh_roughness_overlay_opacity: FloatProperty(
+        name="Roughness Overlay Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_metalness_overlay_image: PointerProperty(
+        name="Metalness Overlay Image", type=bpy.types.Image,
+        description="Optional additional metalness map blended over the generated or authored base map",
+    )
+    mesh_metalness_overlay_mask: PointerProperty(
+        name="Metalness Overlay Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for the metalness overlay",
+    )
+    mesh_metalness_overlay_opacity: FloatProperty(
+        name="Metalness Overlay Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_normal_overlay2_image: PointerProperty(
+        name="Normal Overlay 2 Image", type=bpy.types.Image,
+        description="Optional additional normal map layer 2",
+    )
+    mesh_normal_overlay2_mask: PointerProperty(
+        name="Normal Overlay 2 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for normal overlay 2",
+    )
+    mesh_normal_overlay2_opacity: FloatProperty(
+        name="Normal Overlay 2 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_normal_overlay3_image: PointerProperty(
+        name="Normal Overlay 3 Image", type=bpy.types.Image,
+        description="Optional additional normal map layer 3",
+    )
+    mesh_normal_overlay3_mask: PointerProperty(
+        name="Normal Overlay 3 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for normal overlay 3",
+    )
+    mesh_normal_overlay3_opacity: FloatProperty(
+        name="Normal Overlay 3 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_roughness_overlay2_image: PointerProperty(
+        name="Roughness Overlay 2 Image", type=bpy.types.Image,
+        description="Optional additional roughness map layer 2",
+    )
+    mesh_roughness_overlay2_mask: PointerProperty(
+        name="Roughness Overlay 2 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for roughness overlay 2",
+    )
+    mesh_roughness_overlay2_opacity: FloatProperty(
+        name="Roughness Overlay 2 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_roughness_overlay3_image: PointerProperty(
+        name="Roughness Overlay 3 Image", type=bpy.types.Image,
+        description="Optional additional roughness map layer 3",
+    )
+    mesh_roughness_overlay3_mask: PointerProperty(
+        name="Roughness Overlay 3 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for roughness overlay 3",
+    )
+    mesh_roughness_overlay3_opacity: FloatProperty(
+        name="Roughness Overlay 3 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_metalness_overlay2_image: PointerProperty(
+        name="Metalness Overlay 2 Image", type=bpy.types.Image,
+        description="Optional additional metalness map layer 2",
+    )
+    mesh_metalness_overlay2_mask: PointerProperty(
+        name="Metalness Overlay 2 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for metalness overlay 2",
+    )
+    mesh_metalness_overlay2_opacity: FloatProperty(
+        name="Metalness Overlay 2 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_metalness_overlay3_image: PointerProperty(
+        name="Metalness Overlay 3 Image", type=bpy.types.Image,
+        description="Optional additional metalness map layer 3",
+    )
+    mesh_metalness_overlay3_mask: PointerProperty(
+        name="Metalness Overlay 3 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for metalness overlay 3",
+    )
+    mesh_metalness_overlay3_opacity: FloatProperty(
+        name="Metalness Overlay 3 Opacity", default=1.0, min=0.0, max=1.0,
     )
     mesh_normal_image: PointerProperty(
         name="Authored Tangent Normal Image", type=bpy.types.Image,
@@ -1806,7 +1977,11 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
                     "message": "Reused cached base landmass field",
                 }
                 return cached
-            generated = yield from generate_heightfield_steps(base_config)
+            if settings.generation_use_process_worker:
+                from .rblxterrain.workers import generate_heightfield_process_steps
+                generated = yield from generate_heightfield_process_steps(base_config)
+            else:
+                generated = yield from generate_heightfield_steps(base_config)
             if settings.reference_image is not None and settings.reference_blend_strength > 0.0:
                 generated = _blend_imported_reference(generated, settings, base_config)
                 yield {
@@ -1869,6 +2044,13 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
                     candidate[:] = cached
                     yield {"stage": "erosion", "progress": 1.0, "message": "Reused cached hydraulic erosion field"}
                     return candidate
+                if settings.generation_use_process_worker:
+                    from .rblxterrain.workers import generate_grid_process_steps
+                    result = yield from generate_grid_process_steps(
+                        "hydraulic_erosion", candidate, parameters
+                    )
+                    store_cached_key("terrain-layer", key, result)
+                    return result
                 yield from iter_hydraulic_erosion(
                     candidate, parameters["iterations"], parameters["rain"],
                     parameters["capacity"], parameters["deposition"], parameters["seed"],
@@ -1925,6 +2107,19 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
                     candidate[:] = cached
                     yield {"stage": "thermal", "progress": 1.0, "message": "Reused cached thermal/scree field"}
                     return candidate
+                if settings.generation_use_process_worker:
+                    from .rblxterrain.workers import generate_grid_process_steps
+                    candidate_result = yield from generate_grid_process_steps(
+                        "thermal_scree",
+                        candidate,
+                        {
+                            **parameters,
+                            "spacing_x": float(cfg.width) / max(1, len(candidate[0]) - 1),
+                            "spacing_y": float(cfg.depth) / max(1, len(candidate) - 1),
+                        },
+                    )
+                    store_cached_key("terrain-layer", key, candidate_result)
+                    return candidate_result
                 if iterations:
                     yield from iter_thermal_erosion(
                         candidate, iterations, parameters["talus"], parameters["strength"],
@@ -3468,8 +3663,10 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     environment_max_scale=s.environment_max_scale,
                     environment_max_instances_per_tile=s.environment_max_instances_per_tile,
                     environment_collision_enabled=s.environment_collision_enabled,
+                    environment_collision_use_3d_bounds=s.environment_collision_use_3d_bounds,
                     environment_collision_margin_studs=s.environment_collision_margin_studs,
                     environment_ecology_enabled=s.environment_ecology_enabled,
+                    environment_runtime_ecology_enabled=s.environment_runtime_ecology_enabled,
                     environment_ecology_years=s.environment_ecology_years,
                     environment_soil_fertility=s.environment_soil_fertility,
                     environment_seasonal_variability=s.environment_seasonal_variability,
@@ -3816,7 +4013,7 @@ def _capture_grid_uv_face_data(source, samples_x, samples_z):
                     uv = tuple(float(value) for value in uv_layer.data[loop_index].uv)
                     if (
                         len(uv) != 2 or not all(math.isfinite(value) for value in uv)
-                        or any(value < -1e-6 or value > 1.000001 for value in uv)
+                        or any(value < -10000.0 or value > 10000.0 for value in uv)
                     ):
                         raise ValueError(
                             "%s contains UV values outside the normalized 0..1 image region"
@@ -3959,31 +4156,131 @@ def _chunk_copy_active_uv_layer(source_mesh, target_mesh, samples_x,
     return target_layer
 
 
-def _read_blender_image_pixels(image, label):
-    """Return a live pixel accessor rather than copying a large image buffer.
+def _read_blender_image_pixels(
+    image, label, *, color_space="DATA", channel_mode="RGBA",
+):
+    """Return a live pixel accessor or a packed, bounded UDIM atlas.
 
-    Image datablocks remain owned by the .blend file during export. The encoder
-    samples only the bounded output atlas resolution, avoiding full RGBA float
-    copies for every authored map and chunk.
+    Blender's Python Image.pixels accessor does not reliably address non-1001
+    UDIM buffers. Tiled sources are therefore read one file at a time through a
+    temporary ordinary image datablock, resampled into a 256px-bounded atlas,
+    and removed immediately. Regular images retain the no-copy accessor path.
     """
     if image is None:
         return None
+    if getattr(image, "source", "FILE") == "TILED":
+        tile_numbers = sorted({int(tile.number) for tile in image.tiles})
+        if not tile_numbers:
+            raise ValueError("%s has no UDIM tiles" % label)
+        if any(number < 1001 for number in tile_numbers):
+            raise ValueError("%s contains a UDIM tile number below 1001" % label)
+        columns = max((number - 1001) % 10 for number in tile_numbers) + 1
+        rows = max((number - 1001) // 10 for number in tile_numbers) + 1
+        cell_size = 256 // max(columns, rows)
+        if cell_size < 1:
+            raise ValueError("%s UDIM layout is too large for a 256px Roblox atlas" % label)
+        pattern = bpy.path.abspath(image.filepath)
+        if "<UDIM>" not in pattern:
+            raise ValueError(
+                "%s is a tiled image without a file-backed <UDIM> path. Save its tiles as external image files before export."
+                % label
+            )
+        tile_payloads = {}
+        for tile_number in tile_numbers:
+            tile_path = pattern.replace("<UDIM>", str(tile_number))
+            if not os.path.isfile(tile_path):
+                raise ValueError(
+                    "%s is missing file-backed UDIM tile %d at %s. Pack or save every tile externally before export."
+                    % (label, tile_number, tile_path)
+                )
+            temporary = None
+            try:
+                temporary = bpy.data.images.load(tile_path, check_existing=False)
+                # Preserve the source tile's OCIO interpretation. In particular,
+                # Non-Color PBR/mask tiles must not be decoded as sRGB albedo.
+                try:
+                    temporary.colorspace_settings.name = image.colorspace_settings.name
+                except (AttributeError, TypeError, ValueError) as exc:
+                    raise ValueError(
+                        "%s could not apply the source color space to UDIM tile %d: %s"
+                        % (label, tile_number, exc)
+                    )
+                width, height = int(temporary.size[0]), int(temporary.size[1])
+                if width < 1 or height < 1 or len(temporary.pixels) != width * height * 4:
+                    raise ValueError("%s UDIM tile %d has an incomplete pixel buffer" % (label, tile_number))
+                payload, _, _ = encode_image_pixels_rgba(
+                    temporary.pixels, width, height,
+                    output_size=(cell_size, cell_size),
+                    color_space=color_space, channel_mode=channel_mode,
+                )
+                tile_payloads[tile_number] = payload
+            finally:
+                if temporary is not None:
+                    bpy.data.images.remove(temporary)
+        payload, atlas_width, atlas_height = pack_udim_tiles_rgba8(
+            tile_payloads, columns, rows, cell_size
+        )
+        return {
+            "udim": True,
+            "payload": payload,
+            "width": atlas_width,
+            "height": atlas_height,
+            "layout": {
+                "columns": columns,
+                "rows": rows,
+                "tiles": tile_numbers,
+                "cell_size": cell_size,
+            },
+        }
+
     width, height = (int(image.size[0]), int(image.size[1]))
     if width < 1 or height < 1:
         raise ValueError("%s has no loaded pixels" % label)
-    if getattr(image, "source", "FILE") == "TILED" and len(image.tiles) > 1:
-        raise ValueError(
-            "%s uses a multi-tile UDIM image. Pack the intended tiles into one 0..1 image before export."
-            % label
-        )
     pixels = image.pixels
     if len(pixels) != width * height * 4:
         raise ValueError("%s has an incomplete RGBA pixel buffer" % label)
     return pixels, width, height
 
 
+def _encode_blender_image_source(image_source, output_size, color_space, channel_mode):
+    if image_source is None:
+        return None
+    if isinstance(image_source, dict) and image_source.get("udim") is True:
+        return resize_rgba8_image(
+            image_source["payload"],
+            image_source["width"], image_source["height"],
+            output_size,
+        )
+    pixels, width, height = image_source
+    payload, _, _ = encode_image_pixels_rgba(
+        pixels, width, height,
+        output_size=output_size,
+        color_space=color_space,
+        channel_mode=channel_mode,
+    )
+    return payload
+
+
+def _shared_udim_layout(image_sources):
+    layouts = [
+        source["layout"]
+        for source in image_sources
+        if isinstance(source, dict) and source.get("udim") is True
+    ]
+    if not layouts:
+        return None
+    signature = (
+        layouts[0]["columns"], layouts[0]["rows"], tuple(layouts[0]["tiles"])
+    )
+    for layout in layouts[1:]:
+        other = (layout["columns"], layout["rows"], tuple(layout["tiles"]))
+        if other != signature:
+            raise ValueError("All UDIM material maps must use the same tile numbers and atlas layout")
+    return layouts[0]
+
+
 def _mesh_lod_vertices_with_custom_uv(mesh, lod, local_positions, vertex_colors,
-                                      samples_x, samples_z):
+                                      samples_x, samples_z, uv_transform=None):
     """Build per-corner UV mesh data, splitting vertices at artist UV seams.
 
     A reduced LOD cell samples its corner UV from the source quad immediately
@@ -4015,20 +4312,38 @@ def _mesh_lod_vertices_with_custom_uv(mesh, lod, local_positions, vertex_colors,
         polygon = polygon_lookup.get(face_key)
         if polygon is None:
             raise ValueError("Active UV map requires the original regular-grid quad topology")
+        face_corner_uvs = {}
         for loop_index in polygon.loop_indices:
             loop = mesh.loops[loop_index]
-            if int(loop.vertex_index) == int(vertex_index):
-                uv = tuple(float(value) for value in uv_layer.data[loop_index].uv)
-                if (
-                    len(uv) != 2
-                    or not all(math.isfinite(value) for value in uv)
-                    or any(value < 0.0 or value > 1.0 for value in uv)
-                ):
-                    raise ValueError(
-                        "Active UV map contains non-finite or out-of-range coordinates; "
-                        "pack the terrain UVs into the 0..1 image region."
-                    )
-                return uv
+            uv_value = tuple(float(value) for value in uv_layer.data[loop_index].uv)
+            if (
+                len(uv_value) != 2
+                or not all(math.isfinite(value) for value in uv_value)
+                or any(value < -10000.0 or value > 10000.0 for value in uv_value)
+            ):
+                raise ValueError(
+                    "Active UV map contains non-finite or unreasonable coordinates."
+                )
+            face_corner_uvs[int(loop.vertex_index)] = uv_value
+        if len(face_corner_uvs) != 4:
+            raise ValueError("Active UV map is missing a source face corner")
+        face_uvs = tuple(face_corner_uvs.values())
+        face_center = (
+            sum(value[0] for value in face_uvs) / len(face_uvs),
+            sum(value[1] for value in face_uvs) / len(face_uvs),
+        )
+        uv = face_corner_uvs.get(int(vertex_index))
+        if uv is None:
+            raise ValueError("Active UV map is missing a source face corner")
+        if uv_transform is not None:
+            uv = tuple(uv_transform(uv, face_center, face_uvs))
+            if any(value < 0.0 or value > 1.0 for value in uv):
+                raise ValueError("Packed UV coordinates must remain within 0..1")
+        elif any(value < 0.0 or value > 1.0 for value in uv):
+            raise ValueError(
+                "Active UV map contains coordinates outside 0..1. Assign a tiled UDIM image or pack the UVs."
+            )
+        return uv
         raise ValueError("Active UV map is missing a source face corner")
 
     x_samples, z_samples = lod["x_samples"], lod["z_samples"]
@@ -4244,30 +4559,61 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
             manual_cave_segments, manual_cave_chambers = _collect_manual_cave_descriptors(context.scene)
             authored_image_pixels = {
                 "albedo": _read_blender_image_pixels(
-                    s.mesh_albedo_image, "Authored albedo image"
-                ),
-                "albedo_layer2": _read_blender_image_pixels(
-                    s.mesh_albedo_layer2_image, "Albedo overlay 2 image"
-                ),
-                "albedo_layer2_mask": _read_blender_image_pixels(
-                    s.mesh_albedo_layer2_mask, "Albedo overlay 2 mask"
-                ),
-                "albedo_layer3": _read_blender_image_pixels(
-                    s.mesh_albedo_layer3_image, "Albedo overlay 3 image"
-                ),
-                "albedo_layer3_mask": _read_blender_image_pixels(
-                    s.mesh_albedo_layer3_mask, "Albedo overlay 3 mask"
+                    s.mesh_albedo_image, "Authored albedo image",
+                    color_space="LINEAR", channel_mode="RGBA",
                 ),
                 "normal": _read_blender_image_pixels(
-                    s.mesh_normal_image, "Authored normal image"
+                    s.mesh_normal_image, "Authored normal image",
+                    color_space="DATA", channel_mode="RGB",
                 ),
                 "roughness": _read_blender_image_pixels(
-                    s.mesh_roughness_image, "Authored roughness image"
+                    s.mesh_roughness_image, "Authored roughness image",
+                    color_space="DATA", channel_mode="GRAY",
                 ),
                 "metalness": _read_blender_image_pixels(
-                    s.mesh_metalness_image, "Authored metalness image"
+                    s.mesh_metalness_image, "Authored metalness image",
+                    color_space="DATA", channel_mode="GRAY",
                 ),
             }
+            for layer_index in range(2, 9):
+                image = getattr(s, "mesh_albedo_layer%d_image" % layer_index)
+                mask = getattr(s, "mesh_albedo_layer%d_mask" % layer_index)
+                authored_image_pixels["albedo_layer%d" % layer_index] = _read_blender_image_pixels(
+                    image, "Albedo overlay %d image" % layer_index,
+                    color_space="LINEAR", channel_mode="RGBA",
+                )
+                authored_image_pixels["albedo_layer%d_mask" % layer_index] = _read_blender_image_pixels(
+                    mask, "Albedo overlay %d mask" % layer_index,
+                    color_space="DATA", channel_mode="GRAY",
+                )
+            for map_name in ("normal", "roughness", "metalness"):
+                channel_mode = "RGB" if map_name == "normal" else "GRAY"
+                for overlay_index in range(1, 4):
+                    suffix = "" if overlay_index == 1 else str(overlay_index)
+                    overlay = getattr(s, "mesh_%s_overlay%s_image" % (map_name, suffix))
+                    mask = getattr(s, "mesh_%s_overlay%s_mask" % (map_name, suffix))
+                    key = map_name + "_overlay" + suffix
+                    authored_image_pixels[key] = _read_blender_image_pixels(
+                        overlay, "Authored %s overlay %d" % (map_name, overlay_index),
+                        color_space="DATA", channel_mode=channel_mode,
+                    )
+                    authored_image_pixels[key + "_mask"] = _read_blender_image_pixels(
+                        mask, "Authored %s overlay %d mask" % (map_name, overlay_index),
+                        color_space="DATA", channel_mode="GRAY",
+                    )
+            udim_layout = _shared_udim_layout(authored_image_pixels.values())
+            if udim_layout is not None:
+                mismatched_images = [
+                    name for name, image_source in authored_image_pixels.items()
+                    if image_source is not None
+                    and not (isinstance(image_source, dict) and image_source.get("udim") is True)
+                ]
+                if mismatched_images:
+                    raise ValueError(
+                        "When any authored map uses UDIM, every assigned albedo, mask and PBR image must use the same UDIM tiles. "
+                        "These assigned images are not tiled: %s"
+                        % ", ".join(sorted(mismatched_images))
+                    )
             expected_index = 0
             for chunk in chunks:
                 index = int(chunk.get("rblxterrain_chunk_index", -1))
@@ -4355,58 +4701,70 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     "samples_z": nz,
                     "lods": {},
                 }
-                # Every map uses one bounded atlas. The base layer is either
-                # authored or the vertex-color bake; up to two optional masked
-                # overlays are composited in linear light before the file is written.
+                # All maps are encoded into one bounded atlas. When any source is
+                # UDIM, all maps share the same packed tile layout and UV remap.
                 texture_filename = "%s_Chunk_%04d_Texture.rgba" % (safe_prefix, index)
                 texture_path = os.path.join(self.directory, texture_filename)
-                target_texture_width = min(nx, 256)
-                target_texture_height = min(nz, 256)
+                if udim_layout is not None:
+                    cell_size = min(
+                        udim_layout["cell_size"],
+                        max(1, 256 // max(udim_layout["columns"], udim_layout["rows"])),
+                    )
+                    target_texture_width = udim_layout["columns"] * cell_size
+                    target_texture_height = udim_layout["rows"] * cell_size
+                else:
+                    cell_size = None
+                    target_texture_width = min(nx, 256)
+                    target_texture_height = min(nz, 256)
+
                 authored_albedo = authored_image_pixels["albedo"]
                 if authored_albedo is not None:
-                    pixels, image_width, image_height = authored_albedo
-                    texture_payload, texture_width, texture_height = encode_image_pixels_rgba(
-                        pixels, image_width, image_height,
-                        output_size=(target_texture_width, target_texture_height),
-                        color_space="LINEAR", channel_mode="RGBA",
+                    texture_payload = _encode_blender_image_source(
+                        authored_albedo,
+                        (target_texture_width, target_texture_height),
+                        "LINEAR", "RGBA",
                     )
+                    texture_width, texture_height = target_texture_width, target_texture_height
                 else:
-                    texture_payload, texture_width, texture_height = encode_texture_rgba(
+                    generated_payload, generated_width, generated_height = encode_texture_rgba(
                         colors, nx, nz
                     )
-                albedo_layers = (
-                    (
-                        authored_image_pixels["albedo_layer2"],
-                        authored_image_pixels["albedo_layer2_mask"],
-                        float(s.mesh_albedo_layer2_opacity),
-                        "Albedo overlay 2",
-                    ),
-                    (
-                        authored_image_pixels["albedo_layer3"],
-                        authored_image_pixels["albedo_layer3_mask"],
-                        float(s.mesh_albedo_layer3_opacity),
-                        "Albedo overlay 3",
-                    ),
-                )
-                for layer_image, mask_image, opacity, layer_label in albedo_layers:
+                    if udim_layout is None:
+                        texture_payload = resize_rgba8_image(
+                            generated_payload, generated_width, generated_height,
+                            (target_texture_width, target_texture_height),
+                        )
+                    else:
+                        cell_payload = resize_rgba8_image(
+                            generated_payload, generated_width, generated_height,
+                            (cell_size, cell_size),
+                        )
+                        texture_payload, _, _ = pack_udim_tiles_rgba8(
+                            {tile: cell_payload for tile in udim_layout["tiles"]},
+                            udim_layout["columns"], udim_layout["rows"], cell_size,
+                        )
+                    texture_width, texture_height = target_texture_width, target_texture_height
+
+                for layer_index in range(2, 9):
+                    layer_image = authored_image_pixels["albedo_layer%d" % layer_index]
+                    mask_image = authored_image_pixels["albedo_layer%d_mask" % layer_index]
+                    opacity = float(getattr(s, "mesh_albedo_layer%d_opacity" % layer_index))
+                    layer_label = "Albedo overlay %d" % layer_index
                     if mask_image is not None and layer_image is None:
                         raise ValueError("%s has a mask but no overlay image" % layer_label)
                     if layer_image is None:
                         continue
-                    pixels, image_width, image_height = layer_image
-                    overlay_payload, _, _ = encode_image_pixels_rgba(
-                        pixels, image_width, image_height,
-                        output_size=(texture_width, texture_height),
-                        color_space="LINEAR", channel_mode="RGBA",
+                    overlay_payload = _encode_blender_image_source(
+                        layer_image, (texture_width, texture_height),
+                        "LINEAR", "RGBA",
                     )
-                    mask_payload = None
-                    if mask_image is not None:
-                        mask_pixels, mask_width, mask_height = mask_image
-                        mask_payload, _, _ = encode_image_pixels_rgba(
-                            mask_pixels, mask_width, mask_height,
-                            output_size=(texture_width, texture_height),
-                            color_space="DATA", channel_mode="GRAY",
+                    mask_payload = (
+                        _encode_blender_image_source(
+                            mask_image, (texture_width, texture_height),
+                            "DATA", "GRAY",
                         )
+                        if mask_image is not None else None
+                    )
                     texture_payload = blend_albedo_rgba8_layers(
                         texture_payload, overlay_payload,
                         texture_width, texture_height,
@@ -4474,48 +4832,82 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     blend_weights=pbr_blend_weights,
                     pbr_paint_colors=pbr_paint_values,
                 )
-                authored_pbr_modes = {
-                    "normal": "RGB",
-                    "roughness": "GRAY",
-                    "metalness": "GRAY",
+                pbr_modes = {
+                    "normal": ("RGB", "NORMAL"),
+                    "roughness": ("GRAY", "GRAY"),
+                    "metalness": ("GRAY", "GRAY"),
                 }
                 pbr_records = {}
                 for map_name, (map_payload, map_width, map_height) in pbr_maps.items():
+                    channel_mode, blend_mode = pbr_modes[map_name]
                     authored_image = authored_image_pixels[map_name]
-                    authored_mode = authored_pbr_modes[map_name]
                     if authored_image is not None:
-                        pixels, image_width, image_height = authored_image
-                        authored_stats = write_image_texture_rgba(
-                            os.path.join(
-                                self.directory,
-                                "%s_Chunk_%04d_%s.rgba" % (
-                                    safe_prefix, index, map_name.title()
-                                ),
-                            ),
-                            pixels, image_width, image_height,
-                            output_size=(texture_stats["width"], texture_stats["height"]),
-                            color_space="DATA", channel_mode=authored_mode,
+                        composed_map = _encode_blender_image_source(
+                            authored_image, (texture_width, texture_height),
+                            "DATA", channel_mode,
                         )
-                        map_width, map_height = authored_stats["width"], authored_stats["height"]
-                        map_filename = "%s_Chunk_%04d_%s.rgba" % (
-                            safe_prefix, index, map_name.title()
+                    elif udim_layout is None:
+                        composed_map = resize_rgba8_image(
+                            map_payload, map_width, map_height,
+                            (texture_width, texture_height),
                         )
-                        map_size = authored_stats["bytes"]
                     else:
-                        map_filename = "%s_Chunk_%04d_%s.rgba" % (
-                            safe_prefix, index, map_name.title()
+                        cell_map = resize_rgba8_image(
+                            map_payload, map_width, map_height,
+                            (cell_size, cell_size),
                         )
-                        with open(os.path.join(self.directory, map_filename), "wb") as map_stream:
-                            map_stream.write(map_payload)
-                        map_size = len(map_payload)
+                        composed_map, _, _ = pack_udim_tiles_rgba8(
+                            {tile: cell_map for tile in udim_layout["tiles"]},
+                            udim_layout["columns"], udim_layout["rows"], cell_size,
+                        )
+
+                    for overlay_index in range(1, 4):
+                        suffix = "" if overlay_index == 1 else str(overlay_index)
+                        overlay_key = map_name + "_overlay" + suffix
+                        overlay_image = authored_image_pixels[overlay_key]
+                        overlay_mask = authored_image_pixels[overlay_key + "_mask"]
+                        overlay_opacity = float(
+                            getattr(s, "mesh_%s_overlay%s_opacity" % (map_name, suffix))
+                        )
+                        if overlay_mask is not None and overlay_image is None:
+                            raise ValueError(
+                                "Authored %s overlay %d mask is set but no overlay image is assigned"
+                                % (map_name, overlay_index)
+                            )
+                        if overlay_image is not None:
+                            overlay_payload = _encode_blender_image_source(
+                                overlay_image, (texture_width, texture_height),
+                                "DATA", channel_mode,
+                            )
+                            mask_payload = (
+                                _encode_blender_image_source(
+                                    overlay_mask, (texture_width, texture_height),
+                                    "DATA", "GRAY",
+                                )
+                                if overlay_mask is not None else None
+                            )
+                            composed_map = blend_pbr_rgba8_layers(
+                                composed_map, overlay_payload,
+                                texture_width, texture_height,
+                                mode=blend_mode, mask_rgba=mask_payload,
+                                opacity=overlay_opacity,
+                            )
+
+                    map_filename = "%s_Chunk_%04d_%s.rgba" % (
+                        safe_prefix, index, map_name.title()
+                    )
+                    map_path = os.path.join(self.directory, map_filename)
+                    with open(map_path, "wb") as map_stream:
+                        map_stream.write(composed_map)
+                    map_size = len(composed_map)
                     total_texture_payload_bytes += map_size
                     validate_mesh_package_budgets(
                         total_mesh_payload_bytes, total_texture_payload_bytes
                     )
                     pbr_records[map_name] = {
                         "file": map_filename,
-                        "width": map_width,
-                        "height": map_height,
+                        "width": texture_width,
+                        "height": texture_height,
                         "bytes": map_size,
                         "format": "RGBA8",
                         "origin": "top-left",
@@ -4535,6 +4927,15 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     ) = _mesh_lod_vertices_with_custom_uv(
                         chunk.data, lod, local_positions, render_vertex_colors,
                         nx, nz,
+                        uv_transform=(
+                            (
+                                lambda uv, face_center, face_uvs: map_udim_uv_to_atlas(
+                                    uv, udim_layout,
+                                    face_center=face_center, face_uvs=face_uvs,
+                                )
+                            )
+                            if udim_layout is not None else None
+                        ),
                     )
                     if len(selected_triangles) > MAX_MESH_TRIANGLES:
                         raise ValueError("%s LOD%d exceeds the %d-triangle limit" % (
@@ -4657,6 +5058,115 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                             "vertex_count": stats["vertex_count"],
                             "triangle_count": stats["triangle_count"],
                             "bytes": stats["bytes"],
+                        })
+
+                    # Additional closed artist-authored collision volumes can be
+                    # tagged with the Boolean custom property
+                    # rblxterrain_collision_source. They remain independent from
+                    # the heightfield SDF and support freeform underground geometry.
+                    chunk_min_x = collision_origin[0] - collision_width * 0.5
+                    chunk_max_x = collision_origin[0] + collision_width * 0.5
+                    chunk_min_z = collision_origin[2] - collision_depth * 0.5
+                    chunk_max_z = collision_origin[2] + collision_depth * 0.5
+                    authored_objects = sorted(
+                        (
+                            obj for obj in context.scene.objects
+                            if obj.type == "MESH"
+                            and bool(obj.get("rblxterrain_collision_source", False))
+                        ),
+                        key=lambda obj: obj.name,
+                    )
+                    for collision_object in authored_objects:
+                        collision_mesh = collision_object.data
+                        if not collision_mesh.polygons:
+                            raise ValueError(
+                                "Authored collision source %s has no faces"
+                                % collision_object.name
+                            )
+                        collision_mesh.calc_loop_triangles()
+                        authored_world = []
+                        for vertex in collision_mesh.vertices:
+                            world = collision_object.matrix_world @ vertex.co
+                            authored_world.append((
+                                float(world.x), float(world.z), float(world.y)
+                            ))
+                        authored_min_x = min(point[0] for point in authored_world)
+                        authored_max_x = max(point[0] for point in authored_world)
+                        authored_min_z = min(point[1] for point in authored_world)
+                        authored_max_z = max(point[1] for point in authored_world)
+                        if (
+                            authored_max_x < chunk_min_x - 1e-4
+                            or authored_min_x > chunk_max_x + 1e-4
+                            or authored_max_z < chunk_min_z - 1e-4
+                            or authored_min_z > chunk_max_z + 1e-4
+                        ):
+                            continue
+                        wholly_inside = (
+                            authored_min_x >= chunk_min_x - 1e-4
+                            and authored_max_x <= chunk_max_x + 1e-4
+                            and authored_min_z >= chunk_min_z - 1e-4
+                            and authored_max_z <= chunk_max_z + 1e-4
+                        )
+                        if not wholly_inside:
+                            raise ValueError(
+                                "Authored collision source %s crosses a terrain chunk boundary. "
+                                "Split it into separate closed watertight objects, one per chunk."
+                                % collision_object.name
+                            )
+                        local_authored = [
+                            (
+                                point[0] - collision_origin[0],
+                                point[1] - collision_origin[2],
+                                point[2] - collision_origin[1],
+                            )
+                            for point in authored_world
+                        ]
+                        authored_triangles = [
+                            (
+                                int(triangle.vertices[0]),
+                                int(triangle.vertices[2]),
+                                int(triangle.vertices[1]),
+                            )
+                            for triangle in collision_mesh.loop_triangles
+                        ]
+                        validate_closed_triangle_mesh(
+                            local_authored, authored_triangles
+                        )
+                        if len(local_authored) > 30000 or len(authored_triangles) > 19998:
+                            raise ValueError(
+                                "Authored collision source %s exceeds the per-MeshPart "
+                                "limits (30000 vertices / 19998 triangles). Reduce or split "
+                                "the closed mesh without opening its boundary."
+                                % collision_object.name
+                            )
+                        piece_index = len(collision_records)
+                        if piece_index >= 128:
+                            raise ValueError(
+                                "Chunk %d exceeds the 128 collision-piece limit after adding authored geometry"
+                                % index
+                            )
+                        filename = (
+                            "%s_Chunk_%04d_Collision_%03d_Authored.meshbin"
+                            % (safe_prefix, index, piece_index)
+                        )
+                        stats = write_mesh_binary(
+                            os.path.join(self.directory, filename),
+                            local_authored,
+                            authored_triangles,
+                            [fallback_rgb] * len(local_authored),
+                        )
+                        total_mesh_payload_bytes += int(stats["bytes"])
+                        validate_mesh_package_budgets(
+                            total_mesh_payload_bytes, total_texture_payload_bytes
+                        )
+                        collision_records.append({
+                            "file": filename,
+                            "piece_index": piece_index,
+                            "vertex_count": stats["vertex_count"],
+                            "triangle_count": stats["triangle_count"],
+                            "bytes": stats["bytes"],
+                            "source_object": collision_object.name,
+                            "representation": "authored_closed_mesh",
                         })
                     chunk_record["collision"] = {
                         "width_studs": collision_width,

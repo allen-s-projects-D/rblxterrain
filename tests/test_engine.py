@@ -40,6 +40,127 @@ class TerrainEngineTests(unittest.TestCase):
         self.assertGreater(len(updates), 1)
         self.assertEqual(updates[-1]["progress"], 1.0)
 
+
+    def test_spawned_process_generation_matches_synchronous_api(self):
+        from rblxterrain.workers import generate_heightfield_process_steps
+        cfg = TerrainConfig(resolution=17, seed=43)
+        steps = generate_heightfield_process_steps(cfg, poll_seconds=0.02)
+        updates = []
+        while True:
+            try:
+                updates.append(next(steps))
+            except StopIteration as completed:
+                isolated = completed.value
+                break
+        synchronous = generate_heightfield(cfg)
+        if hasattr(synchronous, "tolist"):
+            synchronous = synchronous.tolist()
+            isolated = isolated.tolist()
+        self.assertEqual(isolated, synchronous)
+        self.assertTrue(all(
+            update.get("stage") == "base" and 0.0 <= update.get("progress", -1) <= 1.0
+            for update in updates
+        ))
+        self.assertGreaterEqual(len(updates), 1)
+        progress = [update["progress"] for update in updates]
+        self.assertEqual(progress, sorted(progress))
+
+    def test_isolated_hydraulic_erosion_matches_in_process_result(self):
+        from rblxterrain.workers import generate_grid_process_steps
+        parameters = {
+            "iterations": 160,
+            "rain": 0.035,
+            "capacity": 2.4,
+            "deposition": 0.28,
+            "seed": 91,
+            "inertia": 0.32,
+            "evaporation": 0.015,
+            "minimum_slope": 0.01,
+        }
+        source = [[float(40 - x * 0.6 - y * 0.3 + ((x * y) % 7) * 0.05)
+                   for x in range(17)] for y in range(17)]
+        expected = [row[:] for row in source]
+        expected_steps = iter_hydraulic_erosion(
+            expected,
+            parameters["iterations"], parameters["rain"], parameters["capacity"],
+            parameters["deposition"], parameters["seed"], parameters["inertia"],
+            parameters["evaporation"], parameters["minimum_slope"],
+        )
+        for _ in expected_steps:
+            pass
+        worker_steps = generate_grid_process_steps(
+            "hydraulic_erosion", [row[:] for row in source], parameters,
+            poll_seconds=0.02,
+        )
+        updates = []
+        while True:
+            try:
+                updates.append(next(worker_steps))
+            except StopIteration as completed:
+                actual = completed.value
+                break
+        self.assertEqual(actual, expected)
+        self.assertTrue(updates)
+        progress = [update["progress"] for update in updates]
+        self.assertEqual(progress, sorted(progress))
+        self.assertTrue(all(update["stage"] == "erosion" for update in updates))
+
+    def test_isolated_thermal_scree_matches_in_process_result(self):
+        from rblxterrain.geology import iter_scree_transport
+        from rblxterrain.workers import generate_grid_process_steps
+        parameters = {
+            "iterations": 2,
+            "scree_iterations": 2,
+            "talus": 0.035,
+            "strength": 0.18,
+            "scree_angle": 32.0,
+            "scree_strength": 0.14,
+            "height_scale": 180.0,
+            "spacing_x": 2.0,
+            "spacing_y": 2.5,
+        }
+        source = [[float(20 + 0.35 * x + 0.18 * y + ((x * y) % 5) * 0.07)
+                   for x in range(17)] for y in range(17)]
+        expected = [row[:] for row in source]
+        thermal_steps = iter_thermal_erosion(
+            expected, parameters["iterations"], parameters["talus"], parameters["strength"]
+        )
+        while True:
+            try:
+                next(thermal_steps)
+            except StopIteration as completed:
+                expected = completed.value
+                break
+        scree_steps = iter_scree_transport(
+            expected, parameters["spacing_x"], parameters["spacing_y"],
+            talus_angle_degrees=parameters["scree_angle"],
+            strength=parameters["scree_strength"],
+            iterations=parameters["scree_iterations"],
+            height_scale=parameters["height_scale"],
+        )
+        while True:
+            try:
+                next(scree_steps)
+            except StopIteration as completed:
+                expected = completed.value
+                break
+        worker_steps = generate_grid_process_steps(
+            "thermal_scree", [row[:] for row in source], parameters,
+            poll_seconds=0.02,
+        )
+        updates = []
+        while True:
+            try:
+                updates.append(next(worker_steps))
+            except StopIteration as completed:
+                actual = completed.value
+                break
+        self.assertEqual(actual, expected)
+        self.assertTrue(updates)
+        progress = [update["progress"] for update in updates]
+        self.assertEqual(progress, sorted(progress))
+        self.assertEqual(progress[-1], 1.0)
+
     def test_hydraulic_erosion_iterator_matches_compatibility_wrapper(self):
         base = [[float(20 - x - y) for x in range(17)] for y in range(17)]
         synchronous = [row[:] for row in base]
