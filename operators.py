@@ -840,6 +840,8 @@ class RBLX_OT_import_reference_dem(bpy.types.Operator):
     files: CollectionProperty(name="Selected DEM Files", type=bpy.types.OperatorFileListElement, options={"HIDDEN"})
     source_crs: StringProperty(name="Source CRS", description="CRS to assign when a raster has no embedded CRS, e.g. EPSG:32615", default="")
     target_crs: StringProperty(name="Target CRS", description="Optional projected output CRS; leave blank to use the shared projected source CRS or choose local UTM automatically", default="")
+    source_vertical_crs: StringProperty(name="Source Vertical CRS", description="Vertical datum to assign when the raster has no embedded vertical CRS, e.g. EPSG:5703", default="")
+    target_vertical_crs: StringProperty(name="Target Vertical CRS", description="Vertical datum for imported elevations, e.g. EPSG:5703 or EPSG:5773; requires PROJ geoid grids when needed", default="")
     filter_glob: StringProperty(default="*.hgt;*.HGT;*.asc;*.ASC;*.tif;*.TIF;*.tiff;*.TIFF", options={"HIDDEN"})
     horizontal_units_to_studs: FloatProperty(
         name="Horizontal Units to Studs",
@@ -873,6 +875,8 @@ class RBLX_OT_import_reference_dem(bpy.types.Operator):
         layout.prop(self, "srtm_cell_spacing_m")
         layout.prop(self, "source_crs")
         layout.prop(self, "target_crs")
+        layout.prop(self, "source_vertical_crs")
+        layout.prop(self, "target_vertical_crs")
         layout.prop(self, "center_x")
         layout.prop(self, "center_z")
 
@@ -891,6 +895,8 @@ class RBLX_OT_import_reference_dem(bpy.types.Operator):
                 len(source_paths) > 1
                 or bool(self.source_crs.strip())
                 or bool(self.target_crs.strip())
+                or bool(self.source_vertical_crs.strip())
+                or bool(self.target_vertical_crs.strip())
                 or any(
                     os.path.splitext(item.split("?", 1)[0])[1].casefold() in (".tif", ".tiff")
                     for item in source_paths
@@ -901,6 +907,8 @@ class RBLX_OT_import_reference_dem(bpy.types.Operator):
                     source_paths,
                     source_crs=self.source_crs.strip() or None,
                     target_crs=self.target_crs.strip() or None,
+                    source_vertical_crs=self.source_vertical_crs.strip() or None,
+                    target_vertical_crs=self.target_vertical_crs.strip() or None,
                     horizontal_units_to_studs=self.horizontal_units_to_studs,
                     vertical_units_to_studs=self.vertical_units_to_studs,
                     max_dimension=2048,
