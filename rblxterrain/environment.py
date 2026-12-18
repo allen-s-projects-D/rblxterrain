@@ -640,8 +640,9 @@ def _propagate_fire_events(candidates):
 
 
 def _ecological_survivor_ids(
-    candidates, collision_enabled, collision_margin, defer_collision_to_studio=False,
-    ecology_years, seasonal_climate_variability, fire_return_interval_years,
+    candidates, collision_enabled, collision_margin, ecology_years,
+    seasonal_climate_variability, fire_return_interval_years,
+    defer_collision_to_studio=False,
 ):
     """Return the IDs that survive collision exclusion and the ecology snapshot."""
     # _ecological_snapshot replaces top-level fields and adds temporary flags.
@@ -1184,8 +1185,8 @@ def build_environment_manifest(
             generation_ids = {item["id"] for item in generation_candidates}
             surviving_ids = _ecological_survivor_ids(
                 emitted + seedling_candidates, collision_enabled, collision_margin,
-                defer_collision_to_studio,
                 ecology_years, seasonal_climate_variability, fire_return_interval_years,
+                defer_collision_to_studio,
             )
             surviving_generation_ids = {
                 identifier for identifier in generation_ids
