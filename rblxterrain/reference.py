@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: MIT
-"""Reference elevation import and world-coordinate resampling helpers.
+"""Reference elevation import, geospatial reprojection and world resampling.
 
-The first supported interchange formats are SRTM HGT and ESRI ASCII Grid.
-Rows returned by the readers are north-to-south; the Blender image adapter
-stores them bottom-to-top so image pixel coordinates match world +Z.
+SRTM HGT and ESRI ASCII Grid retain lightweight built-in readers. GeoTIFF,
+Cloud Optimized GeoTIFF, coordinate reprojection and multi-source mosaics use
+the optional Rasterio/GDAL dependency. Rows returned by readers are
+north-to-south; the Blender image adapter stores them bottom-to-top so image
+pixel coordinates match world +Z.
 """
 import math
 import os
@@ -489,3 +491,242 @@ def blend_reference_heightfield(base_grid, reference_grid, coverage_grid, streng
                 )
             result.append(row)
         return result
+
+def _automatic_projected_crs(datasets, source_crs_values):
+    """Choose a local projected CRS when a mosaic spans geographic sources."""
+    from rasterio.warp import transform_bounds
+    geographic = []
+    for dataset, source_crs in zip(datasets, source_crs_values):
+        geographic.append(transform_bounds(
+            source_crs, "EPSG:4326", *dataset.bounds, densify_pts=21
+        ))
+    west = min(item[0] for item in geographic)
+    south = min(item[1] for item in geographic)
+    east = max(item[2] for item in geographic)
+    north = max(item[3] for item in geographic)
+    longitude = (west + east) * 0.5
+    latitude = (south + north) * 0.5
+    if not -180.0 <= longitude <= 180.0 or not -90.0 <= latitude <= 90.0:
+        raise ValueError("Raster bounds could not be converted to valid longitude/latitude")
+    if latitude >= 84.0:
+        return "EPSG:3413"
+    if latitude <= -80.0:
+        return "EPSG:3031"
+    zone = max(1, min(60, int(math.floor((longitude + 180.0) / 6.0)) + 1))
+    return "EPSG:%d" % ((32600 if latitude >= 0.0 else 32700) + zone)
+
+
+def read_geospatial_dem_sources(
+    filepaths,
+    *,
+    source_crs=None,
+    target_crs=None,
+    horizontal_units_to_studs=(1.0 / 0.28),
+    vertical_units_to_studs=(1.0 / 0.28),
+    max_dimension=2048,
+):
+    """Read, reproject and mosaic georeferenced raster elevation sources.
+
+    GeoTIFF and Cloud Optimized GeoTIFF use GDAL/rasterio. HGT sources retain
+    their standard geographic georeferencing. Sources without embedded CRS
+    (commonly ESRI ASCII Grid) must be assigned source_crs by the caller.
+    Output is north-to-south and locally centered in the Blender world.
+    """
+    paths = [os.fspath(path) for path in filepaths if os.fspath(path)]
+    if not paths:
+        raise ValueError("Select at least one DEM source")
+    if len(paths) > 128:
+        raise ValueError("A DEM mosaic is limited to 128 source files")
+    horizontal_scale = float(horizontal_units_to_studs)
+    vertical_scale = float(vertical_units_to_studs)
+    limit = int(max_dimension)
+    if (
+        not math.isfinite(horizontal_scale) or horizontal_scale <= 0.0
+        or not math.isfinite(vertical_scale) or vertical_scale <= 0.0
+    ):
+        raise ValueError("DEM horizontal and vertical unit scales must be finite and positive")
+    if limit < 3 or limit > 8192:
+        raise ValueError("DEM mosaic maximum dimension must be from 3 to 8192")
+    try:
+        import numpy as np
+        import rasterio
+        from rasterio.enums import Resampling
+        from rasterio.merge import merge
+        from rasterio.vrt import WarpedVRT
+        from rasterio.crs import CRS
+        from rasterio.warp import transform_bounds
+    except ImportError as exc:
+        raise RuntimeError(
+            "GeoTIFF/COG, reprojection and multi-file mosaics require rasterio. "
+            "Install rasterio into Blender's Python; single-file HGT/ASC import remains available."
+        ) from exc
+
+    datasets = []
+    virtual_datasets = []
+    try:
+        source_crs_values = []
+        fingerprints = []
+        for path in paths:
+            open_path = path
+            if path.lower().startswith(("https://", "http://")):
+                open_path = "/vsicurl/" + path
+            dataset = rasterio.open(open_path)
+            datasets.append(dataset)
+            ext = os.path.splitext(path.split("?", 1)[0])[1].casefold()
+            assigned_crs = dataset.crs
+            if assigned_crs is None and ext == ".hgt":
+                assigned_crs = CRS.from_string("EPSG:4326")
+            if assigned_crs is None and source_crs:
+                try:
+                    assigned_crs = CRS.from_user_input(source_crs)
+                except Exception as exc:
+                    raise ValueError("Source CRS is invalid: %s" % exc)
+            if assigned_crs is None:
+                raise ValueError(
+                    "%s has no embedded CRS. Set Source CRS (for example EPSG:32615)."
+                    % os.path.basename(path)
+                )
+            if dataset.count < 1:
+                raise ValueError("%s contains no elevation band" % os.path.basename(path))
+            scale = float(dataset.scales[0] or 1.0)
+            offset = float(dataset.offsets[0] or 0.0)
+            if abs(scale - 1.0) > 1e-12 or abs(offset) > 1e-12:
+                raise ValueError(
+                    "%s uses a non-default band scale/offset. Convert the band to physical elevation values before importing."
+                    % os.path.basename(path)
+                )
+            source_crs_values.append(assigned_crs)
+            try:
+                checksum = dataset.checksum(1)
+            except Exception:
+                checksum = None
+            nodata = dataset.nodata
+            if nodata is not None and not math.isfinite(float(nodata)):
+                nodata = None
+            fingerprints.append({
+                "path": path,
+                "checksum": checksum,
+                "crs": assigned_crs.to_string(),
+                "bounds": [float(value) for value in dataset.bounds],
+                "width": int(dataset.width),
+                "height": int(dataset.height),
+                "nodata": nodata,
+            })
+
+        if target_crs:
+            try:
+                destination_crs = CRS.from_user_input(target_crs)
+            except Exception as exc:
+                raise ValueError("Target CRS is invalid: %s" % exc)
+        elif all(
+            source_crs_values[0] == item and item.is_projected
+            for item in source_crs_values
+        ):
+            destination_crs = source_crs_values[0]
+        else:
+            destination_crs = CRS.from_user_input(
+                _automatic_projected_crs(datasets, source_crs_values)
+            )
+        if not destination_crs.is_projected:
+            raise ValueError(
+                "Target CRS must be projected, not longitude/latitude. "
+                "Leave it blank for automatic local UTM selection or enter a projected EPSG code."
+            )
+
+        transformed_bounds = [
+            transform_bounds(
+                source_crs, destination_crs, *dataset.bounds, densify_pts=21
+            )
+            for dataset, source_crs in zip(datasets, source_crs_values)
+        ]
+        left = min(item[0] for item in transformed_bounds)
+        bottom = min(item[1] for item in transformed_bounds)
+        right = max(item[2] for item in transformed_bounds)
+        top = max(item[3] for item in transformed_bounds)
+        width_units, height_units = right - left, top - bottom
+        if (
+            not all(math.isfinite(value) for value in (left, bottom, right, top))
+            or width_units <= 0.0 or height_units <= 0.0
+        ):
+            raise ValueError("DEM sources have invalid or empty projected bounds")
+
+        for dataset, source_crs in zip(datasets, source_crs_values):
+            virtual_datasets.append(WarpedVRT(
+                dataset, src_crs=source_crs, crs=destination_crs,
+                resampling=Resampling.bilinear,
+            ))
+        native_resolution = min(
+            min(abs(float(vrt.transform.a)), abs(float(vrt.transform.e)))
+            for vrt in virtual_datasets
+        )
+        if not math.isfinite(native_resolution) or native_resolution <= 0.0:
+            raise ValueError("Could not determine a valid projected DEM resolution")
+        output_resolution = max(
+            native_resolution,
+            width_units / float(limit - 1),
+            height_units / float(limit - 1),
+        )
+        mosaic, transform = merge(
+            virtual_datasets,
+            bounds=(left, bottom, right, top),
+            res=(output_resolution, output_resolution),
+            nodata=float("nan"),
+            dtype="float32",
+            method="first",
+            resampling=Resampling.bilinear,
+            masked=True,
+        )
+        if mosaic.ndim != 3 or mosaic.shape[0] < 1:
+            raise ValueError("Raster mosaic did not produce an elevation band")
+        raster_band = mosaic[0]
+        band = np.asarray(raster_band.filled(np.nan), dtype=np.float64)
+        valid = np.isfinite(band) & ~np.ma.getmaskarray(raster_band)
+        if band.ndim != 2 or min(band.shape) < 3 or not valid.any():
+            raise ValueError("Projected DEM mosaic contains no valid 3 x 3 elevation area")
+        band *= vertical_scale
+        band[~valid] = 0.0
+        minimum = float(band[valid].min())
+        maximum = float(band[valid].max())
+        values, mask = downsample_reference_grid(
+            band, valid.astype(np.float32), max_dimension=limit
+        )
+        rows, columns = len(values), len(values[0])
+        # Keep the projected source-grid sample spacing, not the spacing
+        # after reference-grid downsampling. The importer uses the original
+        # dimensions with this spacing to reconstruct the footprint.
+        cell_x_studs = abs(float(transform.a)) * horizontal_scale
+        cell_y_studs = abs(float(transform.e)) * horizontal_scale
+        if not all(math.isfinite(value) and value > 0.0 for value in (cell_x_studs, cell_y_studs)):
+            raise ValueError("Projected DEM has invalid world sample spacing")
+        return {
+            "values": values,
+            "valid_mask": mask,
+            "minimum_elevation": minimum,
+            "maximum_elevation": maximum,
+            "rows": rows,
+            "columns": columns,
+            "original_rows": int(mosaic.shape[1]),
+            "original_columns": int(mosaic.shape[2]),
+            "cell_spacing_studs": (cell_x_studs + cell_y_studs) * 0.5,
+            "cell_spacing_x_studs": cell_x_studs,
+            "cell_spacing_y_studs": cell_y_studs,
+            "source_format": "GeoTIFF/COG" if len(paths) == 1 else "Geospatial DEM mosaic",
+            "source_tile": None,
+            "metadata": {
+                "target_crs": destination_crs.to_string(),
+                "target_crs_wkt": destination_crs.to_wkt(),
+                "bounds_projected": [left, bottom, right, top],
+                "projected_resolution": output_resolution,
+                "cell_spacing_x_projected": abs(float(transform.a)),
+                "cell_spacing_y_projected": abs(float(transform.e)),
+                "vertical_units_to_studs": vertical_scale,
+                "horizontal_units_to_studs": horizontal_scale,
+                "mosaic_overlap_rule": "first source wins in input order",
+                "sources": fingerprints,
+            },
+        }
+    finally:
+        for dataset in virtual_datasets:
+            dataset.close()
+        for dataset in datasets:
+            dataset.close()

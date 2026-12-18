@@ -9,6 +9,7 @@ from rblxterrain.reference import (
     downsample_reference_grid,
     read_esri_ascii_grid,
     read_srtm_hgt,
+    read_geospatial_dem_sources,
     sample_reference_to_target,
 )
 
@@ -157,6 +158,85 @@ class ReferenceGridImportTests(unittest.TestCase):
                 target_origin_x=0.0, target_origin_z=0.0,
                 target_width_studs=10.0, target_depth_studs=10.0,
             )
+
+
+class GeospatialRasterImportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import numpy  # noqa: F401
+            import rasterio  # noqa: F401
+        except ImportError:
+            raise unittest.SkipTest("Optional rasterio dependency is not installed")
+
+    def _write_tiff(self, path, values, transform, crs="EPSG:32615"):
+        import numpy as np
+        import rasterio
+        from rasterio.transform import from_origin
+        data = np.asarray(values, dtype=np.float32)
+        with rasterio.open(
+            path, "w", driver="GTiff", width=data.shape[1], height=data.shape[0],
+            count=1, dtype="float32", crs=crs, transform=transform,
+            nodata=-9999.0,
+        ) as target:
+            target.write(data, 1)
+
+    def test_adjacent_geotiffs_are_reprojected_and_mosaicked(self):
+        from rasterio.transform import from_origin
+        with tempfile.TemporaryDirectory() as directory:
+            first = os.path.join(directory, "west.tif")
+            second = os.path.join(directory, "east.tif")
+            self._write_tiff(
+                first, [[1, 2, 3], [4, 5, 6], [7, 8, 9]],
+                from_origin(500000, 4500030, 10, 10),
+            )
+            self._write_tiff(
+                second, [[100, 101, 102], [103, 104, 105], [106, 107, 108]],
+                from_origin(500020, 4500030, 10, 10),
+            )
+            result = read_geospatial_dem_sources(
+                [first, second], horizontal_units_to_studs=1.0,
+                vertical_units_to_studs=1.0, max_dimension=32,
+            )
+        self.assertEqual(result["source_format"], "Geospatial DEM mosaic")
+        self.assertEqual(result["metadata"]["target_crs"], "EPSG:32615")
+        self.assertEqual(result["rows"], 3)
+        self.assertEqual(result["columns"], 5)
+        self.assertEqual(result["values"][1][2], 6.0)
+        self.assertEqual(result["metadata"]["mosaic_overlap_rule"], "first source wins in input order")
+
+    def test_geotiff_can_be_reprojected_from_geographic_crs(self):
+        from rasterio.transform import from_origin
+        with tempfile.TemporaryDirectory() as directory:
+            source = os.path.join(directory, "geographic.tif")
+            self._write_tiff(
+                source,
+                [[10, 11, 12], [13, 14, 15], [16, 17, 18]],
+                from_origin(-93.0, 45.03, 0.01, 0.01),
+                crs="EPSG:4326",
+            )
+            result = read_geospatial_dem_sources(
+                [source], target_crs="EPSG:32615",
+                horizontal_units_to_studs=1.0,
+                vertical_units_to_studs=1.0,
+            )
+        self.assertEqual(result["metadata"]["target_crs"], "EPSG:32615")
+        self.assertGreater(result["cell_spacing_x_studs"], 0.0)
+        self.assertGreater(result["cell_spacing_y_studs"], 0.0)
+        self.assertGreaterEqual(result["minimum_elevation"], 10.0 - 1e-4)
+        self.assertLessEqual(result["maximum_elevation"], 18.0 + 1e-4)
+        self.assertLess(result["minimum_elevation"], result["maximum_elevation"])
+
+    def test_unreferenced_raster_requires_explicit_source_crs(self):
+        from rasterio.transform import from_origin
+        with tempfile.TemporaryDirectory() as directory:
+            source = os.path.join(directory, "no_crs.tif")
+            self._write_tiff(
+                source, [[1, 2, 3], [4, 5, 6], [7, 8, 9]],
+                from_origin(500000, 4500030, 10, 10), crs=None,
+            )
+            with self.assertRaisesRegex(ValueError, "no embedded CRS"):
+                read_geospatial_dem_sources([source])
 
 
 if __name__ == "__main__":

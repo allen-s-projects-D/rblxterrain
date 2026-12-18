@@ -216,9 +216,9 @@ Adaptive authoring resolution does not change Roblox export sampling: heightmap 
 
 ## Geological generation additions
 
-The generation workflow can now include an imported reference DEM in the Base Landmass stage and can apply talus/scree redistribution after thermal relaxation. The preview/authoring terrain also retains slope, aspect, curvature, snow-retention and perennial-ice suitability attributes for subsequent material, environmental and visualization work.
+The generation workflow supports HGT, ESRI ASCII Grid, GeoTIFF and Cloud Optimized GeoTIFF reference elevations. Multi-source imports are reprojected into a projected CRS and mosaicked with NoData handling. GeoTIFF/COG and reprojection/mosaic operations require the optional `rasterio` dependency in Blender's Python; see `requirements-geospatial.txt`.
 
-The current direct reference formats are SRTM HGT and ESRI ASCII Grid. The importer requires an explicit world-space center and unit conversion; it does not reproject or automatically mosaic geospatial sources. See [ARCHITECTURE.md](ARCHITECTURE.md), [LAYERS.md](LAYERS.md) and [SETTINGS.md](SETTINGS.md) for the algorithm and control details.
+When enabled, cryosphere generation simulates seasonal snowfall, degree-day melt, firn compaction and conservative shallow-ice flow, then displaces the terrain surface by the resulting snow and ice thickness. The separate **Generate Editable Scree Fans** tool produces standalone fan meshes with point attributes for grain-size sorting and deposit thickness. See [ARCHITECTURE.md](ARCHITECTURE.md), [LAYERS.md](LAYERS.md) and [SETTINGS.md](SETTINGS.md) for algorithms and controls.
 
 
 
@@ -231,4 +231,4 @@ The current direct reference formats are SRTM HGT and ESRI ASCII Grid. The impor
 5. Keep subsequent mountain, regional, hydraulic, river and thermal layers enabled to add or refine forms above the reference geography.
 6. Generate the terrain and inspect slope, aspect, curvature, snow and material attributes before final sculpt and Roblox export.
 
-The importer packs the raster into the current .blend file. It requires manual world placement because it does not reproject coordinate systems or infer map projections. Import adjacent raster tiles separately and manage their placement manually; automatic DEM mosaicking and direct GeoTIFF/COG import are not currently supported.
+For one HGT or ASCII source, select the file normally. For GeoTIFF/COG or a mosaic, select one or more files in the file browser. Set Source CRS for any source without embedded CRS when using reprojection or mosaicking (for example unreferenced ASCII grids); a single legacy HGT/ASC can still be loaded with manual world placement. Leave Target CRS blank unless you need a specific projected CRS. For metre-based projected sources the default horizontal and vertical conversion is 3.571 studs per metre. All sources are reprojected into one target CRS before mosaic and downsampling. Vertical datum conversion is not automatic.

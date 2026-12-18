@@ -14,9 +14,9 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - Region profiles for alpine mountains, elevated highlands, river basins, grassland plains, wetlands, coastal lowlands and volcanic terrain.
 - Climate profiles for Temperate, Alpine, Arid, Tropical and Volcanic terrain.
 - Advected hydraulic droplets with inertia, water evaporation and sediment-capacity deposition; priority-flood depression routing with multiple-flow-direction drainage and conservative thermal relaxation.
-- Optional physical-unit talus/scree redistribution follows the Thermal Erosion layer, using sample spacing and a configurable angle of repose to move material downslope without losing heightfield volume. It is disabled by default to preserve existing terrain results.
-- SRTM HGT and ESRI ASCII Grid DEMs can be imported as packed Blender reference elevation images, positioned in world space and blended into the base landmass before subsequent procedural shaping.
-- Surface morphology computes physical slope, downhill aspect, signed curvature, convexity and concavity; these guide climate, moisture, snow-retention and perennial-ice suitability.
+- Optional physical-unit talus/scree redistribution follows the Thermal Erosion layer. The separate scree-fan tool creates independent debris fan meshes with down-fan grain-size sorting and deposit-depth attributes.
+- SRTM HGT, ESRI ASCII Grid, GeoTIFF and Cloud Optimized GeoTIFF DEMs can be imported as packed reference images. Multi-file sources are reprojected into a shared projected CRS and mosaicked before blending into the base landmass.
+- Surface morphology computes physical slope, downhill aspect, signed curvature, convexity and concavity. Seasonal cryosphere simulation models snowfall, degree-day melt, firn compaction and shallow-ice flow, then adds physical snow and ice thickness to the generated terrain surface.
 - World-coordinate climate fields classify Grassland, Temperate Forest, Wetland, Desert, Tropical Forest, Alpine, Tundra, Volcanic and Coastal biomes from temperature, moisture, elevation and slope.
 - Biome-driven surface materials and per-biome topsoil, subsoil, fractured-rock and bedrock strata.
 - Deterministic connected cave networks with chambers and cliff-shelf overhang descriptors; the Studio companion writes them as 3D voxel occupancy.
@@ -26,13 +26,17 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 
 ### Reference-driven terrain and geological analysis
 
-Use **Reference Elevation → Import Reference DEM** to import signed SRTM HGT or ESRI ASCII Grid data. The operator preserves source coverage/NoData information, supports independent horizontal and vertical unit conversion, and records a world-space source footprint and checksum. Blend and relief controls combine the DEM with the procedural base before mountain, region, river and erosion layers are evaluated. The imported image is packed into the project. Current limits: explicit world-space placement (no reprojection), no automatic adjoining-tile mosaic and no direct GeoTIFF/COG import. See [docs/SETTINGS.md](docs/SETTINGS.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Use **Reference Elevation → Import Reference DEM** to import SRTM HGT, ESRI ASCII Grid, GeoTIFF or Cloud Optimized GeoTIFF data. Select multiple files to reproject them into a common projected CRS and mosaic their coverage with NoData handling. Sources without an embedded CRS require an explicit Source CRS; Target CRS can be left blank for shared-projection reuse or automatic local UTM/polar stereographic selection. The image stores source checksums, CRS, projected bounds, coverage mask and unit conversions. Vertical datum transformations are not performed.
 
-Generated meshes retain slope degrees, downhill compass aspect, curvature index, snow retention and ice-suitability fields as point attributes. The material classifier uses aspect and curvature to vary climate and snow placement. These are deterministic authoring heuristics, not calibrated weather, snowpack or glacier-flow simulations.
+GeoTIFF/COG, reprojection and mosaicking require optional `rasterio`/GDAL support in Blender's Python. Install with `python -m pip install -r requirements-geospatial.txt` using Blender's bundled interpreter. See [docs/SETTINGS.md](docs/SETTINGS.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+Seasonal cryosphere generation accumulates precipitation as snow according to temperature, runs positive-degree-day melt, compacts persistent firn into glacier ice and advects ice downslope with a conservative shallow-ice flow approximation. Physical snow depth and ice thickness displace the visible terrain surface and are retained as point attributes. The model is a deterministic degree-day/shallow-ice terrain approximation, not a calibrated climate prediction or a full 3D Stokes solver.
+
+**Generate Editable Scree Fans** creates separate fan mesh objects from steep local source slopes. Each object can be sculpted or moved independently and stores grain size, discrete grain class, deposit thickness and distance-to-toe attributes. Grain size tapers from coarse material at the apex to fine material at the fan toe; the geometry is a deterministic sorting approximation rather than a granular particle simulation.
 
 ### Non-destructive editing
 
-- Generated meshes include elevation, base elevation, normalized and physical slope, aspect, curvature, snow/ice suitability, biome ID, temperature, moisture and material-paint attributes.
+- Generated meshes include elevation, base elevation, normalized and physical slope, aspect, curvature, physical snow-depth/water-equivalent/glacier-thickness, snow/ice suitability, biome ID, temperature, moisture and material-paint attributes.
 - Sculpt offsets are stored relative to the unsculpted procedural base and reapplied on regeneration.
 - An editable procedural layer stack separates base landmass, continental mountains, hydraulic erosion, river valleys, lake basins, regional elevation, thermal erosion and biome distribution. Layers support enable/disable, reordering, duplication, opacity/blending, World Designer region masks and saved project-local versions. Manual sculpt offsets remain a separate overlay. See [docs/LAYERS.md](docs/LAYERS.md).
 - The World Designer adds editable polygon, Bezier and freehand region boundaries with independent terrain profiles, climate, biome, elevation offsets, transition distances, noise settings, priority blending and ordered-stack regeneration. See [docs/WORLD_DESIGNER.md](docs/WORLD_DESIGNER.md).

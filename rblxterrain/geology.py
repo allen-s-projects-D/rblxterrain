@@ -449,3 +449,279 @@ def build_snow_ice_fields(
             snow_grid.append(snow_row)
             ice_grid.append(ice_row)
         return {"snow_cover": snow_grid, "glacier_ice": ice_grid}
+
+
+def simulate_snow_glacier(
+    height_grid,
+    temperature_grid,
+    moisture_grid,
+    spacing_x_studs,
+    spacing_y_studs,
+    *,
+    years=12,
+    annual_precipitation_m=1.4,
+    temperature_min_c=-25.0,
+    temperature_max_c=25.0,
+    seasonal_temperature_amplitude_c=9.0,
+    degree_day_factor_mm_c_day=3.0,
+    firn_storage_mwe=2.5,
+    ice_flow_scale=1.0,
+    height_units_to_m=0.28,
+    snow_density_kg_m3=350.0,
+    ice_density_kg_m3=917.0,
+):
+    """Run a bounded seasonal snowpack and shallow-ice mass-balance model.
+
+    Temperature is supplied as the normalized 0..1 climate field produced by
+    the biome system. Monthly snowfall is partitioned from precipitation by
+    temperature, melt uses a positive-degree-day factor, old firn compacts to
+    glacier ice, and ice moves down its own surface gradient using a
+    shallow-ice flux approximation. Cell-edge fluxes are pairwise conservative
+    and the simulation uses a closed ice boundary.
+
+    Returned depths and thicknesses are metres. This is a useful deterministic
+    process model for terrain authoring, not a calibrated regional climate
+    prediction or a substitute for a full Stokes solver.
+    """
+    rows, columns = _shape(height_grid, "Cryosphere simulation")
+    for label, field in (
+        ("temperature", temperature_grid), ("moisture", moisture_grid)
+    ):
+        if len(field) != rows or any(len(row) != columns for row in field):
+            raise ValueError("%s must match the terrain dimensions" % label)
+        _finite_grid(field, label)
+    _finite_grid(height_grid, "Cryosphere elevation")
+    sx = float(spacing_x_studs) * float(height_units_to_m)
+    sy = float(spacing_y_studs) * float(height_units_to_m)
+    years = int(years)
+    precipitation = float(annual_precipitation_m)
+    minimum_temp = float(temperature_min_c)
+    maximum_temp = float(temperature_max_c)
+    seasonal_amplitude = float(seasonal_temperature_amplitude_c)
+    degree_day = float(degree_day_factor_mm_c_day)
+    firn_capacity = float(firn_storage_mwe)
+    flow_scale = float(ice_flow_scale)
+    snow_density = float(snow_density_kg_m3)
+    ice_density = float(ice_density_kg_m3)
+    parameters = (
+        sx, sy, precipitation, minimum_temp, maximum_temp,
+        seasonal_amplitude, degree_day, firn_capacity, flow_scale,
+        snow_density, ice_density,
+    )
+    if not all(math.isfinite(value) for value in parameters):
+        raise ValueError("Cryosphere simulation parameters must be finite")
+    if sx <= 0.0 or sy <= 0.0:
+        raise ValueError("Cryosphere sample spacing must be positive")
+    if not 1 <= years <= 100:
+        raise ValueError("Cryosphere simulation years must be from 1 to 100")
+    if precipitation < 0.0 or minimum_temp >= maximum_temp:
+        raise ValueError("Cryosphere precipitation and temperature range are invalid")
+    if seasonal_amplitude < 0.0 or not 0.0 <= degree_day <= 20.0:
+        raise ValueError("Cryosphere seasonal amplitude or degree-day factor is invalid")
+    if firn_capacity <= 0.0 or not 0.0 <= flow_scale <= 10.0:
+        raise ValueError("Firn storage and glacier flow scale are invalid")
+    if snow_density <= 0.0 or ice_density <= 0.0 or snow_density >= ice_density:
+        raise ValueError("Snow and ice densities must be positive and snow must be less dense than ice")
+
+    cell_area = sx * sy
+    # Glen's-law-like shallow-ice coefficient expressed for metres and years.
+    # Flux is capped per edge to maintain stability at coarse sample spacing.
+    flow_coefficient = 2.0e-5 * flow_scale
+    try:
+        import numpy as np
+        terrain = np.asarray(height_grid, dtype=np.float64) * float(height_units_to_m)
+        normalized_temperature = np.clip(
+            np.asarray(temperature_grid, dtype=np.float64), 0.0, 1.0
+        )
+        moisture = np.clip(
+            np.asarray(moisture_grid, dtype=np.float64), 0.0, 1.0
+        )
+        mean_temperature = (
+            minimum_temp + normalized_temperature * (maximum_temp - minimum_temp)
+        )
+        annual_precipitation = precipitation * (0.25 + 1.5 * moisture)
+        snow_water = np.zeros((rows, columns), dtype=np.float64)
+        ice = np.zeros_like(snow_water)
+        snowfall_total = 0.0
+        melt_total = 0.0
+        for year in range(years):
+            for month in range(12):
+                seasonal = -math.cos(2.0 * math.pi * (month + 0.5) / 12.0)
+                monthly_temperature = mean_temperature + seasonal * seasonal_amplitude
+                monthly_precipitation = (
+                    annual_precipitation * (1.0 + 0.25 * seasonal) / 12.0
+                )
+                snow_fraction = np.clip((1.0 - monthly_temperature) / 5.0, 0.0, 1.0)
+                snowfall = monthly_precipitation * snow_fraction
+                snow_water += snowfall
+                snowfall_total += float(snowfall.sum()) * cell_area
+                melt = (
+                    degree_day * np.maximum(monthly_temperature, 0.0)
+                    * (365.0 / 12.0) / 1000.0
+                )
+                snow_melt = np.minimum(snow_water, melt)
+                snow_water -= snow_melt
+                ice_melt_water = np.maximum(0.0, melt - snow_melt)
+                ice_melt_water = np.minimum(ice_melt_water, ice * (ice_density / 1000.0))
+                ice -= ice_melt_water * (1000.0 / ice_density)
+                melt_total += float((snow_melt + ice_melt_water).sum()) * cell_area
+
+                compacted_water = np.maximum(
+                    0.0, snow_water - firn_capacity
+                ) * 0.12
+                snow_water -= compacted_water
+                ice += compacted_water * (1000.0 / ice_density)
+
+            if flow_coefficient > 0.0 and ice.max() > 1.0e-6:
+                surface = terrain + ice
+                delta = np.zeros_like(ice)
+                # East/west interfaces are processed once, with the outer
+                # sample ring excluded so adjacent tiles retain identical ice.
+                difference = surface[1:-1, 1:-2] - surface[1:-1, 2:-1]
+                mean_ice = 0.5 * (ice[1:-1, 1:-2] + ice[1:-1, 2:-1])
+                flux = flow_coefficient * np.power(mean_ice, 5.0) * np.power(
+                    np.abs(difference) / sx, 3.0
+                )
+                donor = np.where(
+                    difference >= 0.0, ice[1:-1, 1:-2], ice[1:-1, 2:-1]
+                )
+                volume = np.minimum(flux * sy, donor * cell_area * 0.20)
+                moved = volume / cell_area
+                signed = np.where(difference >= 0.0, -moved, moved)
+                delta[1:-1, 1:-2] += signed
+                delta[1:-1, 2:-1] -= signed
+
+                # North/south pairs use the same locked perimeter.
+                difference = surface[1:-2, 1:-1] - surface[2:-1, 1:-1]
+                mean_ice = 0.5 * (ice[1:-2, 1:-1] + ice[2:-1, 1:-1])
+                flux = flow_coefficient * np.power(mean_ice, 5.0) * np.power(
+                    np.abs(difference) / sy, 3.0
+                )
+                donor = np.where(
+                    difference >= 0.0, ice[1:-2, 1:-1], ice[2:-1, 1:-1]
+                )
+                volume = np.minimum(flux * sx, donor * cell_area * 0.20)
+                moved = volume / cell_area
+                signed = np.where(difference >= 0.0, -moved, moved)
+                delta[1:-2, 1:-1] += signed
+                delta[2:-1, 1:-1] -= signed
+                ice = np.maximum(0.0, ice + delta)
+
+        if not np.isfinite(snow_water).all() or not np.isfinite(ice).all():
+            raise ValueError("Cryosphere simulation produced non-finite values")
+        snow_depth = snow_water * (1000.0 / snow_density)
+        stored = float((snow_water + ice * (ice_density / 1000.0)).sum()) * cell_area
+        input_volume = snowfall_total
+        balance_error = input_volume - stored - melt_total
+        return {
+            "snow_water_equivalent_m": snow_water.astype(np.float32),
+            "snow_depth_m": snow_depth.astype(np.float32),
+            "glacier_ice_thickness_m": ice.astype(np.float32),
+            "snowfall_water_equivalent_m3": input_volume,
+            "meltwater_m3": melt_total,
+            "stored_water_equivalent_m3": stored,
+            "mass_balance_error_m3": balance_error,
+            "simulated_years": years,
+        }
+    except ImportError:
+        terrain = [
+            [float(value) * float(height_units_to_m) for value in row]
+            for row in height_grid
+        ]
+        mean_temperature = [
+            [
+                minimum_temp + max(0.0, min(1.0, float(temperature_grid[y][x])))
+                * (maximum_temp - minimum_temp)
+                for x in range(columns)
+            ]
+            for y in range(rows)
+        ]
+        annual_precipitation = [
+            [
+                precipitation * (0.25 + 1.5 * max(0.0, min(1.0, float(moisture_grid[y][x]))))
+                for x in range(columns)
+            ]
+            for y in range(rows)
+        ]
+        snow_water = [[0.0] * columns for _ in range(rows)]
+        ice = [[0.0] * columns for _ in range(rows)]
+        snowfall_total = 0.0
+        melt_total = 0.0
+        for _year in range(years):
+            for month in range(12):
+                seasonal = -math.cos(2.0 * math.pi * (month + 0.5) / 12.0)
+                for y in range(rows):
+                    for x in range(columns):
+                        temperature = mean_temperature[y][x] + seasonal * seasonal_amplitude
+                        snowfall = (
+                            annual_precipitation[y][x] * (1.0 + 0.25 * seasonal)
+                            / 12.0 * max(0.0, min(1.0, (1.0 - temperature) / 5.0))
+                        )
+                        snow_water[y][x] += snowfall
+                        snowfall_total += snowfall * cell_area
+                        melt = degree_day * max(temperature, 0.0) * (365.0 / 12.0) / 1000.0
+                        snow_melt = min(snow_water[y][x], melt)
+                        snow_water[y][x] -= snow_melt
+                        ice_melt = min(
+                            max(0.0, melt - snow_melt),
+                            ice[y][x] * ice_density / 1000.0,
+                        )
+                        ice[y][x] -= ice_melt * 1000.0 / ice_density
+                        melt_total += (snow_melt + ice_melt) * cell_area
+                        compacted = max(0.0, snow_water[y][x] - firn_capacity) * 0.12
+                        snow_water[y][x] -= compacted
+                        ice[y][x] += compacted * 1000.0 / ice_density
+            if flow_coefficient > 0.0:
+                delta = [[0.0] * columns for _ in range(rows)]
+                surface = [
+                    [terrain[y][x] + ice[y][x] for x in range(columns)]
+                    for y in range(rows)
+                ]
+                for y in range(1, rows - 1):
+                    for x in range(1, columns - 1):
+                        for dy, dx, spacing, edge_length in (
+                            (0, 1, sx, sy), (1, 0, sy, sx)
+                        ):
+                            ny, nx = y + dy, x + dx
+                            if ny >= rows - 1 or nx >= columns - 1:
+                                continue
+                            difference = surface[y][x] - surface[ny][nx]
+                            if abs(difference) <= 1.0e-12:
+                                continue
+                            mean_ice = 0.5 * (ice[y][x] + ice[ny][nx])
+                            flux = (
+                                flow_coefficient * mean_ice ** 5
+                                * (abs(difference) / spacing) ** 3
+                            )
+                            donor = ice[y][x] if difference >= 0.0 else ice[ny][nx]
+                            moved = min(
+                                flux * edge_length / cell_area,
+                                donor * 0.20,
+                            )
+                            if difference >= 0.0:
+                                delta[y][x] -= moved
+                                delta[ny][nx] += moved
+                            else:
+                                delta[y][x] += moved
+                                delta[ny][nx] -= moved
+                ice = [
+                    [max(0.0, ice[y][x] + delta[y][x]) for x in range(columns)]
+                    for y in range(rows)
+                ]
+        stored = sum(
+            sum(snow_water[y][x] + ice[y][x] * ice_density / 1000.0 for x in range(columns))
+            for y in range(rows)
+        ) * cell_area
+        return {
+            "snow_water_equivalent_m": snow_water,
+            "snow_depth_m": [
+                [value * 1000.0 / snow_density for value in row]
+                for row in snow_water
+            ],
+            "glacier_ice_thickness_m": ice,
+            "snowfall_water_equivalent_m3": snowfall_total,
+            "meltwater_m3": melt_total,
+            "stored_water_equivalent_m3": stored,
+            "mass_balance_error_m3": snowfall_total - stored - melt_total,
+            "simulated_years": years,
+        }

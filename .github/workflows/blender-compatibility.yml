@@ -49,8 +49,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libegl1 libgl1 libxi6 libxrender1 libxkbcommon0 libsm6 libxxf86vm1
 
+      - name: Set up Python for unit tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install optional geospatial test dependency
+        run: python -m pip install -r requirements-geospatial.txt
+
       - name: Run pure Python unit tests
-        run: python3 -m unittest discover -s tests -v
+        run: python -m unittest discover -s tests -v
 
       - name: Download and verify Blender ${{ matrix.version }}
         env:

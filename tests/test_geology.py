@@ -8,6 +8,7 @@ from rblxterrain.geology import (
     apply_scree_transport,
     build_snow_ice_fields,
     compute_surface_morphology,
+    simulate_snow_glacier,
 )
 
 
@@ -183,6 +184,82 @@ class SnowIceFieldTests(unittest.TestCase):
             values = as_lists(field)
             self.assertTrue(all(0.0 <= value <= 1.0 for row in values for value in row))
             self.assertTrue(all(math.isfinite(value) for row in values for value in row))
+
+
+class PhysicalCryosphereTests(unittest.TestCase):
+    def test_seasonal_snowpack_compaction_and_glacier_mass_balance(self):
+        terrain = [
+            [float(x * 5.0 + y * 1.5) for x in range(9)]
+            for y in range(7)
+        ]
+        cold = [[0.10 for _ in range(9)] for _ in range(7)]
+        warm = [[0.95 for _ in range(9)] for _ in range(7)]
+        moisture = [[0.9 for _ in range(9)] for _ in range(7)]
+        cold_result = simulate_snow_glacier(
+            terrain, cold, moisture, 10.0, 10.0,
+            years=8, ice_flow_scale=1.0,
+        )
+        warm_result = simulate_snow_glacier(
+            terrain, warm, moisture, 10.0, 10.0,
+            years=8, ice_flow_scale=1.0,
+        )
+        cold_ice = cold_result["glacier_ice_thickness_m"]
+        warm_ice = warm_result["glacier_ice_thickness_m"]
+        cold_snow = cold_result["snow_depth_m"]
+        warm_snow = warm_result["snow_depth_m"]
+        try:
+            import numpy as np
+            cold_ice = np.asarray(cold_ice).tolist()
+            warm_ice = np.asarray(warm_ice).tolist()
+            cold_snow = np.asarray(cold_snow).tolist()
+            warm_snow = np.asarray(warm_snow).tolist()
+        except ImportError:
+            pass
+        self.assertGreater(max(value for row in cold_ice for value in row), 1.0)
+        self.assertEqual(max(value for row in warm_ice for value in row), 0.0)
+        self.assertGreater(max(value for row in cold_snow for value in row), 0.0)
+        self.assertEqual(max(value for row in warm_snow for value in row), 0.0)
+        self.assertAlmostEqual(cold_result["mass_balance_error_m3"], 0.0, places=5)
+        self.assertAlmostEqual(warm_result["mass_balance_error_m3"], 0.0, places=5)
+        self.assertGreater(cold_result["stored_water_equivalent_m3"], 0.0)
+
+
+    def test_glacier_flow_locks_the_outer_ring_for_tile_seams(self):
+        terrain = [
+            [float(x * 7.0 + y * 2.0) for x in range(9)]
+            for y in range(7)
+        ]
+        temperature = [[0.10 for _ in range(9)] for _ in range(7)]
+        moisture = [[0.9 for _ in range(9)] for _ in range(7)]
+        baseline = simulate_snow_glacier(
+            terrain, temperature, moisture, 10.0, 10.0,
+            years=8, ice_flow_scale=0.0,
+        )["glacier_ice_thickness_m"]
+        flowing = simulate_snow_glacier(
+            terrain, temperature, moisture, 10.0, 10.0,
+            years=8, ice_flow_scale=1.0,
+        )["glacier_ice_thickness_m"]
+        baseline = as_lists(baseline)
+        flowing = as_lists(flowing)
+        for x in range(9):
+            self.assertAlmostEqual(flowing[0][x], baseline[0][x], places=6)
+            self.assertAlmostEqual(flowing[-1][x], baseline[-1][x], places=6)
+        for y in range(7):
+            self.assertAlmostEqual(flowing[y][0], baseline[y][0], places=6)
+            self.assertAlmostEqual(flowing[y][-1], baseline[y][-1], places=6)
+
+    def test_cryosphere_rejects_invalid_physical_parameters(self):
+        grid = [[10.0 for _ in range(5)] for _ in range(5)]
+        climate = [[0.2 for _ in range(5)] for _ in range(5)]
+        with self.assertRaisesRegex(ValueError, "years"):
+            simulate_snow_glacier(
+                grid, climate, climate, 4.0, 4.0, years=0
+            )
+        with self.assertRaisesRegex(ValueError, "temperature"):
+            simulate_snow_glacier(
+                grid, climate, climate, 4.0, 4.0,
+                temperature_min_c=20.0, temperature_max_c=20.0,
+            )
 
 
 if __name__ == "__main__":

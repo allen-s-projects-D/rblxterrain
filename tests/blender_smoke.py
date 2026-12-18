@@ -251,6 +251,8 @@ try:
     settings.pad_falloff_studs = 8.0
     settings.curve_kind = "ROAD"
     settings.curve_width_studs = 12.0
+    settings.cryosphere_enabled = True
+    settings.cryosphere_years = 8
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
     obj = bpy.context.view_layer.objects.active
@@ -275,6 +277,49 @@ try:
         assert all(math.isfinite(item.value) for item in attribute.data)
     paint = obj.data.attributes.get("RBLX_MaterialPaint")
     assert paint is not None and paint.data_type == "FLOAT_COLOR"
+    assert obj.get("rblxterrain_cryosphere_enabled") is True
+    for attribute_name in (
+        "RBLX_SnowDepthMeters", "RBLX_SnowWaterEquivalentMeters",
+        "RBLX_GlacierThicknessMeters", "RBLX_SnowCoverSuitability",
+        "RBLX_GlacierIceSuitability",
+    ):
+        attribute = obj.data.attributes.get(attribute_name)
+        assert attribute is not None and attribute.data_type == "FLOAT"
+        assert len(attribute.data) == len(obj.data.vertices)
+        assert all(math.isfinite(item.value) for item in attribute.data)
+
+    # A synthetic steep source verifies the standalone fan-object workflow
+    # without depending on the random mountain profile selected for this smoke test.
+    slope_attribute = obj.data.attributes.get("RBLX_SlopeDegrees")
+    aspect_attribute = obj.data.attributes.get("RBLX_AspectDegrees")
+    synthetic_slopes = [0.0] * len(obj.data.vertices)
+    synthetic_slopes[16 * 33 + 16] = 72.0
+    slope_attribute.data.foreach_set("value", synthetic_slopes)
+    aspect_attribute.data.foreach_set("value", [90.0] * len(obj.data.vertices))
+    settings.scree_fan_min_source_slope_degrees = 42.0
+    settings.scree_fan_max_count = 1
+    settings.scree_fan_length_studs = 256.0
+    settings.scree_fan_width_studs = 192.0
+    settings.scree_fan_coarse_grain_mm = 128.0
+    settings.scree_fan_fine_grain_mm = 0.25
+    result = bpy.ops.rblx_terrain.generate_scree_fans()
+    assert "FINISHED" in result, result
+    fan_collection = bpy.data.collections.get(obj.name + "_ScreeFans")
+    assert fan_collection is not None and len(fan_collection.objects) == 1
+    fan_object = fan_collection.objects[0]
+    assert fan_object.get("rblxterrain_generated_scree_fan") is True
+    for attribute_name in (
+        "RBLX_GrainSizeMm", "RBLX_GrainClass",
+        "RBLX_DepositThicknessStuds", "RBLX_FanDistanceRatio",
+    ):
+        attribute = fan_object.data.attributes.get(attribute_name)
+        assert attribute is not None and len(attribute.data) == len(fan_object.data.vertices)
+    grain_sizes = [item.value for item in fan_object.data.attributes["RBLX_GrainSizeMm"].data]
+    assert max(grain_sizes) > min(grain_sizes)
+    settings.cryosphere_enabled = False
+    bpy.data.collections.remove(fan_collection, do_unlink=True)
+    del obj["rblxterrain_scree_fan_collection"]
+    del obj["rblxterrain_scree_fan_count"]
 
     # Import a tiny reference DEM, blend it before procedural shaping, and
     # confirm its content and placement participate in deterministic generation.

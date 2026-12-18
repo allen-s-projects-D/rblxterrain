@@ -54,9 +54,9 @@ def estimate_generation_memory(samples_x, samples_z, numpy_available=True):
         raise ValueError("Terrain sample dimensions must each be at least 2")
     samples = nx * nz
     cells = (nx - 1) * (nz - 1)
-    # Numeric scratch covers active layer fields, slope/aspect/curvature,
-    # snow/ice, and the bounded talus-transport working grids.
-    numeric_bytes = 128 if numpy_available else 256
+    # Numeric scratch covers active layers, morphology, physical snow/firn/ice
+    # state and conservative glacier-flow flux buffers.
+    numeric_bytes = 160 if numpy_available else 320
     heightfield_bytes = samples * (4 if numpy_available else 32)
     numeric_scratch_bytes = samples * numeric_bytes
     # Blender mesh vertices, quads, attributes, paint and Python construction lists.

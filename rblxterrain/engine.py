@@ -55,6 +55,15 @@ class TerrainConfig:
     reference_blend_strength: float = 0.0
     reference_height_scale: float = 1.0
     reference_elevation_offset_studs: float = 0.0
+    cryosphere_enabled: bool = False
+    cryosphere_years: int = 12
+    cryosphere_annual_precipitation_m: float = 1.4
+    cryosphere_temperature_min_c: float = -25.0
+    cryosphere_temperature_max_c: float = 25.0
+    cryosphere_seasonal_amplitude_c: float = 9.0
+    cryosphere_degree_day_factor_mm_c_day: float = 3.0
+    cryosphere_firn_storage_mwe: float = 2.5
+    cryosphere_ice_flow_scale: float = 1.0
     sea_level: float = 0.0
     edge_falloff: float = 0.10
     biome: str = "TEMPERATE"

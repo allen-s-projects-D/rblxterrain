@@ -102,3 +102,10 @@ The reference is blended before the remaining procedural layers. Mountain, regio
 
 Compatible regeneration continues to preserve the separate manual sculpt delta, vertex material paint and biome overrides. Reference elevation is a procedural base input, not a destructive sculpt operation.
 
+
+
+## Generated cryosphere and debris features
+
+Seasonal snowpack and glacier simulation runs after the biome climate fields are available and before the generation transaction commits. It is a generation-stage physical process, not an independently reordered layer: monthly temperature/precipitation partitions snowfall, positive-degree-day melt removes snow and ice, persistent firn compacts into glacier ice, and conservative shallow-ice flux redistributes ice. Resulting snow and ice thickness are added to the generated mesh, with depth, water-equivalent and glacier-thickness point attributes retained. The simulation settings are part of the generation configuration signature.
+
+Scree fans are separate generated mesh objects created by **Generate Editable Scree Fans**. They are deliberately kept outside the destructive terrain-layer pipeline so each fan can be sculpted, moved, duplicated, material-assigned or deleted independently. Re-running the operator replaces the generated fan collection; move or duplicate authored variants out of that collection first.
