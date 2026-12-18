@@ -397,6 +397,147 @@ def blend_albedo_rgba8_layers(
     return bytes(output)
 
 
+
+def blend_pbr_rgba8_layers(
+    base_rgba, overlay_rgba, width, height, *,
+    mode="GRAY", mask_rgba=None, opacity=1.0,
+):
+    """Composite one Non-Color PBR layer over a baked/authored RGBA8 map.
+
+    GRAY mode blends the red channel as a linear scalar and replicates it to
+    RGB. NORMAL mode decodes tangent-space vectors, interpolates them, then
+    normalizes the result so layered normals remain unit length.
+    """
+    width, height = int(width), int(height)
+    if width < 1 or height < 1:
+        raise ValueError("PBR layer dimensions must be positive")
+    expected = width * height * 4
+    base = bytes(base_rgba)
+    overlay = bytes(overlay_rgba)
+    mask = bytes(mask_rgba) if mask_rgba is not None else None
+    if len(base) != expected or len(overlay) != expected:
+        raise ValueError("PBR layers must have matching RGBA8 dimensions")
+    if mask is not None and len(mask) != expected:
+        raise ValueError("PBR mask must match the layer RGBA8 dimensions")
+    blend_mode = str(mode).upper()
+    if blend_mode not in ("GRAY", "NORMAL"):
+        raise ValueError("PBR blend mode must be GRAY or NORMAL")
+    strength = float(opacity)
+    if not math.isfinite(strength) or not 0.0 <= strength <= 1.0:
+        raise ValueError("PBR layer opacity must be finite and from 0 to 1")
+
+    output = bytearray(expected)
+    for pixel in range(width * height):
+        offset = pixel * 4
+        base_alpha = base[offset + 3] / 255.0
+        coverage = (mask[offset] / 255.0) if mask is not None else 1.0
+        overlay_weight = overlay[offset + 3] / 255.0 * coverage * strength
+        output_alpha = overlay_weight + base_alpha * (1.0 - overlay_weight)
+        if output_alpha <= 1e-12:
+            output[offset:offset + 4] = b"\x00\x00\x00\x00"
+            continue
+        base_weight = base_alpha * (1.0 - overlay_weight)
+        if blend_mode == "GRAY":
+            value = (
+                (base[offset] / 255.0) * base_weight
+                + (overlay[offset] / 255.0) * overlay_weight
+            ) / output_alpha
+            gray = int(round(max(0.0, min(1.0, value)) * 255.0))
+            output[offset:offset + 3] = bytes((gray, gray, gray))
+        else:
+            base_vector = [
+                base[offset + channel] / 127.5 - 1.0 for channel in range(3)
+            ]
+            overlay_vector = [
+                overlay[offset + channel] / 127.5 - 1.0 for channel in range(3)
+            ]
+            vector = [
+                base_vector[channel] * base_weight
+                + overlay_vector[channel] * overlay_weight
+                for channel in range(3)
+            ]
+            magnitude = math.sqrt(sum(component * component for component in vector))
+            if magnitude <= 1e-12:
+                vector = (0.0, 0.0, 1.0)
+            else:
+                vector = tuple(component / magnitude for component in vector)
+            output[offset:offset + 3] = bytes(
+                int(round(max(0.0, min(1.0, component * 0.5 + 0.5)) * 255.0))
+                for component in vector
+            )
+        output[offset + 3] = int(round(output_alpha * 255.0))
+    return bytes(output)
+
+
+def resize_rgba8_image(payload, source_width, source_height, output_size):
+    """Bilinearly resize a top-down RGBA8 payload without color-space conversion."""
+    width, height = int(source_width), int(source_height)
+    out_width, out_height = int(output_size[0]), int(output_size[1])
+    raw = bytes(payload)
+    if width < 1 or height < 1 or len(raw) != width * height * 4:
+        raise ValueError("RGBA8 source payload length does not match its dimensions")
+    if out_width < 1 or out_height < 1 or out_width > 1024 or out_height > 1024:
+        raise ValueError("RGBA8 output dimensions must be from 1 to 1024")
+    if (width, height) == (out_width, out_height):
+        return raw
+    output = bytearray(out_width * out_height * 4)
+    for y in range(out_height):
+        source_y = y * (height - 1) / float(max(1, out_height - 1))
+        y0 = int(math.floor(source_y))
+        y1 = min(height - 1, y0 + 1)
+        ty = source_y - y0
+        for x in range(out_width):
+            source_x = x * (width - 1) / float(max(1, out_width - 1))
+            x0 = int(math.floor(source_x))
+            x1 = min(width - 1, x0 + 1)
+            tx = source_x - x0
+            target = (y * out_width + x) * 4
+            for channel in range(4):
+                a = raw[(y0 * width + x0) * 4 + channel]
+                b = raw[(y0 * width + x1) * 4 + channel]
+                c = raw[(y1 * width + x0) * 4 + channel]
+                d = raw[(y1 * width + x1) * 4 + channel]
+                top = a * (1.0 - tx) + b * tx
+                bottom = c * (1.0 - tx) + d * tx
+                output[target + channel] = int(round(top * (1.0 - ty) + bottom * ty))
+    return bytes(output)
+
+
+def pack_udim_tiles_rgba8(tile_payloads, columns, rows, cell_size):
+    """Pack pre-encoded UDIM tiles into a bounded, bottom-left-origin atlas.
+
+    tile_payloads maps UDIM numbers (1001 + U + 10*V) to square RGBA8 cell
+    payloads. Empty cells remain transparent; callers validate UV references.
+    The resulting atlas uses square texel cells even when it is not square.
+    """
+    columns, rows, cell_size = int(columns), int(rows), int(cell_size)
+    if columns < 1 or rows < 1 or cell_size < 1 or columns * cell_size > 256 or rows * cell_size > 256:
+        raise ValueError("UDIM atlas must fit within 256 pixels per side")
+    cell_bytes = cell_size * cell_size * 4
+    width, height = columns * cell_size, rows * cell_size
+    output = bytearray(width * height * 4)
+    for tile_number, payload in tile_payloads.items():
+        number = int(tile_number)
+        if number < 1001:
+            raise ValueError("UDIM tile numbers must start at 1001")
+        offset = number - 1001
+        column, row = offset % 10, offset // 10
+        if column >= columns or row >= rows:
+            raise ValueError("UDIM tile number lies outside the declared atlas grid")
+        raw = bytes(payload)
+        if len(raw) != cell_bytes:
+            raise ValueError("UDIM tile payload must match the square cell dimensions")
+        destination_x = column * cell_size
+        destination_y = (rows - 1 - row) * cell_size
+        for source_row in range(cell_size):
+            source_start = source_row * cell_size * 4
+            destination_start = ((destination_y + source_row) * width + destination_x) * 4
+            output[destination_start:destination_start + cell_size * 4] = raw[
+                source_start:source_start + cell_size * 4
+            ]
+    return bytes(output), width, height
+
+
 def write_image_texture_rgba(
     path, pixels, source_width, source_height, *,
     output_size=None, max_dimension=TEXTURE_MAX_DIMENSION,
