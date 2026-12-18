@@ -2348,7 +2348,6 @@ local function trySpreadFire(source, now)
 end
 
 local function tryCreateSeedling(parentModel, now)
-    if parentModel:GetAttribute("RBLXTerrainSeedling") == true then return end
     local category = parentModel:GetAttribute("RBLXTerrainCategory")
     if category ~= "tree" then return end
     local generation = tonumber(parentModel:GetAttribute("RBLXTerrainSeedlingGeneration")) or 0
@@ -2476,7 +2475,9 @@ local function updateModel(model, now, dryness)
         healthDelta -= 0.08 * elapsedMinutes
         if now >= (tonumber(model:GetAttribute("RBLXTerrainBurnUntil")) or now) then
             model:SetAttribute("RBLXTerrainBurning", false)
+            model:SetAttribute("RBLXTerrainFireEvent", false)
             model:SetAttribute("RBLXTerrainDead", true)
+            model:SetAttribute("RBLXTerrainBurnUntil", nil)
             setBurning(model, false)
             health = 0
         end
@@ -2504,21 +2505,32 @@ local function updateModel(model, now, dryness)
         setBurning(model, false)
     end
 
-    if firePressure > 0 and dryness > 0.35 and not model:GetAttribute("RBLXTerrainBurning")
+    local alive = health > 0.02 and model:GetAttribute("RBLXTerrainDead") ~= true
+    if model:GetAttribute("RBLXTerrainDead") == true then
+        model:SetAttribute("RBLXTerrainFireEvent", false)
+    end
+    if alive and firePressure > 0 and dryness > 0.35
+        and model:GetAttribute("RBLXTerrainBurning") ~= true
         and #liveFires < MAX_ACTIVE_FIRES
         and modelRandom(model):NextNumber() < firePressure * dryness * 0.00002 then
         model:SetAttribute("RBLXTerrainBurning", true)
         model:SetAttribute("RBLXTerrainBurnUntil", now + 25)
         table.insert(liveFires, model)
     end
-    if model:GetAttribute("RBLXTerrainFireEvent") == true and model:GetAttribute("RBLXTerrainBurning") ~= true then
+    if alive and model:GetAttribute("RBLXTerrainFireEvent") == true
+        and model:GetAttribute("RBLXTerrainBurning") ~= true then
+        -- Fire events are one-shot inputs from the offline snapshot or game logic.
+        model:SetAttribute("RBLXTerrainFireEvent", false)
         model:SetAttribute("RBLXTerrainBurning", true)
         model:SetAttribute("RBLXTerrainBurnUntil", now + 25)
         table.insert(liveFires, model)
     end
-    if model:GetAttribute("RBLXTerrainBurning") == true then
+    if model:GetAttribute("RBLXTerrainBurning") == true and alive then
         setBurning(model, true)
         trySpreadFire(model, now)
+    elseif not alive and model:GetAttribute("RBLXTerrainBurning") == true then
+        model:SetAttribute("RBLXTerrainBurning", false)
+        setBurning(model, false)
     end
     if health > 0.45 and growth > 0.45 and not model:GetAttribute("RBLXTerrainDead") then
         tryCreateSeedling(model, now)
