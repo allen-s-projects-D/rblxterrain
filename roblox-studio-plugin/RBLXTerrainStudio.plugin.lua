@@ -2222,6 +2222,12 @@ end
 local function findPart(model)
     if model:IsA("BasePart") then return model end
     if model:IsA("Model") then
+        local lod0 = model:FindFirstChild("RBLXTerrainLOD0")
+        if lod0 then
+            if lod0:IsA("BasePart") then return lod0 end
+            local lod0Part = lod0:FindFirstChildWhichIsA("BasePart", true)
+            if lod0Part then return lod0Part end
+        end
         if model.PrimaryPart then return model.PrimaryPart end
         return model:FindFirstChildWhichIsA("BasePart", true)
     end
@@ -2246,7 +2252,8 @@ end
 local function taggedModelFromPart(part)
     local current = part
     while current and current ~= Workspace do
-        if current:IsA("Model") and CollectionService:HasTag(current, TAG) then
+        if (current:IsA("Model") or current:IsA("BasePart"))
+            and CollectionService:HasTag(current, TAG) then
             return current
         end
         current = current.Parent
@@ -2320,7 +2327,9 @@ local function tryCreateSeedling(parentModel, now)
     if type(assetKey) ~= "string" or assetKey == "" then return end
     local folder = ServerStorage:FindFirstChild("RBLXTerrainAssets")
     local template = folder and folder:FindFirstChild(assetKey)
-    if not template or not template:IsA("Model") or not template.Archivable then return end
+    if not template
+        or (not template:IsA("Model") and not template:IsA("BasePart"))
+        or not template.Archivable then return end
     local sourcePart = findPart(parentModel)
     if not sourcePart then return end
 
@@ -2340,12 +2349,18 @@ local function tryCreateSeedling(parentModel, now)
     if flatOffset.Magnitude > maximumDistance then return end
 
     local seedling = template:Clone()
-    for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
-        local inactive = seedling:FindFirstChild(name)
-        if inactive then inactive:Destroy() end
+    if seedling:IsA("Model") then
+        for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
+            local inactive = seedling:FindFirstChild(name)
+            if inactive then inactive:Destroy() end
+        end
     end
     local scale = math.max(0.15, (tonumber(parentModel:GetAttribute("RBLXTerrainBaseScale")) or 1) * 0.24)
-    seedling:ScaleTo(scale)
+    if seedling:IsA("Model") then
+        seedling:ScaleTo(scale)
+    else
+        seedling.Size = template.Size * scale
+    end
     seedling:PivotTo(CFrame.new(hit.Position) * CFrame.Angles(0, random:NextNumber(0, math.pi * 2), 0))
     seedling.Name = tostring(assetKey) .. "_RuntimeSeedling"
     seedling:SetAttribute("RBLXTerrainGenerated", true)
@@ -2368,12 +2383,19 @@ local function tryCreateSeedling(parentModel, now)
     seedling:SetAttribute("RBLXTerrainSeedDispersalProbability", probability)
     seedling:SetAttribute("RBLXTerrainSeedDispersalGenerations", maximumGenerations)
     seedling:SetAttribute("RBLXTerrainMaxSeedlings", maximum)
-    for _, part in ipairs(seedling:GetDescendants()) do
-        if part:IsA("BasePart") then
-            part.Anchored = true
-            if part.Name ~= "RBLXTerrainLOD0" then
-                part.CanQuery = true
-            end
+    local seedlingParts = {}
+    if seedling:IsA("BasePart") then
+        table.insert(seedlingParts, seedling)
+    end
+    for _, descendant in ipairs(seedling:GetDescendants()) do
+        if descendant:IsA("BasePart") then
+            table.insert(seedlingParts, descendant)
+        end
+    end
+    for _, part in ipairs(seedlingParts) do
+        part.Anchored = true
+        if part.Name ~= "RBLXTerrainLOD0" then
+            part.CanQuery = true
         end
     end
     local parent = parentModel.Parent
