@@ -126,18 +126,21 @@ class ProcessMemorySampler:
     def __init__(self):
         self.started_at = time.perf_counter()
         self.baseline = process_memory_snapshot()
-        self.peak_rss_bytes = self.baseline.get("rss_bytes") or 0
+        self.peak_sampled_rss_bytes = self.baseline.get("rss_bytes") or 0
+        self.peak_process_high_water_bytes = self.baseline.get("peak_rss_bytes") or 0
         self.sample_count = 0
         self.last = self.baseline
 
     def sample(self):
         current = process_memory_snapshot()
         rss = current.get("rss_bytes")
-        peak = current.get("peak_rss_bytes")
+        high_water = current.get("peak_rss_bytes")
         if rss is not None:
-            self.peak_rss_bytes = max(self.peak_rss_bytes, int(rss))
-        if peak is not None:
-            self.peak_rss_bytes = max(self.peak_rss_bytes, int(peak))
+            self.peak_sampled_rss_bytes = max(self.peak_sampled_rss_bytes, int(rss))
+        if high_water is not None:
+            self.peak_process_high_water_bytes = max(
+                self.peak_process_high_water_bytes, int(high_water)
+            )
         self.last = current
         self.sample_count += 1
         return current
@@ -145,23 +148,35 @@ class ProcessMemorySampler:
     def finish(self):
         self.sample()
         baseline_rss = self.baseline.get("rss_bytes")
-        growth = (
-            max(0, self.peak_rss_bytes - int(baseline_rss))
-            if baseline_rss is not None and self.peak_rss_bytes else None
+        sampled_growth = (
+            max(0, self.peak_sampled_rss_bytes - int(baseline_rss))
+            if baseline_rss is not None and self.peak_sampled_rss_bytes else None
         )
-        baseline_peak = self.baseline.get("peak_rss_bytes")
-        final_peak = self.last.get("peak_rss_bytes")
+        baseline_high_water = self.baseline.get("peak_rss_bytes")
         high_water_growth = (
-            max(0, int(final_peak) - int(baseline_peak))
-            if final_peak is not None and baseline_peak is not None else None
+            max(0, self.peak_process_high_water_bytes - int(baseline_high_water))
+            if baseline_high_water is not None and self.peak_process_high_water_bytes else None
         )
-        if high_water_growth is not None:
-            growth = max(growth or 0, high_water_growth)
+        growth_values = [
+            value for value in (sampled_growth, high_water_growth)
+            if value is not None
+        ]
+        growth = max(growth_values) if growth_values else None
+        absolute_peaks = [
+            value for value in (
+                self.peak_sampled_rss_bytes,
+                self.peak_process_high_water_bytes,
+            ) if value
+        ]
         return {
             "elapsed_seconds": max(0.0, time.perf_counter() - self.started_at),
             "baseline_rss_bytes": baseline_rss,
-            "peak_rss_bytes": self.peak_rss_bytes or None,
+            "peak_rss_bytes": max(absolute_peaks) if absolute_peaks else None,
+            "peak_sampled_rss_bytes": self.peak_sampled_rss_bytes or None,
+            "peak_process_high_water_bytes": self.peak_process_high_water_bytes or None,
             "observed_growth_bytes": growth,
+            "sampled_rss_growth_bytes": sampled_growth,
+            "high_water_growth_bytes": high_water_growth,
             "measurement_source": self.last.get("measurement_source", "unavailable"),
             "sample_count": self.sample_count,
             "is_measurement": growth is not None,

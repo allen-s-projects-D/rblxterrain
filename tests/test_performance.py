@@ -84,6 +84,10 @@ class ResolutionAndMemoryTests(unittest.TestCase):
         self.assertEqual(result["baseline_rss_bytes"], 1000)
         self.assertEqual(result["peak_rss_bytes"], 2200)
         self.assertEqual(result["observed_growth_bytes"], 700)
+        self.assertEqual(result["sampled_rss_growth_bytes"], 500)
+        self.assertEqual(result["high_water_growth_bytes"], 700)
+        self.assertEqual(result["peak_sampled_rss_bytes"], 1500)
+        self.assertEqual(result["peak_process_high_water_bytes"], 2200)
         self.assertGreaterEqual(result["elapsed_seconds"], 0.0)
 
     def test_adaptive_preview_indices_preserve_bounds_and_sample_budget(self):
