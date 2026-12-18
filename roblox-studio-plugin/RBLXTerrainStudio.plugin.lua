@@ -2441,6 +2441,10 @@ local function placeEnvironmentInstances(data)
         hasCustomEnvironmentLod = hasCustomEnvironmentLod or hasCustomLod
     end
     local environmentLod = manifest.generation.lod or {}
+    local ecologySettings = manifest.generation.ecology or {}
+    if ecologySettings.runtime_enabled == true then
+        ensureLiveEcologyController()
+    end
     if environmentLod.enabled and hasCustomEnvironmentLod then
         ensureEnvironmentLodController()
     end
@@ -2561,6 +2565,15 @@ local function placeEnvironmentInstances(data)
             end
             CollectionService:AddTag(clone, "RBLXTerrainEnvironmentLODGroup")
         end
+        if ecologySettings.runtime_enabled == true and placement.ecology then
+            local growth = math.max(0, math.min(1, tonumber(placement.ecology.growth) or 0))
+            clone:SetAttribute("RBLXTerrainRuntimeEcology", true)
+            clone:SetAttribute("RBLXTerrainBaseScale", scale / math.max(0.62, 0.62 + 0.38 * growth))
+            clone:SetAttribute("RBLXTerrainLastScale", scale)
+            clone:SetAttribute("RBLXTerrainSeedDispersalProbability", tonumber(ecologySettings.seed_dispersal_probability) or 0.32)
+            clone:SetAttribute("RBLXTerrainSeedDispersalGenerations", tonumber(ecologySettings.seed_dispersal_generations_requested) or 3)
+            clone:SetAttribute("RBLXTerrainMaxSeedlings", tonumber(ecologySettings.max_seedlings_per_tile) or 5000)
+        end
         if placement.ecology then
             clone:SetAttribute("RBLXTerrainAgeYears", placement.ecology.age_years)
             clone:SetAttribute("RBLXTerrainGrowth", placement.ecology.growth)
@@ -2630,6 +2643,9 @@ local function placeEnvironmentInstances(data)
             spatialSectorCount += 1
         end
         clone.Parent = sector
+        if clone:GetAttribute("RBLXTerrainRuntimeEcology") == true then
+            CollectionService:AddTag(clone, "RBLXTerrainLiveEcology")
+        end
         placed += 1
         environmentWriteCount += 1
         if placed % batchSize == 0 then
