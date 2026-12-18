@@ -171,6 +171,49 @@ class MeshExportTests(unittest.TestCase):
                 bytes(4), bytes(4), 1, 1, opacity=float("nan")
             )
 
+    def test_pbr_layers_blend_masks_and_renormalize_tangent_normals(self):
+        from rblxterrain.mesh_export import blend_pbr_rgba8_layers
+        base_gray = bytes((64, 64, 64, 255))
+        overlay_gray = bytes((192, 192, 192, 255))
+        full_mask = bytes((255, 255, 255, 255))
+        gray = blend_pbr_rgba8_layers(
+            base_gray, overlay_gray, 1, 1, mode="GRAY",
+            mask_rgba=full_mask, opacity=0.5,
+        )
+        self.assertEqual(gray, bytes((128, 128, 128, 255)))
+
+        base_normal = bytes((127, 127, 255, 255))
+        overlay_normal = bytes((255, 127, 127, 255))
+        normal = blend_pbr_rgba8_layers(
+            base_normal, overlay_normal, 1, 1, mode="NORMAL",
+            mask_rgba=full_mask, opacity=0.5,
+        )
+        vector = tuple(component / 127.5 - 1.0 for component in normal[:3])
+        self.assertAlmostEqual(sum(component * component for component in vector), 1.0, places=2)
+        with self.assertRaisesRegex(ValueError, "mode"):
+            blend_pbr_rgba8_layers(base_gray, overlay_gray, 1, 1, mode="BAD")
+
+    def test_udim_atlas_packs_tiles_in_udim_row_order(self):
+        from rblxterrain.mesh_export import pack_udim_tiles_rgba8
+        red = bytes((255, 0, 0, 255))
+        green = bytes((0, 255, 0, 255))
+        blue = bytes((0, 0, 255, 255))
+        payload, width, height = pack_udim_tiles_rgba8(
+            {1001: red, 1002: green, 1011: blue},
+            columns=2, rows=2, cell_size=1,
+        )
+        self.assertEqual((width, height), (2, 2))
+        # Top row is UDIM 1011 then the unused 1012 cell; bottom is 1001,1002.
+        self.assertEqual(payload, bytes((0, 0, 255, 255, 0, 0, 0, 0,
+                                         255, 0, 0, 255, 0, 255, 0, 255)))
+
+    def test_rgba8_resampling_keeps_dimensions_and_endpoints(self):
+        from rblxterrain.mesh_export import resize_rgba8_image
+        source = bytes((0, 0, 0, 255, 255, 255, 255, 255))
+        resized = resize_rgba8_image(source, 2, 1, (3, 1))
+        self.assertEqual(resized, bytes((0, 0, 0, 255, 128, 128, 128, 255,
+                                         255, 255, 255, 255)))
+
     def test_authored_image_rejects_invalid_pixel_buffers(self):
         from rblxterrain.mesh_export import encode_image_pixels_rgba
         with self.assertRaisesRegex(ValueError, "buffer length"):
