@@ -28,7 +28,7 @@ from .rblxterrain.mesh_export import (
     validate_mesh_package_budgets,
 )
 from .rblxterrain.mesh_volume import build_collision_volume, rasterize_displaced_heightfield, MAX_VOLUME_GRID_POINTS
-from .rblxterrain.pbr import bake_pbr_texture_maps
+from .rblxterrain.pbr import bake_pbr_texture_maps, build_pbr_paint_grid
 from .rblxterrain.caves import build_geology_features, clip_manual_cave_features
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MAX_MESH_CHUNKS
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute, create_point_color_attribute, copy_point_attribute
@@ -44,7 +44,7 @@ from .rblxterrain.cache import (
 from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid, resample_delta_grid
 from .rblxterrain.materials import (
     load_palette, classify_material_name, palette_color_linear,
-    linear_channel_to_srgb, paint_color_grid_to_material_names,
+    linear_channel_to_srgb, srgb_channel_to_linear, paint_color_grid_to_material_names,
 )
 from .rblxterrain.biomes import build_biome_fields, paint_colors_from_material_grid, BIOME_IDS
 from .rblxterrain.surfaces import (
@@ -1149,7 +1149,7 @@ class RBLX_OT_generate_scree_fans(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def _capture_vertex_paint_grid(source, samples_x, samples_z):
+def _capture_vertex_paint_grid(source, samples_x, samples_z, attribute_name="RBLX_MaterialPaint"):
     """Read a master terrain or its chunk meshes into a complete RGBA paint grid."""
     if source is None or source.type != "MESH" or samples_x < 2 or samples_z < 2:
         return None
@@ -1162,7 +1162,7 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
         for obj in candidates:
             if obj.type != "MESH":
                 continue
-            attr = obj.data.attributes.get("RBLX_MaterialPaint")
+            attr = obj.data.attributes.get(attribute_name)
             if attr is None or attr.domain != "POINT" or attr.data_type != "FLOAT_COLOR":
                 continue
             if obj is source:
@@ -1180,16 +1180,16 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
             attr.data.foreach_get("color", flat)
             block = flat.reshape((nz, nx, 4))
             if not np.isfinite(block[:, :, :3]).all():
-                raise ValueError("Material paint contains non-finite color components")
+                raise ValueError("%s contains non-finite color components" % attribute_name)
             values[z_start:z_start+nz, x_start:x_start+nx, :] += block
             counts[z_start:z_start+nz, x_start:x_start+nx] += 1
         if not counts.any():
             return None
         if np.any(counts == 0):
-            raise ValueError("Material paint coverage is incomplete across the master terrain/chunks")
+            raise ValueError("%s coverage is incomplete across the master terrain/chunks" % attribute_name)
         result = values / counts[:, :, None]
         if not np.isfinite(result[:, :, :3]).all():
-            raise ValueError("Material paint contains non-finite color components")
+            raise ValueError("%s contains non-finite color components" % attribute_name)
         return result
     except ImportError:
         values = [[[0.0, 0.0, 0.0, 0.0] for _ in range(samples_x)] for _ in range(samples_z)]
@@ -1197,7 +1197,7 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
         for obj in candidates:
             if obj.type != "MESH":
                 continue
-            attr = obj.data.attributes.get("RBLX_MaterialPaint")
+            attr = obj.data.attributes.get(attribute_name)
             if attr is None or attr.domain != "POINT" or attr.data_type != "FLOAT_COLOR":
                 continue
             if obj is source:
@@ -1215,7 +1215,7 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
                 for x in range(nx):
                     color = attr.data[z * nx + x].color
                     if any(not math.isfinite(float(channel)) for channel in color[:3]):
-                        raise ValueError("Material paint contains non-finite color components")
+                        raise ValueError("%s contains non-finite color components" % attribute_name)
                     slot = values[z_start + z][x_start + x]
                     for channel in range(4):
                         slot[channel] += float(color[channel])
@@ -1223,7 +1223,7 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
         if not any(count for row in counts for count in row):
             return None
         if any(count == 0 for row in counts for count in row):
-            raise ValueError("Material paint coverage is incomplete across the master terrain/chunks")
+            raise ValueError("%s coverage is incomplete across the master terrain/chunks" % attribute_name)
         result = [
             [
                 tuple(channel / counts[z][x] for channel in range(4))
@@ -1237,7 +1237,11 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
 
 
 
-def _capture_manual_paint_mask_grid(source, samples_x, samples_z):
+def _capture_manual_paint_mask_grid(
+    source, samples_x, samples_z,
+    paint_attribute_name="RBLX_MaterialPaint",
+    automatic_attribute_name="RBLX_AutomaticMaterialPaint",
+):
     """Mark samples changed by the artist instead of carrying automatic paint forward."""
     if source is None or source.type != "MESH" or samples_x < 2 or samples_z < 2:
         return None
@@ -1250,7 +1254,7 @@ def _capture_manual_paint_mask_grid(source, samples_x, samples_z):
         for obj in candidates:
             if obj.type != "MESH":
                 continue
-            paint = obj.data.attributes.get("RBLX_MaterialPaint")
+            paint = obj.data.attributes.get(paint_attribute_name)
             if paint is None or paint.domain != "POINT" or paint.data_type != "FLOAT_COLOR":
                 continue
             if obj is source:
@@ -1266,7 +1270,7 @@ def _capture_manual_paint_mask_grid(source, samples_x, samples_z):
                 continue
             current = np.empty(nx * nz * 4, dtype=np.float32)
             paint.data.foreach_get("color", current)
-            automatic = obj.data.attributes.get("RBLX_AutomaticMaterialPaint")
+            automatic = obj.data.attributes.get(automatic_attribute_name)
             if (automatic is None or automatic.domain != "POINT"
                     or automatic.data_type != "FLOAT_COLOR"
                     or len(automatic.data) != nx * nz):
@@ -1283,7 +1287,7 @@ def _capture_manual_paint_mask_grid(source, samples_x, samples_z):
         if not counts.any():
             return None
         if np.any(counts == 0):
-            raise ValueError("Manual paint mask coverage is incomplete across the terrain/chunks")
+            raise ValueError("%s mask coverage is incomplete across the terrain/chunks" % paint_attribute_name)
         return (mask_sum / counts) >= 0.5
     except ImportError:
         mask_sum = [[0.0] * samples_x for _ in range(samples_z)]
@@ -1291,7 +1295,7 @@ def _capture_manual_paint_mask_grid(source, samples_x, samples_z):
         for obj in candidates:
             if obj.type != "MESH":
                 continue
-            paint = obj.data.attributes.get("RBLX_MaterialPaint")
+            paint = obj.data.attributes.get(paint_attribute_name)
             if paint is None or paint.domain != "POINT" or paint.data_type != "FLOAT_COLOR":
                 continue
             if obj is source:
@@ -1301,7 +1305,7 @@ def _capture_manual_paint_mask_grid(source, samples_x, samples_z):
                 nz = int(obj.get("rblxterrain_chunk_samples_z", 0))
                 x_start = int(obj.get("rblxterrain_chunk_x_vertex_start", -1))
                 z_start = int(obj.get("rblxterrain_chunk_z_vertex_start", -1))
-            automatic = obj.data.attributes.get("RBLX_AutomaticMaterialPaint")
+            automatic = obj.data.attributes.get(automatic_attribute_name)
             for z in range(nz):
                 for x in range(nx):
                     if x_start + x >= samples_x or z_start + z >= samples_z:
@@ -1316,7 +1320,7 @@ def _capture_manual_paint_mask_grid(source, samples_x, samples_z):
         if not any(any(row) for row in counts):
             return None
         if any(value == 0 for row in counts for value in row):
-            raise ValueError("Manual paint mask coverage is incomplete across the terrain/chunks")
+            raise ValueError("%s mask coverage is incomplete across the terrain/chunks" % paint_attribute_name)
         return [
             [mask_sum[z][x] / counts[z][x] >= 0.5 for x in range(samples_x)]
             for z in range(samples_z)
@@ -2076,6 +2080,8 @@ class RBLX_OT_generate(bpy.types.Operator):
         sculpt_delta = None
         previous_paint_grid = None
         previous_manual_paint_mask = None
+        previous_pbr_paint_grid = None
+        previous_manual_pbr_paint_mask = None
         previous_biome_override_grid = None
         previous_biome_override_strength_grid = None
         previous_landform_layers = {}
@@ -2104,6 +2110,13 @@ class RBLX_OT_generate(bpy.types.Operator):
                 )
                 previous_paint_grid = _capture_vertex_paint_grid(existing, old_nx, old_nz)
                 previous_manual_paint_mask = _capture_manual_paint_mask_grid(existing, old_nx, old_nz)
+                previous_pbr_paint_grid = _capture_vertex_paint_grid(
+                    existing, old_nx, old_nz, "RBLX_PBRPaint"
+                )
+                previous_manual_pbr_paint_mask = _capture_manual_paint_mask_grid(
+                    existing, old_nx, old_nz,
+                    "RBLX_PBRPaint", "RBLX_AutomaticPBRPaint",
+                )
                 previous_biome_override_grid, previous_biome_override_strength_grid = (
                     _capture_biome_override_grid(existing, old_nx, old_nz, manual=True)
                 )
@@ -2605,6 +2618,37 @@ class RBLX_OT_generate(bpy.types.Operator):
                 blend_strength=s.surface_blend_strength,
             ))
         automatic_paint = paint_colors_from_surface_fields(biome_fields, palette)
+        automatic_pbr_paint = build_pbr_paint_grid(
+            biome_fields["surface_primary_material_ids"],
+            biome_fields["surface_secondary_material_ids"],
+            biome_fields["surface_blend"],
+            palette,
+        )
+        pbr_paint_colors = automatic_pbr_paint
+        if previous_pbr_paint_grid is not None:
+            prior_pbr_paint = resample_color_grid(previous_pbr_paint_grid, n, n)
+            prior_pbr_mask = (
+                resample_delta_grid(previous_manual_pbr_paint_mask, n, n)
+                if previous_manual_pbr_paint_mask is not None
+                else [[1.0] * n for _ in range(n)]
+            )
+            try:
+                import numpy as np
+                pbr_values = np.asarray(automatic_pbr_paint, dtype=np.float32).copy()
+                prior_values = np.asarray(prior_pbr_paint, dtype=np.float32)
+                pbr_manual_mask = np.asarray(prior_pbr_mask, dtype=np.float32) >= 0.5
+                pbr_values[pbr_manual_mask] = prior_values[pbr_manual_mask]
+                pbr_paint_colors = pbr_values
+            except ImportError:
+                pbr_paint_colors = [
+                    [
+                        prior_pbr_paint[y][x]
+                        if float(prior_pbr_mask[y][x]) >= 0.5
+                        else automatic_pbr_paint[y][x]
+                        for x in range(n)
+                    ]
+                    for y in range(n)
+                ]
 
         if previous_paint_grid is not None:
             prior_paint = resample_color_grid(previous_paint_grid, n, n)
@@ -2664,6 +2708,8 @@ class RBLX_OT_generate(bpy.types.Operator):
         strength_attribute.data.foreach_set("value", [float(value) for row in combined_strengths for value in row])
         create_point_color_attribute(mesh, "RBLX_AutomaticMaterialPaint", _flat_rgba(automatic_paint))
         create_point_color_attribute(mesh, "RBLX_MaterialPaint", _flat_rgba(paint_colors))
+        create_point_color_attribute(mesh, "RBLX_AutomaticPBRPaint", _flat_rgba(automatic_pbr_paint))
+        create_point_color_attribute(mesh, "RBLX_PBRPaint", _flat_rgba(pbr_paint_colors))
         mesh.color_attributes.active_color = mesh.color_attributes.get("RBLX_MaterialPaint")
         for attribute_name, previous_grid in previous_landform_layers.items():
             restored_grid = resample_delta_grid(previous_grid, n, n)
@@ -3524,6 +3570,53 @@ class RBLX_OT_set_paint_brush(bpy.types.Operator):
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
 
+class RBLX_OT_set_pbr_paint_brush(bpy.types.Operator):
+    bl_idname = "rblx_terrain.set_pbr_paint_brush"
+    bl_label = "Use PBR Paint Layer"
+    bl_description = "Activate independent roughness, metalness and surface-relief vertex painting"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        settings = context.scene.rblx_terrain
+        obj = context.active_object
+        if obj is None or obj.type != "MESH":
+            obj = bpy.data.objects.get(settings.output_name)
+        if obj is None or obj.type != "MESH":
+            self.report({"ERROR"}, "Generate terrain before painting PBR properties")
+            return {"CANCELLED"}
+        attribute = obj.data.color_attributes.get("RBLX_PBRPaint")
+        if attribute is None or attribute.domain != "POINT" or attribute.data_type != "FLOAT_COLOR":
+            self.report({"ERROR"}, "Selected mesh has no RBLX_PBRPaint layer; regenerate terrain with the current extension")
+            return {"CANCELLED"}
+        try:
+            if context.view_layer.objects.active is not obj:
+                bpy.ops.object.select_all(action="DESELECT")
+                obj.select_set(True)
+                context.view_layer.objects.active = obj
+            if obj.mode != "VERTEX_PAINT":
+                bpy.ops.object.mode_set(mode="VERTEX_PAINT")
+            vertex_paint = context.tool_settings.vertex_paint
+            brush = vertex_paint.brush
+            if brush is None:
+                bpy.ops.paint.brush_select(vertex_tool="DRAW", create_missing=True)
+                brush = vertex_paint.brush
+            if brush is None:
+                raise ValueError("Blender could not activate a Vertex Paint brush")
+            brush.color = tuple(
+                srgb_channel_to_linear(value) for value in (0.84, 0.0, 0.28)
+            )
+            brush.blend = "MIX"
+            obj.data.color_attributes.active_color = attribute
+            self.report(
+                {"INFO"},
+                "Paint R=roughness, G=metalness and B=normal strength; the layer is preserved on regeneration",
+            )
+            return {"FINISHED"}
+        except (ValueError, RuntimeError, AttributeError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+
 class RBLX_OT_chunk_mesh(bpy.types.Operator):
     bl_idname = "rblx_terrain.chunk_mesh"
     bl_label = "Create Roblox Mesh Chunks"
@@ -3583,6 +3676,7 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                     "RBLX_BiomeOverride", "RBLX_BiomeOverrideStrength",
                     "RBLX_ManualBiomeOverride", "RBLX_ManualBiomeOverrideStrength",
                     "RBLX_AutomaticMaterialPaint", "RBLX_MaterialPaint",
+                    "RBLX_AutomaticPBRPaint", "RBLX_PBRPaint",
                     "RBLX_FlowAccumulation", "RBLX_MFDFlowAccumulation",
                     "RBLX_StreamOrder", "RBLX_WatershedId",
                 ) + tuple(sorted(
@@ -3735,6 +3829,17 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 paint = chunk.data.color_attributes.get("RBLX_MaterialPaint")
                 if paint is not None and (paint.domain != "POINT" or paint.data_type != "FLOAT_COLOR" or len(paint.data) != len(world_positions)):
                     raise ValueError("%s has an invalid RBLX_MaterialPaint attribute" % chunk.name)
+                pbr_paint = chunk.data.color_attributes.get("RBLX_PBRPaint")
+                if pbr_paint is not None and (
+                    pbr_paint.domain != "POINT" or pbr_paint.data_type != "FLOAT_COLOR"
+                    or len(pbr_paint.data) != len(world_positions)
+                ):
+                    raise ValueError("%s has an invalid RBLX_PBRPaint attribute" % chunk.name)
+                pbr_paint_values = (
+                    [tuple(float(channel) for channel in pbr_paint.data[i].color[:3])
+                     for i in range(len(world_positions))]
+                    if pbr_paint is not None else None
+                )
                 colors = []
                 material_names = []
                 for vertex_index in range(len(world_positions)):
@@ -3820,6 +3925,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     },
                     secondary_material_names=pbr_secondary_names,
                     blend_weights=pbr_blend_weights,
+                    pbr_paint_colors=pbr_paint_values,
                 )
                 pbr_records = {}
                 for map_name, (map_payload, map_width, map_height) in pbr_maps.items():
@@ -4264,4 +4370,4 @@ class RBLX_OT_preflight(bpy.types.Operator):
 from .preview_ops import CLASSES as PREVIEW_CLASSES
 from .shaping_ops import CLASSES as SHAPING_CLASSES
 
-CLASSES = (RBLX_PG_ExportTile, RBLXTerrainSettings, RBLX_OT_import_reference_dem, RBLX_OT_generate_scree_fans, RBLX_OT_generate, RBLX_OT_estimate_generation, RBLX_OT_export_heightmap, RBLX_OT_preview_roblox_export, RBLX_OT_set_export_tile_selection, RBLX_OT_validate_export_package, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight, RBLX_OT_add_manual_cave_graph, RBLX_OT_add_manual_cave_chamber, RBLX_OT_paint_biome_transition) + PREVIEW_CLASSES + SHAPING_CLASSES
+CLASSES = (RBLX_PG_ExportTile, RBLXTerrainSettings, RBLX_OT_import_reference_dem, RBLX_OT_generate_scree_fans, RBLX_OT_generate, RBLX_OT_estimate_generation, RBLX_OT_export_heightmap, RBLX_OT_preview_roblox_export, RBLX_OT_set_export_tile_selection, RBLX_OT_validate_export_package, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_set_pbr_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight, RBLX_OT_add_manual_cave_graph, RBLX_OT_add_manual_cave_chamber, RBLX_OT_paint_biome_transition) + PREVIEW_CLASSES + SHAPING_CLASSES
