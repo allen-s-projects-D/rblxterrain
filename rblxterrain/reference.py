@@ -543,11 +543,206 @@ def _scaled_first_merge_method(scales, offsets):
     return copy_scaled_first
 
 
+def _vertical_crs_components(source_crs):
+    """Return a source's 2D horizontal CRS and any embedded vertical CRS."""
+    try:
+        from pyproj import CRS
+    except ImportError as exc:
+        raise RuntimeError(
+            "Vertical datum conversion requires pyproj. Install requirements-geospatial.txt "
+            "into Blender's Python environment."
+        ) from exc
+
+    parsed = CRS.from_wkt(source_crs.to_wkt()) if hasattr(source_crs, "to_wkt") else CRS.from_user_input(source_crs)
+    embedded_vertical = None
+    if parsed.is_compound:
+        components = parsed.sub_crs_list
+        horizontal = next(
+            (component for component in components
+             if component.is_projected or component.is_geographic),
+            None,
+        )
+        embedded_vertical = next(
+            (component for component in components if component.is_vertical),
+            None,
+        )
+        if horizontal is None:
+            raise ValueError("Compound source CRS has no projected or geographic horizontal component")
+    else:
+        horizontal = parsed.to_2d() if parsed.is_3d else parsed
+    return horizontal, embedded_vertical, parsed
+
+
+def _build_vertical_datum_transformer(source_crs, source_vertical_crs, target_vertical_crs):
+    """Create a strict PROJ transformation that changes height datum only.
+
+    The source horizontal CRS is retained on both sides of the compound CRS.
+    Horizontal reprojection is still performed separately by Rasterio's VRT.
+    """
+    horizontal, embedded_vertical, parsed_source = _vertical_crs_components(source_crs)
+    if not target_vertical_crs:
+        if source_vertical_crs:
+            raise ValueError("Set Target Vertical CRS when Source Vertical CRS is specified")
+        return horizontal, embedded_vertical, None, None
+
+    try:
+        from pyproj import CRS
+        from pyproj.crs import CompoundCRS
+        from pyproj.transformer import TransformerGroup
+        import warnings
+
+        target_vertical = CRS.from_user_input(target_vertical_crs)
+        if not target_vertical.is_vertical:
+            raise ValueError("Target Vertical CRS must identify a vertical datum (for example EPSG:5703 or EPSG:5773)")
+        explicit_source_vertical = (
+            CRS.from_user_input(source_vertical_crs)
+            if source_vertical_crs else None
+        )
+        if explicit_source_vertical is not None and not explicit_source_vertical.is_vertical:
+            raise ValueError("Source Vertical CRS must identify a vertical datum (for example EPSG:5703 or EPSG:5773)")
+
+        if parsed_source.is_compound or parsed_source.is_3d:
+            if explicit_source_vertical is not None and embedded_vertical is not None:
+                if not explicit_source_vertical.equals(embedded_vertical):
+                    raise ValueError(
+                        "The raster's embedded vertical CRS conflicts with the supplied Source Vertical CRS"
+                    )
+            source_compound = parsed_source
+            source_vertical = embedded_vertical or parsed_source
+        else:
+            source_vertical = explicit_source_vertical
+            if source_vertical is None:
+                raise ValueError(
+                    "A target vertical datum was selected, but the raster has no embedded vertical CRS. "
+                    "Set Source Vertical CRS explicitly."
+                )
+            source_compound = CompoundCRS(
+                "%s + %s" % (horizontal.name, source_vertical.name),
+                components=[horizontal, source_vertical],
+            )
+
+        target_compound = CompoundCRS(
+            "%s + %s" % (horizontal.name, target_vertical.name),
+            components=[horizontal, target_vertical],
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            group = TransformerGroup(
+                source_compound, target_compound,
+                always_xy=True, allow_ballpark=False,
+            )
+        if not group.transformers or not group.best_available:
+            missing = sorted({
+                str(grid.short_name)
+                for operation in group.unavailable_operations
+                for grid in operation.grids
+                if not grid.available
+            })
+            suffix = (
+                " Missing PROJ grid(s): %s. Install the listed grid files or enable an available PROJ network/grid source."
+                % ", ".join(missing)
+                if missing else
+                " No non-ballpark coordinate operation is available for this source/target pair."
+            )
+            raise ValueError(
+                "The requested vertical datum transformation is unavailable." + suffix
+            )
+        transformer = group.transformers[0]
+        return horizontal, source_vertical, transformer, {
+            "source_vertical_crs": source_vertical.to_string(),
+            "target_vertical_crs": target_vertical.to_string(),
+            "operation": transformer.description,
+            "operation_accuracy_m": (
+                float(transformer.accuracy)
+                if transformer.accuracy is not None and transformer.accuracy >= 0
+                else None
+            ),
+        }
+    except ImportError as exc:
+        raise RuntimeError(
+            "Vertical datum conversion requires pyproj >= 3.6. Install requirements-geospatial.txt "
+            "into Blender's Python environment."
+        ) from exc
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("Could not construct vertical datum transformation: %s" % exc) from exc
+
+
+def _write_vertical_transformed_raster(
+    dataset, memory_file, horizontal_crs, transformer,
+    scale, offset, numpy_module, rasterio_module,
+):
+    """Apply band scale/offset and a vertical datum operation in bounded windows."""
+    height, width = int(dataset.height), int(dataset.width)
+    transform = dataset.transform
+    target = memory_file.open(
+        driver="GTiff", width=width, height=height, count=1,
+        dtype="float32", crs=horizontal_crs.to_wkt(),
+        transform=transform, nodata=float("nan"),
+    )
+    block_rows = 256
+    for row_start in range(0, height, block_rows):
+        row_stop = min(height, row_start + block_rows)
+        window = rasterio_module.windows.Window(
+            0, row_start, width, row_stop - row_start
+        )
+        masked = dataset.read(1, window=window, masked=True)
+        values = numpy_module.asarray(
+            masked.filled(numpy_module.nan), dtype=numpy_module.float64
+        )
+        valid = (
+            numpy_module.isfinite(values)
+            & ~numpy_module.ma.getmaskarray(masked)
+        )
+        values[valid] = values[valid] * float(scale) + float(offset)
+        if valid.any():
+            rows = numpy_module.arange(row_start, row_stop, dtype=numpy_module.float64)[:, None]
+            columns = numpy_module.arange(width, dtype=numpy_module.float64)[None, :]
+            x = (
+                float(transform.c)
+                + (columns + 0.5) * float(transform.a)
+                + (rows + 0.5) * float(transform.b)
+            )
+            y = (
+                float(transform.f)
+                + (columns + 0.5) * float(transform.d)
+                + (rows + 0.5) * float(transform.e)
+            )
+            try:
+                _, _, converted = transformer.transform(
+                    numpy_module.broadcast_to(x, values.shape)[valid],
+                    numpy_module.broadcast_to(y, values.shape)[valid],
+                    values[valid],
+                    errcheck=True,
+                )
+            except Exception as exc:
+                target.close()
+                raise ValueError(
+                    "Vertical datum conversion failed for %s. Check source coverage, target datum, "
+                    "and installed PROJ geoid grids: %s"
+                    % (os.path.basename(dataset.name or "DEM"), exc)
+                ) from exc
+            converted = numpy_module.asarray(converted, dtype=numpy_module.float64)
+            if not numpy_module.isfinite(converted).all():
+                target.close()
+                raise ValueError(
+                    "Vertical datum conversion produced non-finite elevations; the selected grid "
+                    "may not cover the source raster."
+                )
+            values[valid] = converted
+        values[~valid] = numpy_module.nan
+        target.write(values.astype(numpy_module.float32), 1, window=window)
+    return target
+
+
 def read_geospatial_dem_sources(
     filepaths,
     *,
     source_crs=None,
     target_crs=None,
+    source_vertical_crs=None,
+    target_vertical_crs=None,
     horizontal_units_to_studs=(1.0 / 0.28),
     vertical_units_to_studs=(1.0 / 0.28),
     max_dimension=2048,
@@ -589,11 +784,15 @@ def read_geospatial_dem_sources(
         ) from exc
 
     datasets = []
+    warp_datasets = []
     virtual_datasets = []
+    vertical_memory_files = []
     try:
         source_crs_values = []
         source_band_scales = []
         source_band_offsets = []
+        source_vertical_values = []
+        vertical_operations = []
         fingerprints = []
         for path in paths:
             open_path = path
@@ -617,6 +816,10 @@ def read_geospatial_dem_sources(
                 )
             if dataset.count < 1:
                 raise ValueError("%s contains no elevation band" % os.path.basename(path))
+            horizontal_pyproj_crs, embedded_vertical, parsed_source_crs = (
+                _vertical_crs_components(assigned_crs)
+            )
+            horizontal_rasterio_crs = CRS.from_wkt(horizontal_pyproj_crs.to_wkt())
             scale_values = dataset.scales
             offset_values = dataset.offsets
             band_scale = float(
@@ -630,9 +833,38 @@ def read_geospatial_dem_sources(
                     "%s has non-finite elevation band scale/offset metadata."
                     % os.path.basename(path)
                 )
-            source_band_scales.append(band_scale)
-            source_band_offsets.append(band_offset)
-            source_crs_values.append(assigned_crs)
+            transformer = None
+            vertical_info = None
+            if target_vertical_crs:
+                _, source_vertical, transformer, vertical_info = (
+                    _build_vertical_datum_transformer(
+                        assigned_crs, source_vertical_crs, target_vertical_crs
+                    )
+                )
+                vertical_memory = None
+                from rasterio.io import MemoryFile
+                vertical_memory = MemoryFile()
+                vertical_memory_files.append(vertical_memory)
+                transformed_dataset = _write_vertical_transformed_raster(
+                    dataset, vertical_memory, horizontal_pyproj_crs,
+                    transformer, band_scale, band_offset, np, rasterio,
+                )
+                warp_datasets.append(transformed_dataset)
+                # Scale/offset is already applied before the 3D coordinate operation.
+                source_band_scales.append(1.0)
+                source_band_offsets.append(0.0)
+                source_vertical_values.append(vertical_info["source_vertical_crs"])
+                vertical_operations.append(vertical_info)
+            else:
+                warp_datasets.append(dataset)
+                source_band_scales.append(band_scale)
+                source_band_offsets.append(band_offset)
+                source_vertical_values.append(
+                    embedded_vertical.to_string() if embedded_vertical is not None
+                    else ("ELLIPSOIDAL" if parsed_source_crs.is_3d else None)
+                )
+                vertical_operations.append(None)
+            source_crs_values.append(horizontal_rasterio_crs)
             try:
                 checksum = dataset.checksum(1)
             except Exception:
@@ -644,6 +876,12 @@ def read_geospatial_dem_sources(
                 "path": path,
                 "checksum": checksum,
                 "crs": assigned_crs.to_string(),
+                "horizontal_crs": horizontal_pyproj_crs.to_string(),
+                "vertical_crs": (
+                    vertical_info["source_vertical_crs"]
+                    if vertical_info else
+                    (embedded_vertical.to_string() if embedded_vertical is not None else None)
+                ),
                 "bounds": [float(value) for value in dataset.bounds],
                 "width": int(dataset.width),
                 "height": int(dataset.height),
@@ -689,7 +927,7 @@ def read_geospatial_dem_sources(
         ):
             raise ValueError("DEM sources have invalid or empty projected bounds")
 
-        for dataset, source_crs in zip(datasets, source_crs_values):
+        for dataset, source_crs in zip(warp_datasets, source_crs_values):
             virtual_datasets.append(WarpedVRT(
                 dataset, src_crs=source_crs, crs=destination_crs,
                 resampling=Resampling.bilinear,
@@ -782,6 +1020,13 @@ def read_geospatial_dem_sources(
                 "cell_spacing_y_projected": abs(float(transform.e)),
                 "vertical_units_to_studs": vertical_scale,
                 "horizontal_units_to_studs": horizontal_scale,
+                "source_vertical_crs": source_vertical_crs or "embedded per source",
+                "target_vertical_crs": target_vertical_crs or "unchanged source datum",
+                "vertical_datum_operations": vertical_operations,
+                "vertical_datums_without_conversion": (
+                    sorted({value for value in source_vertical_values if value})
+                    if not target_vertical_crs else []
+                ),
                 "mosaic_overlap_rule": "first source wins in input order",
                 "sources": fingerprints,
             },
@@ -789,5 +1034,13 @@ def read_geospatial_dem_sources(
     finally:
         for dataset in virtual_datasets:
             dataset.close()
+        for dataset in warp_datasets:
+            if dataset not in datasets:
+                try:
+                    dataset.close()
+                except Exception:
+                    pass
         for dataset in datasets:
             dataset.close()
+        for memory_file in vertical_memory_files:
+            memory_file.close()
