@@ -2633,6 +2633,19 @@ local function placeEnvironmentInstances(data)
         ensureLiveEcologyController()
     end
     if environmentLod.enabled and hasCustomEnvironmentLod then
+        for _, assetKey in ipairs(manifest.asset_library.asset_keys) do
+            if templateCustomLod[assetKey] then
+                for tier = 0, 2 do
+                    local assetId = tonumber(templates[assetKey]:GetAttribute(
+                        "RBLXTerrainEnvironmentLODAsset" .. tostring(tier)
+                    ))
+                    if not assetId or assetId <= 0 then
+                        error("Publish custom environment LOD Model assets before placing " .. assetKey ..
+                            ". Use the Studio companion's Publish custom environment LOD assets action.")
+                    end
+                end
+            end
+        end
         ensureEnvironmentLodController()
     end
 
@@ -2699,9 +2712,23 @@ local function placeEnvironmentInstances(data)
             clone:ScaleTo(scale)
             local hasCustomLod = templateCustomLod[placement.asset_key]
             local customLodEnabled = environmentLod.enabled and hasCustomLod
-            if hasCustomLod and not customLodEnabled then
-                -- Keep only the highest-quality group when custom LOD is disabled.
-                -- The source template in ServerStorage remains unchanged.
+            if customLodEnabled then
+                local boundsCFrame, boundsSize = clone:GetBoundingBox()
+                local pivot = clone:GetPivot()
+                clone:SetAttribute("RBLXTerrainEnvironmentLODScale", scale)
+                clone:SetAttribute("RBLXTerrainEnvironmentLODBoundsRadius", boundsSize.Magnitude * 0.5)
+                clone:SetAttribute("RBLXTerrainEnvironmentLODCenterOffset", boundsCFrame.Position - pivot.Position)
+                for tier = 0, 2 do
+                    local assetId = tonumber(template:GetAttribute(
+                        "RBLXTerrainEnvironmentLODAsset" .. tostring(tier)
+                    ))
+                    clone:SetAttribute("RBLXTerrainEnvironmentLODAsset" .. tostring(tier), assetId)
+                end
+                for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
+                    local inactive = clone:FindFirstChild(name)
+                    if inactive then inactive:Destroy() end
+                end
+            elseif hasCustomLod then
                 for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
                     local inactive = clone:FindFirstChild(name)
                     if inactive then inactive:Destroy() end
@@ -2742,14 +2769,6 @@ local function placeEnvironmentInstances(data)
                 tonumber(environmentLod.custom_low_distance_studs) or 900)
             clone:SetAttribute("RBLXTerrainEnvironmentLODHysteresis",
                 tonumber(environmentLod.custom_hysteresis_studs) or 40)
-            for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
-                local group = clone:FindFirstChild(name)
-                for _, part in ipairs(collectEnvironmentLodParts(group)) do
-                    part.CanCollide = false
-                    part.CanTouch = false
-                    part.CanQuery = false
-                end
-            end
             CollectionService:AddTag(clone, "RBLXTerrainEnvironmentLODGroup")
         end
         if ecologySettings.runtime_enabled == true and placement.ecology then
@@ -4685,6 +4704,7 @@ end
 
 local function setWorldImportControlsEnabled(enabled)
     worldHandoffButton.Active = enabled
+    publishEnvironmentLodButton.Active = enabled
     importButton.Active = enabled
     buildButton.Active = enabled and imported ~= nil
     environmentButton.Active = enabled and imported ~= nil and imported.environment ~= nil
