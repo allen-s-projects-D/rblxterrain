@@ -8,7 +8,7 @@ from array import array
 from dataclasses import replace
 
 import bpy
-from bpy.props import IntProperty, FloatProperty, EnumProperty, StringProperty, BoolProperty, CollectionProperty, PointerProperty
+from bpy.props import IntProperty, FloatProperty, FloatVectorProperty, EnumProperty, StringProperty, BoolProperty, CollectionProperty, PointerProperty
 from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion, apply_river_carving
 from .rblxterrain.engine import (
     apply_continental_mountains, generate_heightfield_steps,
@@ -23,12 +23,14 @@ from .rblxterrain.export_validation import (
 )
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
 from .rblxterrain.mesh_export import (
-    grid_lod_indices, write_mesh_binary, write_texture_rgba,
+    grid_lod_indices, write_mesh_binary, encode_texture_rgba,
+    write_image_texture_rgba, encode_image_pixels_rgba,
+    blend_albedo_rgba8_layers,
     MAX_MESH_PACKAGE_BYTES, MAX_MESH_PACKAGE_TEXTURE_BYTES,
     validate_mesh_package_budgets,
 )
 from .rblxterrain.mesh_volume import build_collision_volume, rasterize_displaced_heightfield, MAX_VOLUME_GRID_POINTS
-from .rblxterrain.pbr import bake_pbr_texture_maps
+from .rblxterrain.pbr import bake_pbr_texture_maps, build_pbr_paint_grid
 from .rblxterrain.caves import build_geology_features, clip_manual_cave_features
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MAX_MESH_CHUNKS
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute, create_point_color_attribute, copy_point_attribute
@@ -44,7 +46,7 @@ from .rblxterrain.cache import (
 from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid, resample_delta_grid
 from .rblxterrain.materials import (
     load_palette, classify_material_name, palette_color_linear,
-    linear_channel_to_srgb, paint_color_grid_to_material_names,
+    linear_channel_to_srgb, srgb_channel_to_linear, paint_color_grid_to_material_names,
 )
 from .rblxterrain.biomes import build_biome_fields, paint_colors_from_material_grid, BIOME_IDS
 from .rblxterrain.surfaces import (
@@ -593,6 +595,10 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     mesh_collision_stride: IntProperty(name="Collision Grid Stride", default=4, min=2, max=8, step=2)
     mesh_collision_voxel_size: IntProperty(name="Collision Volume Voxel Size", default=16, min=8, max=32, step=4)
     mesh_collision_bottom_depth: FloatProperty(name="Collision Volume Bottom Depth", default=256.0, min=32.0, max=2048.0)
+    mesh_collision_precision: FloatProperty(
+        name="Tunable Collision Precision", default=0.78, min=0.0, max=1.0,
+        description="Collision precision/performance tradeoff used only when Collision Fidelity is Tunable",
+    )
     mesh_lod_medium_distance: FloatProperty(name="LOD High → Medium Distance", default=600.0, min=100.0, max=5000.0)
     mesh_lod_low_distance: FloatProperty(name="LOD Medium → Low Distance", default=1600.0, min=200.0, max=10000.0)
     mesh_lod_hysteresis: FloatProperty(name="LOD Distance Hysteresis", default=100.0, min=10.0, max=500.0)
@@ -600,13 +606,57 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         ("BOX", "Box", "Lowest-cost bounding box"),
         ("HULL", "Hull", "Convex hull collision"),
         ("DEFAULT", "Default", "Roblox default approximate collision"),
-        ("PRECISE_CONVEX_DECOMPOSITION", "Precise Convex", "Highest-cost approximate collision")
+        ("PRECISE_CONVEX_DECOMPOSITION", "Precise Convex", "Highest-cost approximate collision"),
+        ("TUNABLE", "Tunable", "Use Roblox tunable convex decomposition precision where available")
     ], default="DEFAULT")
     mesh_render_fidelity: EnumProperty(name="Render Fidelity", items=[
         ("PERFORMANCE", "Performance", "Prefer lower render cost for large terrain chunks"),
         ("AUTOMATIC", "Automatic", "Use Roblox distance-based mesh render fidelity")
     ], default="PERFORMANCE")
     mesh_cast_shadows: BoolProperty(name="Terrain Meshes Cast Shadows", default=True)
+    mesh_albedo_image: PointerProperty(
+        name="Authored Albedo Image", type=bpy.types.Image,
+        description="Optional artist-authored base-color base layer sampled with the active chunk UV map",
+    )
+    mesh_albedo_layer2_image: PointerProperty(
+        name="Albedo Overlay 2 Image", type=bpy.types.Image,
+        description="Optional second albedo layer; blended over the base with its optional grayscale mask",
+    )
+    mesh_albedo_layer2_mask: PointerProperty(
+        name="Albedo Overlay 2 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask; white shows Overlay 2 and black hides it",
+    )
+    mesh_albedo_layer2_opacity: FloatProperty(
+        name="Albedo Overlay 2 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_albedo_layer3_image: PointerProperty(
+        name="Albedo Overlay 3 Image", type=bpy.types.Image,
+        description="Optional third albedo layer; blended over the previous layers with its optional grayscale mask",
+    )
+    mesh_albedo_layer3_mask: PointerProperty(
+        name="Albedo Overlay 3 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask; white shows Overlay 3 and black hides it",
+    )
+    mesh_albedo_layer3_opacity: FloatProperty(
+        name="Albedo Overlay 3 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_normal_image: PointerProperty(
+        name="Authored Tangent Normal Image", type=bpy.types.Image,
+        description="Optional tangent-space normal image in Roblox OpenGL convention; set its color space to Non-Color",
+    )
+    mesh_roughness_image: PointerProperty(
+        name="Authored Roughness Image", type=bpy.types.Image,
+        description="Optional non-color roughness image; its red channel is exported",
+    )
+    mesh_metalness_image: PointerProperty(
+        name="Authored Metalness Image", type=bpy.types.Image,
+        description="Optional non-color metalness image; its red channel is exported",
+    )
+    albedo_paint_color: FloatVectorProperty(
+        name="Free Albedo Brush Color", subtype="COLOR", size=3,
+        min=0.0, max=1.0, default=(0.58, 0.40, 0.23),
+        description="sRGB brush color for painting any base color independently of the Roblox material palette",
+    )
     thermal_iterations: IntProperty(name="Thermal Passes", default=0, min=0, max=100)
     thermal_talus: FloatProperty(name="Talus Threshold", default=0.035, min=0, max=0.5)
     thermal_strength: FloatProperty(name="Thermal Strength", default=0.18, min=0, max=1)
@@ -840,6 +890,8 @@ class RBLX_OT_import_reference_dem(bpy.types.Operator):
     files: CollectionProperty(name="Selected DEM Files", type=bpy.types.OperatorFileListElement, options={"HIDDEN"})
     source_crs: StringProperty(name="Source CRS", description="CRS to assign when a raster has no embedded CRS, e.g. EPSG:32615", default="")
     target_crs: StringProperty(name="Target CRS", description="Optional projected output CRS; leave blank to use the shared projected source CRS or choose local UTM automatically", default="")
+    source_vertical_crs: StringProperty(name="Source Vertical CRS", description="Vertical datum to assign when the raster has no embedded vertical CRS, e.g. EPSG:5703", default="")
+    target_vertical_crs: StringProperty(name="Target Vertical CRS", description="Vertical datum for imported elevations, e.g. EPSG:5703 or EPSG:5773; requires PROJ geoid grids when needed", default="")
     filter_glob: StringProperty(default="*.hgt;*.HGT;*.asc;*.ASC;*.tif;*.TIF;*.tiff;*.TIFF", options={"HIDDEN"})
     horizontal_units_to_studs: FloatProperty(
         name="Horizontal Units to Studs",
@@ -873,6 +925,8 @@ class RBLX_OT_import_reference_dem(bpy.types.Operator):
         layout.prop(self, "srtm_cell_spacing_m")
         layout.prop(self, "source_crs")
         layout.prop(self, "target_crs")
+        layout.prop(self, "source_vertical_crs")
+        layout.prop(self, "target_vertical_crs")
         layout.prop(self, "center_x")
         layout.prop(self, "center_z")
 
@@ -891,6 +945,8 @@ class RBLX_OT_import_reference_dem(bpy.types.Operator):
                 len(source_paths) > 1
                 or bool(self.source_crs.strip())
                 or bool(self.target_crs.strip())
+                or bool(self.source_vertical_crs.strip())
+                or bool(self.target_vertical_crs.strip())
                 or any(
                     os.path.splitext(item.split("?", 1)[0])[1].casefold() in (".tif", ".tiff")
                     for item in source_paths
@@ -901,6 +957,8 @@ class RBLX_OT_import_reference_dem(bpy.types.Operator):
                     source_paths,
                     source_crs=self.source_crs.strip() or None,
                     target_crs=self.target_crs.strip() or None,
+                    source_vertical_crs=self.source_vertical_crs.strip() or None,
+                    target_vertical_crs=self.target_vertical_crs.strip() or None,
                     horizontal_units_to_studs=self.horizontal_units_to_studs,
                     vertical_units_to_studs=self.vertical_units_to_studs,
                     max_dimension=2048,
@@ -1149,7 +1207,7 @@ class RBLX_OT_generate_scree_fans(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def _capture_vertex_paint_grid(source, samples_x, samples_z):
+def _capture_vertex_paint_grid(source, samples_x, samples_z, attribute_name="RBLX_MaterialPaint"):
     """Read a master terrain or its chunk meshes into a complete RGBA paint grid."""
     if source is None or source.type != "MESH" or samples_x < 2 or samples_z < 2:
         return None
@@ -1162,7 +1220,7 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
         for obj in candidates:
             if obj.type != "MESH":
                 continue
-            attr = obj.data.attributes.get("RBLX_MaterialPaint")
+            attr = obj.data.attributes.get(attribute_name)
             if attr is None or attr.domain != "POINT" or attr.data_type != "FLOAT_COLOR":
                 continue
             if obj is source:
@@ -1180,16 +1238,16 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
             attr.data.foreach_get("color", flat)
             block = flat.reshape((nz, nx, 4))
             if not np.isfinite(block[:, :, :3]).all():
-                raise ValueError("Material paint contains non-finite color components")
+                raise ValueError("%s contains non-finite color components" % attribute_name)
             values[z_start:z_start+nz, x_start:x_start+nx, :] += block
             counts[z_start:z_start+nz, x_start:x_start+nx] += 1
         if not counts.any():
             return None
         if np.any(counts == 0):
-            raise ValueError("Material paint coverage is incomplete across the master terrain/chunks")
+            raise ValueError("%s coverage is incomplete across the master terrain/chunks" % attribute_name)
         result = values / counts[:, :, None]
         if not np.isfinite(result[:, :, :3]).all():
-            raise ValueError("Material paint contains non-finite color components")
+            raise ValueError("%s contains non-finite color components" % attribute_name)
         return result
     except ImportError:
         values = [[[0.0, 0.0, 0.0, 0.0] for _ in range(samples_x)] for _ in range(samples_z)]
@@ -1197,7 +1255,7 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
         for obj in candidates:
             if obj.type != "MESH":
                 continue
-            attr = obj.data.attributes.get("RBLX_MaterialPaint")
+            attr = obj.data.attributes.get(attribute_name)
             if attr is None or attr.domain != "POINT" or attr.data_type != "FLOAT_COLOR":
                 continue
             if obj is source:
@@ -1215,7 +1273,7 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
                 for x in range(nx):
                     color = attr.data[z * nx + x].color
                     if any(not math.isfinite(float(channel)) for channel in color[:3]):
-                        raise ValueError("Material paint contains non-finite color components")
+                        raise ValueError("%s contains non-finite color components" % attribute_name)
                     slot = values[z_start + z][x_start + x]
                     for channel in range(4):
                         slot[channel] += float(color[channel])
@@ -1223,7 +1281,7 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
         if not any(count for row in counts for count in row):
             return None
         if any(count == 0 for row in counts for count in row):
-            raise ValueError("Material paint coverage is incomplete across the master terrain/chunks")
+            raise ValueError("%s coverage is incomplete across the master terrain/chunks" % attribute_name)
         result = [
             [
                 tuple(channel / counts[z][x] for channel in range(4))
@@ -1237,7 +1295,11 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
 
 
 
-def _capture_manual_paint_mask_grid(source, samples_x, samples_z):
+def _capture_manual_paint_mask_grid(
+    source, samples_x, samples_z,
+    paint_attribute_name="RBLX_MaterialPaint",
+    automatic_attribute_name="RBLX_AutomaticMaterialPaint",
+):
     """Mark samples changed by the artist instead of carrying automatic paint forward."""
     if source is None or source.type != "MESH" or samples_x < 2 or samples_z < 2:
         return None
@@ -1250,7 +1312,7 @@ def _capture_manual_paint_mask_grid(source, samples_x, samples_z):
         for obj in candidates:
             if obj.type != "MESH":
                 continue
-            paint = obj.data.attributes.get("RBLX_MaterialPaint")
+            paint = obj.data.attributes.get(paint_attribute_name)
             if paint is None or paint.domain != "POINT" or paint.data_type != "FLOAT_COLOR":
                 continue
             if obj is source:
@@ -1266,7 +1328,7 @@ def _capture_manual_paint_mask_grid(source, samples_x, samples_z):
                 continue
             current = np.empty(nx * nz * 4, dtype=np.float32)
             paint.data.foreach_get("color", current)
-            automatic = obj.data.attributes.get("RBLX_AutomaticMaterialPaint")
+            automatic = obj.data.attributes.get(automatic_attribute_name)
             if (automatic is None or automatic.domain != "POINT"
                     or automatic.data_type != "FLOAT_COLOR"
                     or len(automatic.data) != nx * nz):
@@ -1283,7 +1345,7 @@ def _capture_manual_paint_mask_grid(source, samples_x, samples_z):
         if not counts.any():
             return None
         if np.any(counts == 0):
-            raise ValueError("Manual paint mask coverage is incomplete across the terrain/chunks")
+            raise ValueError("%s mask coverage is incomplete across the terrain/chunks" % paint_attribute_name)
         return (mask_sum / counts) >= 0.5
     except ImportError:
         mask_sum = [[0.0] * samples_x for _ in range(samples_z)]
@@ -1291,7 +1353,7 @@ def _capture_manual_paint_mask_grid(source, samples_x, samples_z):
         for obj in candidates:
             if obj.type != "MESH":
                 continue
-            paint = obj.data.attributes.get("RBLX_MaterialPaint")
+            paint = obj.data.attributes.get(paint_attribute_name)
             if paint is None or paint.domain != "POINT" or paint.data_type != "FLOAT_COLOR":
                 continue
             if obj is source:
@@ -1301,7 +1363,7 @@ def _capture_manual_paint_mask_grid(source, samples_x, samples_z):
                 nz = int(obj.get("rblxterrain_chunk_samples_z", 0))
                 x_start = int(obj.get("rblxterrain_chunk_x_vertex_start", -1))
                 z_start = int(obj.get("rblxterrain_chunk_z_vertex_start", -1))
-            automatic = obj.data.attributes.get("RBLX_AutomaticMaterialPaint")
+            automatic = obj.data.attributes.get(automatic_attribute_name)
             for z in range(nz):
                 for x in range(nx):
                     if x_start + x >= samples_x or z_start + z >= samples_z:
@@ -1316,7 +1378,7 @@ def _capture_manual_paint_mask_grid(source, samples_x, samples_z):
         if not any(any(row) for row in counts):
             return None
         if any(value == 0 for row in counts for value in row):
-            raise ValueError("Manual paint mask coverage is incomplete across the terrain/chunks")
+            raise ValueError("%s mask coverage is incomplete across the terrain/chunks" % paint_attribute_name)
         return [
             [mask_sum[z][x] / counts[z][x] >= 0.5 for x in range(samples_x)]
             for z in range(samples_z)
@@ -2076,6 +2138,10 @@ class RBLX_OT_generate(bpy.types.Operator):
         sculpt_delta = None
         previous_paint_grid = None
         previous_manual_paint_mask = None
+        previous_pbr_paint_grid = None
+        previous_manual_pbr_paint_mask = None
+        previous_uv_face_data = None
+        previous_uv_layer_name = None
         previous_biome_override_grid = None
         previous_biome_override_strength_grid = None
         previous_landform_layers = {}
@@ -2104,6 +2170,16 @@ class RBLX_OT_generate(bpy.types.Operator):
                 )
                 previous_paint_grid = _capture_vertex_paint_grid(existing, old_nx, old_nz)
                 previous_manual_paint_mask = _capture_manual_paint_mask_grid(existing, old_nx, old_nz)
+                previous_pbr_paint_grid = _capture_vertex_paint_grid(
+                    existing, old_nx, old_nz, "RBLX_PBRPaint"
+                )
+                previous_manual_pbr_paint_mask = _capture_manual_paint_mask_grid(
+                    existing, old_nx, old_nz,
+                    "RBLX_PBRPaint", "RBLX_AutomaticPBRPaint",
+                )
+                previous_uv_face_data, previous_uv_layer_name = _capture_grid_uv_face_data(
+                    existing, old_nx, old_nz
+                )
                 previous_biome_override_grid, previous_biome_override_strength_grid = (
                     _capture_biome_override_grid(existing, old_nx, old_nz, manual=True)
                 )
@@ -2230,6 +2306,12 @@ class RBLX_OT_generate(bpy.types.Operator):
         self._pending_generation_mesh = mesh
         mesh.from_pydata(verts, [], faces)
         mesh.update()
+        if previous_uv_face_data is not None:
+            _apply_grid_uv_face_data(
+                mesh,
+                _resample_grid_uv_face_data(previous_uv_face_data, n, n),
+                previous_uv_layer_name,
+            )
 
         # Keep the previous terrain and its chunk collection intact until the
         # generated mesh, fields and custom attributes have all been completed.
@@ -2605,6 +2687,37 @@ class RBLX_OT_generate(bpy.types.Operator):
                 blend_strength=s.surface_blend_strength,
             ))
         automatic_paint = paint_colors_from_surface_fields(biome_fields, palette)
+        automatic_pbr_paint = build_pbr_paint_grid(
+            biome_fields["surface_primary_material_ids"],
+            biome_fields["surface_secondary_material_ids"],
+            biome_fields["surface_blend"],
+            palette,
+        )
+        pbr_paint_colors = automatic_pbr_paint
+        if previous_pbr_paint_grid is not None:
+            prior_pbr_paint = resample_color_grid(previous_pbr_paint_grid, n, n)
+            prior_pbr_mask = (
+                resample_delta_grid(previous_manual_pbr_paint_mask, n, n)
+                if previous_manual_pbr_paint_mask is not None
+                else [[1.0] * n for _ in range(n)]
+            )
+            try:
+                import numpy as np
+                pbr_values = np.asarray(automatic_pbr_paint, dtype=np.float32).copy()
+                prior_values = np.asarray(prior_pbr_paint, dtype=np.float32)
+                pbr_manual_mask = np.asarray(prior_pbr_mask, dtype=np.float32) >= 0.5
+                pbr_values[pbr_manual_mask] = prior_values[pbr_manual_mask]
+                pbr_paint_colors = pbr_values
+            except ImportError:
+                pbr_paint_colors = [
+                    [
+                        prior_pbr_paint[y][x]
+                        if float(prior_pbr_mask[y][x]) >= 0.5
+                        else automatic_pbr_paint[y][x]
+                        for x in range(n)
+                    ]
+                    for y in range(n)
+                ]
 
         if previous_paint_grid is not None:
             prior_paint = resample_color_grid(previous_paint_grid, n, n)
@@ -2664,6 +2777,8 @@ class RBLX_OT_generate(bpy.types.Operator):
         strength_attribute.data.foreach_set("value", [float(value) for row in combined_strengths for value in row])
         create_point_color_attribute(mesh, "RBLX_AutomaticMaterialPaint", _flat_rgba(automatic_paint))
         create_point_color_attribute(mesh, "RBLX_MaterialPaint", _flat_rgba(paint_colors))
+        create_point_color_attribute(mesh, "RBLX_AutomaticPBRPaint", _flat_rgba(automatic_pbr_paint))
+        create_point_color_attribute(mesh, "RBLX_PBRPaint", _flat_rgba(pbr_paint_colors))
         mesh.color_attributes.active_color = mesh.color_attributes.get("RBLX_MaterialPaint")
         for attribute_name, previous_grid in previous_landform_layers.items():
             restored_grid = resample_delta_grid(previous_grid, n, n)
@@ -3524,6 +3639,442 @@ class RBLX_OT_set_paint_brush(bpy.types.Operator):
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
 
+class RBLX_OT_set_pbr_paint_brush(bpy.types.Operator):
+    bl_idname = "rblx_terrain.set_pbr_paint_brush"
+    bl_label = "Use PBR Paint Layer"
+    bl_description = "Activate independent roughness, metalness and surface-relief vertex painting"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        settings = context.scene.rblx_terrain
+        obj = context.active_object
+        if obj is None or obj.type != "MESH":
+            obj = bpy.data.objects.get(settings.output_name)
+        if obj is None or obj.type != "MESH":
+            self.report({"ERROR"}, "Generate terrain before painting PBR properties")
+            return {"CANCELLED"}
+        attribute = obj.data.color_attributes.get("RBLX_PBRPaint")
+        if attribute is None or attribute.domain != "POINT" or attribute.data_type != "FLOAT_COLOR":
+            self.report({"ERROR"}, "Selected mesh has no RBLX_PBRPaint layer; regenerate terrain with the current extension")
+            return {"CANCELLED"}
+        try:
+            if context.view_layer.objects.active is not obj:
+                bpy.ops.object.select_all(action="DESELECT")
+                obj.select_set(True)
+                context.view_layer.objects.active = obj
+            if obj.mode != "VERTEX_PAINT":
+                bpy.ops.object.mode_set(mode="VERTEX_PAINT")
+            vertex_paint = context.tool_settings.vertex_paint
+            brush = vertex_paint.brush
+            if brush is None:
+                bpy.ops.paint.brush_select(vertex_tool="DRAW", create_missing=True)
+                brush = vertex_paint.brush
+            if brush is None:
+                raise ValueError("Blender could not activate a Vertex Paint brush")
+            brush.color = tuple(
+                srgb_channel_to_linear(value) for value in (0.84, 0.0, 0.28)
+            )
+            brush.blend = "MIX"
+            obj.data.color_attributes.active_color = attribute
+            self.report(
+                {"INFO"},
+                "Paint R=roughness, G=metalness and B=normal strength; the layer is preserved on regeneration",
+            )
+            return {"FINISHED"}
+        except (ValueError, RuntimeError, AttributeError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+
+class RBLX_OT_set_albedo_paint_brush(bpy.types.Operator):
+    bl_idname = "rblx_terrain.set_albedo_paint_brush"
+    bl_label = "Use Free Albedo Brush"
+    bl_description = "Paint arbitrary RGB base color independently of the Roblox material palette"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        settings = context.scene.rblx_terrain
+        obj = context.active_object
+        if obj is None or obj.type != "MESH":
+            obj = bpy.data.objects.get(settings.output_name)
+        if obj is None or obj.type != "MESH":
+            self.report({"ERROR"}, "Generate terrain before painting albedo")
+            return {"CANCELLED"}
+        attribute = obj.data.color_attributes.get("RBLX_MaterialPaint")
+        if attribute is None or attribute.domain != "POINT" or attribute.data_type != "FLOAT_COLOR":
+            self.report({"ERROR"}, "Selected mesh has no RBLX_MaterialPaint layer")
+            return {"CANCELLED"}
+        try:
+            if context.view_layer.objects.active is not obj:
+                bpy.ops.object.select_all(action="DESELECT")
+                obj.select_set(True)
+                context.view_layer.objects.active = obj
+            if obj.mode != "VERTEX_PAINT":
+                bpy.ops.object.mode_set(mode="VERTEX_PAINT")
+            vertex_paint = context.tool_settings.vertex_paint
+            brush = vertex_paint.brush
+            if brush is None:
+                bpy.ops.paint.brush_select(vertex_tool="DRAW", create_missing=True)
+                brush = vertex_paint.brush
+            if brush is None:
+                raise ValueError("Blender could not activate a Vertex Paint brush")
+            brush.color = tuple(
+                srgb_channel_to_linear(value)
+                for value in settings.albedo_paint_color
+            )
+            brush.blend = "MIX"
+            obj.data.color_attributes.active_color = attribute
+            self.report(
+                {"INFO"},
+                "Painting arbitrary albedo RGB; exported colors are not quantized to palette keys",
+            )
+            return {"FINISHED"}
+        except (ValueError, RuntimeError, AttributeError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+
+def _ensure_regular_grid_uv_map(mesh, samples_x, samples_z):
+    """Return the active UV layer, creating the default world-grid map once."""
+    active = mesh.uv_layers.active
+    if active is not None:
+        return active
+    layer = mesh.uv_layers.new(name="RBLXTerrainUV")
+    for loop in mesh.loops:
+        vertex_index = int(loop.vertex_index)
+        z, x = divmod(vertex_index, int(samples_x))
+        if z >= samples_z:
+            raise ValueError("Generated mesh UV mapping found a vertex outside the regular grid")
+        layer.data[loop.index].uv = (
+            x / float(samples_x - 1),
+            1.0 - z / float(samples_z - 1),
+        )
+    return layer
+
+
+def _capture_grid_uv_face_data(source, samples_x, samples_z):
+    """Capture active face-corner UVs from a master mesh or its mesh chunks."""
+    if source is None or source.type != "MESH" or samples_x < 2 or samples_z < 2:
+        return None, None
+    collection = bpy.data.collections.get(source.name + "_RobloxChunks")
+    chunk_candidates = list(collection.objects) if collection else []
+    # Prefer chunk UVs when the user edited chunks after splitting. Fall back to
+    # the unchunked source only when no chunk has an active UV layer.
+    if any(
+        obj.type == "MESH" and obj.data.uv_layers.active is not None
+        for obj in chunk_candidates
+    ):
+        candidates = chunk_candidates
+    else:
+        candidates = [source]
+    face_count = (samples_x - 1) * (samples_z - 1)
+    face_data = [None] * face_count
+    face_counts = [0] * face_count
+    layer_name = None
+
+    for obj in candidates:
+        if obj.type != "MESH":
+            continue
+        uv_layer = obj.data.uv_layers.active
+        if uv_layer is None:
+            continue
+        if layer_name is None:
+            layer_name = str(uv_layer.name or "RBLXTerrainUV")
+        elif str(uv_layer.name or "RBLXTerrainUV") != layer_name:
+            raise ValueError(
+                "Chunk UV layer names differ. Give every chunk the same active UV map before regeneration."
+            )
+        if obj is source:
+            nx, nz, x_start, z_start = samples_x, samples_z, 0, 0
+        else:
+            nx = int(obj.get("rblxterrain_chunk_samples_x", 0))
+            nz = int(obj.get("rblxterrain_chunk_samples_z", 0))
+            x_start = int(obj.get("rblxterrain_chunk_x_vertex_start", -1))
+            z_start = int(obj.get("rblxterrain_chunk_z_vertex_start", -1))
+        if (
+            nx < 2 or nz < 2 or x_start < 0 or z_start < 0
+            or x_start + nx > samples_x or z_start + nz > samples_z
+            or len(obj.data.vertices) != nx * nz
+            or len(obj.data.polygons) != (nx - 1) * (nz - 1)
+            or len(uv_layer.data) != len(obj.data.loops)
+        ):
+            continue
+
+        for local_z in range(nz - 1):
+            for local_x in range(nx - 1):
+                polygon_index = local_z * (nx - 1) + local_x
+                polygon = obj.data.polygons[polygon_index]
+                expected = (
+                    local_z * nx + local_x,
+                    local_z * nx + local_x + 1,
+                    (local_z + 1) * nx + local_x + 1,
+                    (local_z + 1) * nx + local_x,
+                )
+                uv_by_vertex = {}
+                for loop_index in polygon.loop_indices:
+                    loop = obj.data.loops[loop_index]
+                    uv = tuple(float(value) for value in uv_layer.data[loop_index].uv)
+                    if (
+                        len(uv) != 2 or not all(math.isfinite(value) for value in uv)
+                        or any(value < -1e-6 or value > 1.000001 for value in uv)
+                    ):
+                        raise ValueError(
+                            "%s contains UV values outside the normalized 0..1 image region"
+                            % obj.name
+                        )
+                    uv_by_vertex[int(loop.vertex_index)] = uv
+                if any(index not in uv_by_vertex for index in expected):
+                    raise ValueError(
+                        "%s has a UV map that no longer matches its regular-grid quad topology"
+                        % obj.name
+                    )
+                corners = tuple(uv_by_vertex[index] for index in expected)
+                global_x = x_start + local_x
+                global_z = z_start + local_z
+                global_index = global_z * (samples_x - 1) + global_x
+                existing = face_data[global_index]
+                if existing is not None and existing != corners:
+                    raise ValueError(
+                        "Overlapping chunks disagree on UVs for the same terrain face"
+                    )
+                face_data[global_index] = corners
+                face_counts[global_index] += 1
+
+    if layer_name is None:
+        return None, None
+    missing = [index for index, count in enumerate(face_counts) if count == 0]
+    if missing:
+        raise ValueError(
+            "Active UV map coverage is incomplete across the source terrain/chunks "
+            "(%d faces missing)" % len(missing)
+        )
+    return {"samples_x": samples_x, "samples_z": samples_z, "faces": face_data}, layer_name
+
+
+def _resample_grid_uv_face_data(captured, samples_x, samples_z):
+    """Resample face-corner UVs to a new regular terrain grid while retaining seams."""
+    if captured is None:
+        return None
+    old_x = int(captured["samples_x"])
+    old_z = int(captured["samples_z"])
+    old_faces = captured["faces"]
+    if len(old_faces) != (old_x - 1) * (old_z - 1):
+        raise ValueError("Captured UV face grid has an invalid sample count")
+
+    def face_at(x, z):
+        return old_faces[z * (old_x - 1) + x]
+
+    def sample(face, fx, fz):
+        a, b, c, d = face
+        weights = (
+            (1.0 - fx) * (1.0 - fz),
+            fx * (1.0 - fz),
+            fx * fz,
+            (1.0 - fx) * fz,
+        )
+        return tuple(
+            sum(face_corner[channel] * weight
+                for face_corner, weight in zip((a, b, c, d), weights))
+            for channel in range(2)
+        )
+
+    result = []
+    for z in range(samples_z - 1):
+        source_z0 = z * (old_z - 1) / float(samples_z - 1)
+        source_z1 = (z + 1) * (old_z - 1) / float(samples_z - 1)
+        z_top = max(0, min(old_z - 2, int(math.floor(source_z0))))
+        z_bottom = max(0, min(old_z - 2, int(math.ceil(source_z1) - 1)))
+        for x in range(samples_x - 1):
+            source_x0 = x * (old_x - 1) / float(samples_x - 1)
+            source_x1 = (x + 1) * (old_x - 1) / float(samples_x - 1)
+            x_left = max(0, min(old_x - 2, int(math.floor(source_x0))))
+            x_right = max(0, min(old_x - 2, int(math.ceil(source_x1) - 1)))
+            corners = (
+                sample(
+                    face_at(x_left, z_top),
+                    source_x0 - x_left, source_z0 - z_top,
+                ),
+                sample(
+                    face_at(x_right, z_top),
+                    source_x1 - x_right, source_z0 - z_top,
+                ),
+                sample(
+                    face_at(x_right, z_bottom),
+                    source_x1 - x_right, source_z1 - z_bottom,
+                ),
+                sample(
+                    face_at(x_left, z_bottom),
+                    source_x0 - x_left, source_z1 - z_bottom,
+                ),
+            )
+            result.append(corners)
+    return result
+
+
+def _apply_grid_uv_face_data(mesh, face_data, layer_name):
+    """Restore a captured/resampled UV field on a regenerated regular mesh."""
+    if face_data is None:
+        return None
+    if len(face_data) != len(mesh.polygons):
+        raise ValueError("Resampled UV face count does not match the regenerated terrain mesh")
+    layer = mesh.uv_layers.new(name=str(layer_name or "RBLXTerrainUV"))
+    for polygon, corners in zip(mesh.polygons, face_data):
+        if len(polygon.loop_indices) != 4 or len(corners) != 4:
+            raise ValueError("Regenerated terrain UV restoration requires regular quad faces")
+        for loop_index, uv in zip(polygon.loop_indices, corners):
+            layer.data[loop_index].uv = uv
+    return layer
+
+
+def _chunk_copy_active_uv_layer(source_mesh, target_mesh, samples_x,
+                                chunk_x_start, chunk_z_start,
+                                chunk_samples_x, chunk_samples_z):
+    """Copy the source active UV loop data into a newly generated chunk."""
+    source_layer = source_mesh.uv_layers.active
+    if source_layer is None:
+        return None
+    target_layer = target_mesh.uv_layers.new(name=source_layer.name)
+    for local_z in range(chunk_samples_z - 1):
+        for local_x in range(chunk_samples_x - 1):
+            source_polygon_index = (
+                (chunk_z_start + local_z) * (samples_x - 1)
+                + chunk_x_start + local_x
+            )
+            target_polygon_index = (
+                local_z * (chunk_samples_x - 1) + local_x
+            )
+            if (
+                source_polygon_index >= len(source_mesh.polygons)
+                or target_polygon_index >= len(target_mesh.polygons)
+            ):
+                raise ValueError("UV transfer found incomplete regular-grid face coverage")
+            source_polygon = source_mesh.polygons[source_polygon_index]
+            target_polygon = target_mesh.polygons[target_polygon_index]
+            if len(source_polygon.loop_indices) != len(target_polygon.loop_indices):
+                raise ValueError("UV transfer requires matching source and chunk face loops")
+            for source_loop, target_loop in zip(
+                source_polygon.loop_indices, target_polygon.loop_indices
+            ):
+                target_layer.data[target_loop].uv = source_layer.data[source_loop].uv
+    return target_layer
+
+
+def _read_blender_image_pixels(image, label):
+    """Return a live pixel accessor rather than copying a large image buffer.
+
+    Image datablocks remain owned by the .blend file during export. The encoder
+    samples only the bounded output atlas resolution, avoiding full RGBA float
+    copies for every authored map and chunk.
+    """
+    if image is None:
+        return None
+    width, height = (int(image.size[0]), int(image.size[1]))
+    if width < 1 or height < 1:
+        raise ValueError("%s has no loaded pixels" % label)
+    if getattr(image, "source", "FILE") == "TILED" and len(image.tiles) > 1:
+        raise ValueError(
+            "%s uses a multi-tile UDIM image. Pack the intended tiles into one 0..1 image before export."
+            % label
+        )
+    pixels = image.pixels
+    if len(pixels) != width * height * 4:
+        raise ValueError("%s has an incomplete RGBA pixel buffer" % label)
+    return pixels, width, height
+
+
+def _mesh_lod_vertices_with_custom_uv(mesh, lod, local_positions, vertex_colors,
+                                      samples_x, samples_z):
+    """Build per-corner UV mesh data, splitting vertices at artist UV seams.
+
+    A reduced LOD cell samples its corner UV from the source quad immediately
+    inside that coarse cell. This preserves authored seams at coarse-cell
+    boundaries without creating degenerate topology or changing the terrain
+    heightfield coordinates.
+    """
+    uv_layer = mesh.uv_layers.active
+    if uv_layer is None:
+        indices = lod["source_indices"]
+        return (
+            [local_positions[index] for index in indices],
+            [vertex_colors[index] for index in indices],
+            [
+                (x / float(samples_x - 1), 1.0 - z / float(samples_z - 1))
+                for z in lod["z_samples"] for x in lod["x_samples"]
+            ],
+            list(lod["triangles"]),
+        )
+
+    polygon_lookup = {
+        tuple(sorted(int(index) for index in polygon.vertices)): polygon
+        for polygon in mesh.polygons
+    }
+
+    def uv_at_corner(quad_x, quad_z, vertex_index):
+        a = quad_z * samples_x + quad_x
+        face_key = tuple(sorted((a, a + 1, a + samples_x + 1, a + samples_x)))
+        polygon = polygon_lookup.get(face_key)
+        if polygon is None:
+            raise ValueError("Active UV map requires the original regular-grid quad topology")
+        for loop_index in polygon.loop_indices:
+            loop = mesh.loops[loop_index]
+            if int(loop.vertex_index) == int(vertex_index):
+                uv = tuple(float(value) for value in uv_layer.data[loop_index].uv)
+                if (
+                    len(uv) != 2
+                    or not all(math.isfinite(value) for value in uv)
+                    or any(value < 0.0 or value > 1.0 for value in uv)
+                ):
+                    raise ValueError(
+                        "Active UV map contains non-finite or out-of-range coordinates; "
+                        "pack the terrain UVs into the 0..1 image region."
+                    )
+                return uv
+        raise ValueError("Active UV map is missing a source face corner")
+
+    x_samples, z_samples = lod["x_samples"], lod["z_samples"]
+    out_positions, out_colors, out_uvs, out_triangles = [], [], [], []
+    vertex_lookup = {}
+
+    def output_index(source_index, uv):
+        key = (int(source_index), round(uv[0], 7), round(uv[1], 7))
+        index = vertex_lookup.get(key)
+        if index is None:
+            index = len(out_positions)
+            vertex_lookup[key] = index
+            out_positions.append(local_positions[source_index])
+            out_colors.append(vertex_colors[source_index])
+            out_uvs.append(uv)
+        return index
+
+    for row in range(len(z_samples) - 1):
+        z0, z1 = z_samples[row], z_samples[row + 1]
+        for column in range(len(x_samples) - 1):
+            x0, x1 = x_samples[column], x_samples[column + 1]
+            a = z0 * samples_x + x0
+            b = z0 * samples_x + x1
+            c = z1 * samples_x + x1
+            d = z1 * samples_x + x0
+            corner_uvs = (
+                uv_at_corner(x0, z0, a),
+                uv_at_corner(x1 - 1, z0, b),
+                uv_at_corner(x1 - 1, z1 - 1, c),
+                uv_at_corner(x0, z1 - 1, d),
+            )
+            corner_indices = (
+                output_index(a, corner_uvs[0]),
+                output_index(b, corner_uvs[1]),
+                output_index(c, corner_uvs[2]),
+                output_index(d, corner_uvs[3]),
+            )
+            out_triangles.append((
+                corner_indices[0], corner_indices[2], corner_indices[1]
+            ))
+            out_triangles.append((
+                corner_indices[0], corner_indices[3], corner_indices[2]
+            ))
+    return out_positions, out_colors, out_uvs, out_triangles
+
+
 class RBLX_OT_chunk_mesh(bpy.types.Operator):
     bl_idname = "rblx_terrain.chunk_mesh"
     bl_label = "Create Roblox Mesh Chunks"
@@ -3543,6 +4094,7 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
             depth = float(source.get("rblxterrain_depth_studs", 0))
             if nx < 2 or nz < 2 or len(source.data.vertices) != nx * nz:
                 raise ValueError("Active mesh is not a supported generated regular heightfield")
+            _ensure_regular_grid_uv_map(source.data, nx, nz)
             chunks = plan_grid_chunks(nx, nz, width, depth, max_chunks=MAX_MESH_CHUNKS)
             collection_name = source.name + "_RobloxChunks"
             collection = bpy.data.collections.get(collection_name)
@@ -3570,6 +4122,10 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                 mesh = bpy.data.meshes.new("%s_Chunk_%04d_Mesh" % (source.name, index))
                 mesh.from_pydata(local_verts, [], faces)
                 mesh.update()
+                _chunk_copy_active_uv_layer(
+                    source.data, mesh, nx, x0, z0,
+                    x1 - x0 + 1, z1 - z0 + 1,
+                )
                 for material in source.data.materials:
                     mesh.materials.append(material)
                 attribute_names = (
@@ -3583,6 +4139,7 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                     "RBLX_BiomeOverride", "RBLX_BiomeOverrideStrength",
                     "RBLX_ManualBiomeOverride", "RBLX_ManualBiomeOverrideStrength",
                     "RBLX_AutomaticMaterialPaint", "RBLX_MaterialPaint",
+                    "RBLX_AutomaticPBRPaint", "RBLX_PBRPaint",
                     "RBLX_FlowAccumulation", "RBLX_MFDFlowAccumulation",
                     "RBLX_StreamOrder", "RBLX_WatershedId",
                 ) + tuple(sorted(
@@ -3685,6 +4242,32 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
             total_mesh_payload_bytes = 0
             total_texture_payload_bytes = 0
             manual_cave_segments, manual_cave_chambers = _collect_manual_cave_descriptors(context.scene)
+            authored_image_pixels = {
+                "albedo": _read_blender_image_pixels(
+                    s.mesh_albedo_image, "Authored albedo image"
+                ),
+                "albedo_layer2": _read_blender_image_pixels(
+                    s.mesh_albedo_layer2_image, "Albedo overlay 2 image"
+                ),
+                "albedo_layer2_mask": _read_blender_image_pixels(
+                    s.mesh_albedo_layer2_mask, "Albedo overlay 2 mask"
+                ),
+                "albedo_layer3": _read_blender_image_pixels(
+                    s.mesh_albedo_layer3_image, "Albedo overlay 3 image"
+                ),
+                "albedo_layer3_mask": _read_blender_image_pixels(
+                    s.mesh_albedo_layer3_mask, "Albedo overlay 3 mask"
+                ),
+                "normal": _read_blender_image_pixels(
+                    s.mesh_normal_image, "Authored normal image"
+                ),
+                "roughness": _read_blender_image_pixels(
+                    s.mesh_roughness_image, "Authored roughness image"
+                ),
+                "metalness": _read_blender_image_pixels(
+                    s.mesh_metalness_image, "Authored metalness image"
+                ),
+            }
             expected_index = 0
             for chunk in chunks:
                 index = int(chunk.get("rblxterrain_chunk_index", -1))
@@ -3735,6 +4318,17 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 paint = chunk.data.color_attributes.get("RBLX_MaterialPaint")
                 if paint is not None and (paint.domain != "POINT" or paint.data_type != "FLOAT_COLOR" or len(paint.data) != len(world_positions)):
                     raise ValueError("%s has an invalid RBLX_MaterialPaint attribute" % chunk.name)
+                pbr_paint = chunk.data.color_attributes.get("RBLX_PBRPaint")
+                if pbr_paint is not None and (
+                    pbr_paint.domain != "POINT" or pbr_paint.data_type != "FLOAT_COLOR"
+                    or len(pbr_paint.data) != len(world_positions)
+                ):
+                    raise ValueError("%s has an invalid RBLX_PBRPaint attribute" % chunk.name)
+                pbr_paint_values = (
+                    [tuple(float(channel) for channel in pbr_paint.data[i].color[:3])
+                     for i in range(len(world_positions))]
+                    if pbr_paint is not None else None
+                )
                 colors = []
                 material_names = []
                 for vertex_index in range(len(world_positions)):
@@ -3761,12 +4355,70 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     "samples_z": nz,
                     "lods": {},
                 }
-                # UVs share one normalized chunk atlas across all render LODs.
-                # The RGBA sidecar is baked from the material-paint field.
+                # Every map uses one bounded atlas. The base layer is either
+                # authored or the vertex-color bake; up to two optional masked
+                # overlays are composited in linear light before the file is written.
                 texture_filename = "%s_Chunk_%04d_Texture.rgba" % (safe_prefix, index)
-                texture_stats = write_texture_rgba(
-                    os.path.join(self.directory, texture_filename), colors, nx, nz
+                texture_path = os.path.join(self.directory, texture_filename)
+                target_texture_width = min(nx, 256)
+                target_texture_height = min(nz, 256)
+                authored_albedo = authored_image_pixels["albedo"]
+                if authored_albedo is not None:
+                    pixels, image_width, image_height = authored_albedo
+                    texture_payload, texture_width, texture_height = encode_image_pixels_rgba(
+                        pixels, image_width, image_height,
+                        output_size=(target_texture_width, target_texture_height),
+                        color_space="LINEAR", channel_mode="RGBA",
+                    )
+                else:
+                    texture_payload, texture_width, texture_height = encode_texture_rgba(
+                        colors, nx, nz
+                    )
+                albedo_layers = (
+                    (
+                        authored_image_pixels["albedo_layer2"],
+                        authored_image_pixels["albedo_layer2_mask"],
+                        float(s.mesh_albedo_layer2_opacity),
+                        "Albedo overlay 2",
+                    ),
+                    (
+                        authored_image_pixels["albedo_layer3"],
+                        authored_image_pixels["albedo_layer3_mask"],
+                        float(s.mesh_albedo_layer3_opacity),
+                        "Albedo overlay 3",
+                    ),
                 )
+                for layer_image, mask_image, opacity, layer_label in albedo_layers:
+                    if mask_image is not None and layer_image is None:
+                        raise ValueError("%s has a mask but no overlay image" % layer_label)
+                    if layer_image is None:
+                        continue
+                    pixels, image_width, image_height = layer_image
+                    overlay_payload, _, _ = encode_image_pixels_rgba(
+                        pixels, image_width, image_height,
+                        output_size=(texture_width, texture_height),
+                        color_space="LINEAR", channel_mode="RGBA",
+                    )
+                    mask_payload = None
+                    if mask_image is not None:
+                        mask_pixels, mask_width, mask_height = mask_image
+                        mask_payload, _, _ = encode_image_pixels_rgba(
+                            mask_pixels, mask_width, mask_height,
+                            output_size=(texture_width, texture_height),
+                            color_space="DATA", channel_mode="GRAY",
+                        )
+                    texture_payload = blend_albedo_rgba8_layers(
+                        texture_payload, overlay_payload,
+                        texture_width, texture_height,
+                        mask_rgba=mask_payload, opacity=opacity,
+                    )
+                with open(texture_path, "wb") as texture_stream:
+                    texture_stream.write(texture_payload)
+                texture_stats = {
+                    "bytes": len(texture_payload),
+                    "width": texture_width,
+                    "height": texture_height,
+                }
                 total_texture_payload_bytes += int(texture_stats["bytes"])
                 validate_mesh_package_budgets(
                     total_mesh_payload_bytes, total_texture_payload_bytes
@@ -3820,15 +4472,43 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     },
                     secondary_material_names=pbr_secondary_names,
                     blend_weights=pbr_blend_weights,
+                    pbr_paint_colors=pbr_paint_values,
                 )
+                authored_pbr_modes = {
+                    "normal": "RGB",
+                    "roughness": "GRAY",
+                    "metalness": "GRAY",
+                }
                 pbr_records = {}
                 for map_name, (map_payload, map_width, map_height) in pbr_maps.items():
-                    map_filename = "%s_Chunk_%04d_%s.rgba" % (
-                        safe_prefix, index, map_name.title()
-                    )
-                    with open(os.path.join(self.directory, map_filename), "wb") as map_stream:
-                        map_stream.write(map_payload)
-                    total_texture_payload_bytes += len(map_payload)
+                    authored_image = authored_image_pixels[map_name]
+                    authored_mode = authored_pbr_modes[map_name]
+                    if authored_image is not None:
+                        pixels, image_width, image_height = authored_image
+                        authored_stats = write_image_texture_rgba(
+                            os.path.join(
+                                self.directory,
+                                "%s_Chunk_%04d_%s.rgba" % (
+                                    safe_prefix, index, map_name.title()
+                                ),
+                            ),
+                            pixels, image_width, image_height,
+                            output_size=(texture_stats["width"], texture_stats["height"]),
+                            color_space="DATA", channel_mode=authored_mode,
+                        )
+                        map_width, map_height = authored_stats["width"], authored_stats["height"]
+                        map_filename = "%s_Chunk_%04d_%s.rgba" % (
+                            safe_prefix, index, map_name.title()
+                        )
+                        map_size = authored_stats["bytes"]
+                    else:
+                        map_filename = "%s_Chunk_%04d_%s.rgba" % (
+                            safe_prefix, index, map_name.title()
+                        )
+                        with open(os.path.join(self.directory, map_filename), "wb") as map_stream:
+                            map_stream.write(map_payload)
+                        map_size = len(map_payload)
+                    total_texture_payload_bytes += map_size
                     validate_mesh_package_budgets(
                         total_mesh_payload_bytes, total_texture_payload_bytes
                     )
@@ -3836,7 +4516,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                         "file": map_filename,
                         "width": map_width,
                         "height": map_height,
-                        "bytes": len(map_payload),
+                        "bytes": map_size,
                         "format": "RGBA8",
                         "origin": "top-left",
                     }
@@ -3844,26 +4524,26 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     "normal_encoding": "Roblox tangent-space RGB; neutral=(127,127,255)",
                     "maps": pbr_records,
                 }
-                uv_grid = [
-                    (x / float(nx - 1), 1.0 - z / float(nz - 1))
-                    for z in range(nz) for x in range(nx)
-                ]
                 render_vertex_colors = [(255, 255, 255)] * len(colors)
                 lod_specs = ((0, 1, "High"), (1, 2, "Medium"), (2, 4, "Low"))
                 selected_tiers = lod_specs if s.mesh_lod_enabled else lod_specs[:1]
                 for tier, stride, label in selected_tiers:
                     lod = grid_lod_indices(nx, nz, stride)
-                    selected_positions = [local_positions[source_index] for source_index in lod["source_indices"]]
-                    selected_colors = [render_vertex_colors[source_index] for source_index in lod["source_indices"]]
-                    selected_uvs = [uv_grid[source_index] for source_index in lod["source_indices"]]
-                    if len(lod["triangles"]) > MAX_MESH_TRIANGLES:
+                    (
+                        selected_positions, selected_colors, selected_uvs,
+                        selected_triangles,
+                    ) = _mesh_lod_vertices_with_custom_uv(
+                        chunk.data, lod, local_positions, render_vertex_colors,
+                        nx, nz,
+                    )
+                    if len(selected_triangles) > MAX_MESH_TRIANGLES:
                         raise ValueError("%s LOD%d exceeds the %d-triangle limit" % (
                             chunk.name, tier, MAX_MESH_TRIANGLES
                         ))
                     filename = "%s_Chunk_%04d_LOD%d.meshbin" % (safe_prefix, index, tier)
                     stats = write_mesh_binary(
                         os.path.join(self.directory, filename),
-                        selected_positions, lod["triangles"], selected_colors, uvs=selected_uvs
+                        selected_positions, selected_triangles, selected_colors, uvs=selected_uvs
                     )
                     total_mesh_payload_bytes += int(stats["bytes"])
                     validate_mesh_package_budgets(
@@ -4037,6 +4717,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     "enabled": bool(s.mesh_collision_enabled),
                     "stride": int(s.mesh_collision_stride),
                     "fidelity": s.mesh_collision_fidelity,
+                    "precision": float(s.mesh_collision_precision),
                     "representation": "watertight signed-distance terrain volume with carved cave capsules/chambers and unioned cliff shelves" if s.mesh_collision_enabled else "disabled",
                     "requested_voxel_size_studs": int(s.mesh_collision_voxel_size),
                     "adaptive_source_spacing": True,
@@ -4264,4 +4945,4 @@ class RBLX_OT_preflight(bpy.types.Operator):
 from .preview_ops import CLASSES as PREVIEW_CLASSES
 from .shaping_ops import CLASSES as SHAPING_CLASSES
 
-CLASSES = (RBLX_PG_ExportTile, RBLXTerrainSettings, RBLX_OT_import_reference_dem, RBLX_OT_generate_scree_fans, RBLX_OT_generate, RBLX_OT_estimate_generation, RBLX_OT_export_heightmap, RBLX_OT_preview_roblox_export, RBLX_OT_set_export_tile_selection, RBLX_OT_validate_export_package, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight, RBLX_OT_add_manual_cave_graph, RBLX_OT_add_manual_cave_chamber, RBLX_OT_paint_biome_transition) + PREVIEW_CLASSES + SHAPING_CLASSES
+CLASSES = (RBLX_PG_ExportTile, RBLXTerrainSettings, RBLX_OT_import_reference_dem, RBLX_OT_generate_scree_fans, RBLX_OT_generate, RBLX_OT_estimate_generation, RBLX_OT_export_heightmap, RBLX_OT_preview_roblox_export, RBLX_OT_set_export_tile_selection, RBLX_OT_validate_export_package, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_set_pbr_paint_brush, RBLX_OT_set_albedo_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight, RBLX_OT_add_manual_cave_graph, RBLX_OT_add_manual_cave_chamber, RBLX_OT_paint_biome_transition) + PREVIEW_CLASSES + SHAPING_CLASSES

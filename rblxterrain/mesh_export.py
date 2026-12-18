@@ -252,6 +252,168 @@ def encode_texture_rgba(colors, samples_x, samples_z, max_dimension=TEXTURE_MAX_
     return bytes(output), width, height
 
 
+def _linear_to_srgb(value):
+    value = max(0.0, min(1.0, float(value)))
+    if value <= 0.0031308:
+        return value * 12.92
+    return 1.055 * (value ** (1.0 / 2.4)) - 0.055
+
+
+def encode_image_pixels_rgba(
+    pixels, source_width, source_height, *,
+    output_size=None, max_dimension=TEXTURE_MAX_DIMENSION,
+    color_space="DATA", channel_mode="RGBA",
+):
+    """Resample Blender-style bottom-up image pixels into top-down RGBA8.
+
+    color_space="LINEAR" converts RGB to sRGB for albedo assets.
+    color_space="DATA" preserves numeric channel values for normal/PBR maps.
+    channel_mode="GRAY" replicates the source red channel into RGB, which is
+    the expected representation for roughness and metalness sidecars.
+    """
+    width, height = int(source_width), int(source_height)
+    if width < 1 or height < 1:
+        raise ValueError("Source image dimensions must be positive")
+    if output_size is None:
+        limit = int(max_dimension)
+        if limit < 2 or limit > 1024:
+            raise ValueError("Image maximum dimension must be from 2 to 1024")
+        scale = min(1.0, limit / float(max(width, height)))
+        out_width = max(1, int(round(width * scale)))
+        out_height = max(1, int(round(height * scale)))
+    else:
+        if len(output_size) != 2:
+            raise ValueError("Image output size must contain width and height")
+        out_width, out_height = int(output_size[0]), int(output_size[1])
+        if out_width < 1 or out_height < 1 or out_width > 1024 or out_height > 1024:
+            raise ValueError("Image output dimensions must be from 1 to 1024")
+    if len(pixels) != width * height * 4:
+        raise ValueError("Image pixel buffer length does not match its dimensions")
+    color_mode = str(color_space).upper()
+    channel_mode = str(channel_mode).upper()
+    if color_mode not in ("DATA", "LINEAR"):
+        raise ValueError("Image color space must be DATA or LINEAR")
+    if channel_mode not in ("RGBA", "RGB", "GRAY"):
+        raise ValueError("Image channel mode must be RGBA, RGB or GRAY")
+
+    def sample(x, y, channel):
+        # The caller supplies Blender's bottom-up source row after mapping
+        # the top-down destination row into the source pixel grid.
+        source_y = y
+        x0, y0 = int(math.floor(x)), int(math.floor(source_y))
+        x1, y1 = min(width - 1, x0 + 1), min(height - 1, y0 + 1)
+        tx, ty = x - x0, source_y - y0
+        a = float(pixels[(y0 * width + x0) * 4 + channel])
+        b = float(pixels[(y0 * width + x1) * 4 + channel])
+        c = float(pixels[(y1 * width + x0) * 4 + channel])
+        d = float(pixels[(y1 * width + x1) * 4 + channel])
+        value = (a * (1.0 - tx) + b * tx) * (1.0 - ty) + (
+            c * (1.0 - tx) + d * tx
+        ) * ty
+        if not math.isfinite(value):
+            raise ValueError("Source image contains non-finite pixel values")
+        return max(0.0, min(1.0, value))
+
+    output = bytearray(out_width * out_height * 4)
+    for y in range(out_height):
+        source_y = (
+            (out_height - 1 - y) * (height - 1) / float(max(1, out_height - 1))
+        )
+        for x in range(out_width):
+            source_x = x * (width - 1) / float(max(1, out_width - 1))
+            if channel_mode == "GRAY":
+                value = sample(source_x, source_y, 0)
+                channels_rgb = (value, value, value)
+                alpha = 1.0
+            else:
+                channels_rgb = tuple(
+                    sample(source_x, source_y, index) for index in range(3)
+                )
+                alpha = sample(source_x, source_y, 3) if channel_mode == "RGBA" else 1.0
+            if color_mode == "LINEAR":
+                channels_rgb = tuple(_linear_to_srgb(value) for value in channels_rgb)
+            offset = (y * out_width + x) * 4
+            output[offset:offset + 4] = bytes(
+                int(round(max(0.0, min(1.0, value)) * 255.0))
+                for value in (*channels_rgb, alpha)
+            )
+    return bytes(output), out_width, out_height
+
+
+def _srgb_to_linear(value):
+    value = max(0.0, min(1.0, float(value)))
+    if value <= 0.04045:
+        return value / 12.92
+    return ((value + 0.055) / 1.055) ** 2.4
+
+
+def blend_albedo_rgba8_layers(
+    base_rgba, overlay_rgba, width, height, *,
+    mask_rgba=None, opacity=1.0,
+):
+    """Composite one authored overlay over an sRGB RGBA8 base atlas.
+
+    Optional mask red-channel values control per-pixel overlay coverage.
+    Alpha compositing and RGB blending occur in linear light to avoid dark
+    seams and incorrect midpoint colors.
+    """
+    width, height = int(width), int(height)
+    if width < 1 or height < 1:
+        raise ValueError("Albedo layer dimensions must be positive")
+    expected_bytes = width * height * 4
+    base = bytes(base_rgba)
+    overlay = bytes(overlay_rgba)
+    mask = bytes(mask_rgba) if mask_rgba is not None else None
+    if len(base) != expected_bytes or len(overlay) != expected_bytes:
+        raise ValueError("Albedo layers must have matching RGBA8 dimensions")
+    if mask is not None and len(mask) != expected_bytes:
+        raise ValueError("Albedo mask must match the layer RGBA8 dimensions")
+    strength = float(opacity)
+    if not math.isfinite(strength) or not 0.0 <= strength <= 1.0:
+        raise ValueError("Albedo layer opacity must be finite and from 0 to 1")
+
+    output = bytearray(expected_bytes)
+    for pixel in range(width * height):
+        offset = pixel * 4
+        base_alpha = base[offset + 3] / 255.0
+        mask_weight = mask[offset] / 255.0 if mask is not None else 1.0
+        overlay_alpha = overlay[offset + 3] / 255.0 * mask_weight * strength
+        output_alpha = overlay_alpha + base_alpha * (1.0 - overlay_alpha)
+        if output_alpha <= 1e-12:
+            output[offset:offset + 4] = b"\x00\x00\x00\x00"
+            continue
+        for channel in range(3):
+            base_linear = _srgb_to_linear(base[offset + channel] / 255.0)
+            overlay_linear = _srgb_to_linear(overlay[offset + channel] / 255.0)
+            premultiplied = (
+                overlay_linear * overlay_alpha
+                + base_linear * base_alpha * (1.0 - overlay_alpha)
+            )
+            linear_value = premultiplied / output_alpha
+            output[offset + channel] = int(round(
+                _linear_to_srgb(linear_value) * 255.0
+            ))
+        output[offset + 3] = int(round(output_alpha * 255.0))
+    return bytes(output)
+
+
+def write_image_texture_rgba(
+    path, pixels, source_width, source_height, *,
+    output_size=None, max_dimension=TEXTURE_MAX_DIMENSION,
+    color_space="DATA", channel_mode="RGBA",
+):
+    """Write an authored Blender image as an aligned RGBA8 package sidecar."""
+    payload, width, height = encode_image_pixels_rgba(
+        pixels, source_width, source_height,
+        output_size=output_size, max_dimension=max_dimension,
+        color_space=color_space, channel_mode=channel_mode,
+    )
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "wb") as stream:
+        stream.write(payload)
+    return {"bytes": len(payload), "width": width, "height": height}
+
+
 def write_texture_rgba(path, colors, samples_x, samples_z,
                        max_dimension=TEXTURE_MAX_DIMENSION):
     """Write a raw RGBA8 texture sidecar suitable for EditableImage.WritePixelsBuffer."""

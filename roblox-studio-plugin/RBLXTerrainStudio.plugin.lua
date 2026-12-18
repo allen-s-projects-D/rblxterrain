@@ -356,10 +356,17 @@ local function prepareMeshPackage(files, fileAliases)
             HULL = true,
             DEFAULT = true,
             PRECISECONVEXDECOMPOSITION = true,
+            TUNABLE = true,
         }
         local fidelity = string.upper(string.gsub(tostring(manifest.collision.fidelity), "[^%w]", ""))
+        local precision = tonumber(manifest.collision.precision) or 0.78
         if not stride or stride % 1 ~= 0 or stride < 2 or stride > 8 or not allowedFidelity[fidelity] then
             error("MeshPackage.json has invalid collision stride or fidelity settings")
+        end
+        if fidelity == "TUNABLE" and (
+            not meshIsFinite(precision) or precision < 0 or precision > 1
+        ) then
+            error("MeshPackage.json has invalid Tunable collision precision; expected a value from 0 to 1")
         end
     end
 
@@ -3138,13 +3145,42 @@ local function placeMeshPackage(data)
         HULL = Enum.CollisionFidelity.Hull,
         DEFAULT = Enum.CollisionFidelity.Default,
         PRECISECONVEXDECOMPOSITION = Enum.CollisionFidelity.PreciseConvexDecomposition,
+        TUNABLE = Enum.CollisionFidelity.Tunable,
     }
     local collisionFidelity = collisionFidelityByName[requestedCollision]
     if not collisionFidelity then
         error("Collision fidelity must be Box, Hull, Default or PreciseConvexDecomposition.")
     end
 
+    local function hasRegisteredMeshAsset(key)
+        local numericId = tonumber(meshAssetRegistryId(data, key))
+        return numericId ~= nil and numericId > 0 and numericId % 1 == 0
+    end
+    local hasAssetBackedLodChunk = false
     if isDynamicPackage then
+        for _, candidate in ipairs(manifest.chunks) do
+            local complete = true
+            for tier = 0, 2 do
+                if not hasRegisteredMeshAsset(meshAssetKey(candidate.id, "LOD", tier)) then
+                    complete = false
+                    break
+                end
+            end
+            if complete and data.textures[candidate.id] then
+                complete = hasRegisteredMeshAsset(
+                    meshAssetKey(candidate.id, "Texture", 0)
+                )
+            end
+            if complete then
+                hasAssetBackedLodChunk = true
+                break
+            end
+        end
+    end
+    if hasAssetBackedLodChunk then
+        -- Validate/install the controller before modifying Workspace. Chunks
+        -- without complete persistent assets use one native-Automatic mesh and
+        -- do not need a camera-distance controller.
         ensureClientLodController()
     end
     local rootFolder = workspace:FindFirstChild("RBLX_TerrainMeshes")
@@ -3185,6 +3221,7 @@ local function placeMeshPackage(data)
         and Enum.RenderFidelity.Automatic
         or Enum.RenderFidelity.Performance
     local placedChunks = 0
+    local reportedSingleTierFallback = false
 
     local function createPackagePart(binaryEntry, assetKey, fidelity, partRenderFidelity)
         local assetId = meshAssetRegistryId(data, assetKey)
@@ -3260,12 +3297,13 @@ local function placeMeshPackage(data)
             if lazyAssetLod and data.textures[chunk.id] and not textureAssetId then
                 lazyAssetLod = false
             end
-            if lazyAssetLod and pbrTextures and not pbrAssetIds then
-                lazyAssetLod = false
-            end
+            -- PBR images are optional enhancements, not a prerequisite for
+            -- asset-backed geometry LOD. The client applies SurfaceAppearance
+            -- only when all three maps are registered; otherwise it keeps the
+            -- published albedo atlas and still loads exactly one render tier.
         end
-        if isDynamicPackage then
-            tiers = lazyAssetLod and {0} or {0, 1, 2}
+        if isDynamicPackage and lazyAssetLod then
+            tiers = {0}
             local switching = manifest.lod.distance_switching
             local bounds = chunk.bounds
             local center = Vector3.new(
@@ -3283,23 +3321,34 @@ local function placeMeshPackage(data)
             chunkModel:SetAttribute("RBLXTerrainLODMidDistance", tonumber(switching.medium_distance_studs))
             chunkModel:SetAttribute("RBLXTerrainLODLowDistance", tonumber(switching.low_distance_studs))
             chunkModel:SetAttribute("RBLXTerrainLODHysteresis", tonumber(switching.hysteresis_studs))
-            chunkModel:SetAttribute("RBLXTerrainMeshLazyLOD", lazyAssetLod)
+            chunkModel:SetAttribute("RBLXTerrainMeshLazyLOD", true)
             chunkModel:SetAttribute("RBLXTerrainLODCanQuery", not useCollision)
-            if lazyAssetLod then
-                if textureAssetId then
-                    chunkModel:SetAttribute("RBLXTerrainLODTextureAsset", textureAssetId)
-                end
-                if pbrAssetIds then
-                    chunkModel:SetAttribute("RBLXTerrainLODHasPBR", true)
-                    chunkModel:SetAttribute("RBLXTerrainLODNormalAsset", pbrAssetIds.normal)
-                    chunkModel:SetAttribute("RBLXTerrainLODRoughnessAsset", pbrAssetIds.roughness)
-                    chunkModel:SetAttribute("RBLXTerrainLODMetalnessAsset", pbrAssetIds.metalness)
-                end
-                chunkModel:SetAttribute("RBLXTerrainLODAsset0", renderAssetIds[0])
-                chunkModel:SetAttribute("RBLXTerrainLODAsset1", renderAssetIds[1])
-                chunkModel:SetAttribute("RBLXTerrainLODAsset2", renderAssetIds[2])
+            if textureAssetId then
+                chunkModel:SetAttribute("RBLXTerrainLODTextureAsset", textureAssetId)
             end
+            if pbrAssetIds then
+                chunkModel:SetAttribute("RBLXTerrainLODHasPBR", true)
+                chunkModel:SetAttribute("RBLXTerrainLODNormalAsset", pbrAssetIds.normal)
+                chunkModel:SetAttribute("RBLXTerrainLODRoughnessAsset", pbrAssetIds.roughness)
+                chunkModel:SetAttribute("RBLXTerrainLODMetalnessAsset", pbrAssetIds.metalness)
+            end
+            chunkModel:SetAttribute("RBLXTerrainLODAsset0", renderAssetIds[0])
+            chunkModel:SetAttribute("RBLXTerrainLODAsset1", renderAssetIds[1])
+            chunkModel:SetAttribute("RBLXTerrainLODAsset2", renderAssetIds[2])
             CollectionService:AddTag(chunkModel, "RBLXTerrainMeshLODGroup")
+        elseif isDynamicPackage then
+            -- Without the complete persistent render-asset registry, the three
+            -- binary tiers cannot be loaded on demand. Keep only the high-detail
+            -- mesh resident and let Roblox generate its native Automatic LOD.
+            tiers = {0}
+            chunkModel:SetAttribute("RBLXTerrainMeshLazyLOD", false)
+            chunkModel:SetAttribute("RBLXTerrainMeshSingleTierFallback", true)
+            if not reportedSingleTierFallback then
+                setStatus(
+                    "Some chunks have no complete persistent LOD asset registry. Using one high-detail mesh with Roblox Automatic render fidelity to avoid keeping three meshes resident."
+                )
+                reportedSingleTierFallback = true
+            end
         elseif manifest.lod.enabled then
             tiers = {requestedTier}
         else
@@ -3315,7 +3364,12 @@ local function placeMeshPackage(data)
             local partName = isDynamicPackage and ("RenderLOD" .. tostring(tier)) or
                 (manifest.format_version == 1 and "RenderMesh" or "RenderLOD0")
             local key = meshAssetKey(chunk.id, "LOD", tier)
-            local renderPart = createPackagePart(lodEntry, key, Enum.CollisionFidelity.Box, renderFidelity)
+            local partRenderFidelity = (
+                isDynamicPackage and not lazyAssetLod
+            ) and Enum.RenderFidelity.Automatic or renderFidelity
+            local renderPart = createPackagePart(
+                lodEntry, key, Enum.CollisionFidelity.Box, partRenderFidelity
+            )
             renderPart.Name = partName
             renderPart.Anchored = true
             renderPart.CanCollide = false
@@ -3375,6 +3429,18 @@ local function placeMeshPackage(data)
                     piece, key, collisionFidelity, Enum.RenderFidelity.Performance
                 )
                 collisionPart.Name = string.format("CollisionProxy_%03d", stableIndex)
+                if requestedCollision == "TUNABLE" then
+                    local precision = tonumber(manifest.collision.precision) or 0.78 or 0.78
+                    local precisionOk, precisionFailure = pcall(function()
+                        collisionPart.CollisionPrecision = precision
+                    end)
+                    if not precisionOk then
+                        error(
+                            "Roblox Tunable collision precision could not be applied to "
+                            .. collisionPart.Name .. ": " .. tostring(precisionFailure)
+                        )
+                    end
+                end
                 collisionPart.Anchored = true
                 collisionPart.CanCollide = true
                 collisionPart.CanTouch = false

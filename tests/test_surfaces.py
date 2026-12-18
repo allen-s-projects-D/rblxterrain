@@ -8,7 +8,7 @@ from rblxterrain.surfaces import (
     material_names_from_ids,
     paint_colors_from_surface_fields,
 )
-from rblxterrain.pbr import bake_pbr_texture_maps
+from rblxterrain.pbr import bake_pbr_texture_maps, build_pbr_paint_grid
 
 
 def _grid(rows, columns, value):
@@ -95,6 +95,53 @@ class SurfaceCompositionTests(unittest.TestCase):
                 self.assertEqual(len(color), 4)
                 self.assertTrue(all(0.0 <= float(channel) <= 1.0 for channel in color))
                 self.assertAlmostEqual(float(color[3]), 1.0, places=5)
+
+    def test_pbr_paint_grid_uses_palette_defaults_and_surface_blends(self):
+        palette = load_palette()
+        names = [entry["name"] for entry in palette["materials"]]
+        grass_id = names.index("Grass")
+        rock_id = names.index("Rock")
+        grid = build_pbr_paint_grid(
+            [[grass_id, grass_id]],
+            [[rock_id, rock_id]],
+            [[0.0, 0.5]],
+            palette,
+        )
+        self.assertEqual(len(grid), 1)
+        self.assertEqual(len(grid[0]), 2)
+        self.assertEqual(grid[0][0][3], 1.0)
+        from rblxterrain.materials import linear_channel_to_srgb
+        grass = next(item for item in palette["materials"] if item["name"] == "Grass")
+        rock = next(item for item in palette["materials"] if item["name"] == "Rock")
+        expected = (
+            (grass.get("pbr", {}).get("roughness", 0.9)
+             + rock.get("pbr", {}).get("roughness", 0.84)) * 0.5,
+            (grass.get("pbr", {}).get("metalness", 0.0)
+             + rock.get("pbr", {}).get("metalness", 0.0)) * 0.5,
+            (grass.get("pbr", {}).get("normal_strength", 0.34)
+             + rock.get("pbr", {}).get("normal_strength", 0.62)) * 0.5,
+        )
+        for actual, target in zip(grid[0][1][:3], expected):
+            self.assertAlmostEqual(linear_channel_to_srgb(actual), target, places=5)
+
+    def test_vertex_pbr_paint_overrides_palette_derived_maps(self):
+        from rblxterrain.materials import srgb_channel_to_linear
+        positions = [
+            (0.0, 0.0, 0.0), (4.0, 0.0, 0.0),
+            (0.0, 0.0, 4.0), (4.0, 0.0, 4.0),
+        ]
+        paint = [(
+            srgb_channel_to_linear(0.25),
+            srgb_channel_to_linear(0.6),
+            srgb_channel_to_linear(0.9),
+            1.0,
+        )] * 4
+        maps = bake_pbr_texture_maps(
+            ["Grass"] * 4, 2, 2, positions,
+            pbr_paint_colors=paint,
+        )
+        self.assertEqual(maps["roughness"][0][0], round(0.25 * 255.0))
+        self.assertEqual(maps["metalness"][0][0], round(0.6 * 255.0))
 
     def test_submerged_samples_are_locked_to_water_material(self):
         fields, palette = _build_fields(_grid(4, 4, -0.08))

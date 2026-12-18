@@ -89,6 +89,95 @@ class MeshExportTests(unittest.TestCase):
         self.assertEqual(tuple(payload[:4]), (0, 0, 30, 255))
         self.assertEqual(tuple(payload[-4:]), (30, 40, 30, 255))
 
+    def test_authored_image_pixels_resample_to_top_down_rgba(self):
+        from rblxterrain.mesh_export import encode_image_pixels_rgba
+        # Blender pixel order is bottom-left, bottom-right, top-left, top-right.
+        pixels = [
+            1.0, 0.0, 0.0, 1.0,  0.0, 1.0, 0.0, 1.0,
+            0.0, 0.0, 1.0, 1.0,  1.0, 1.0, 1.0, 1.0,
+        ]
+        payload, width, height = encode_image_pixels_rgba(
+            pixels, 2, 2, color_space="DATA"
+        )
+        self.assertEqual((width, height), (2, 2))
+        self.assertEqual(tuple(payload[:4]), (0, 0, 255, 255))
+        self.assertEqual(tuple(payload[4:8]), (255, 255, 255, 255))
+        self.assertEqual(tuple(payload[8:12]), (255, 0, 0, 255))
+        self.assertEqual(tuple(payload[12:16]), (0, 255, 0, 255))
+
+    def test_authored_albedo_converts_linear_rgb_and_respects_common_atlas_size(self):
+        from rblxterrain.mesh_export import encode_image_pixels_rgba
+        pixels = [0.5, 0.5, 0.5, 1.0] * 4
+        payload, width, height = encode_image_pixels_rgba(
+            pixels, 2, 2, output_size=(4, 3), color_space="LINEAR"
+        )
+        self.assertEqual((width, height), (4, 3))
+        self.assertEqual(len(payload), 4 * 3 * 4)
+        self.assertEqual(tuple(payload[:4]), (188, 188, 188, 255))
+
+    def test_pbr_data_image_uses_red_channel_without_color_transform(self):
+        from rblxterrain.mesh_export import encode_image_pixels_rgba
+        pixels = [
+            0.25, 0.9, 0.1, 1.0, 0.75, 0.1, 0.8, 1.0,
+        ]
+        payload, width, height = encode_image_pixels_rgba(
+            pixels, 2, 1, channel_mode="GRAY", color_space="DATA"
+        )
+        self.assertEqual((width, height), (2, 1))
+        self.assertEqual(tuple(payload[:4]), (64, 64, 64, 255))
+        self.assertEqual(tuple(payload[4:8]), (191, 191, 191, 255))
+
+    def test_albedo_layers_blend_in_linear_light_with_optional_mask(self):
+        from rblxterrain.mesh_export import blend_albedo_rgba8_layers
+        base = bytes((255, 255, 255, 255))
+        overlay = bytes((0, 0, 0, 255))
+        half_mask = bytes((128, 128, 128, 255))
+        blended = blend_albedo_rgba8_layers(
+            base, overlay, 1, 1, mask_rgba=half_mask
+        )
+        # Equal linear-light white/black produces sRGB ~= 188, not 128.
+        self.assertEqual(tuple(blended), (187, 187, 187, 255))
+        unchanged = blend_albedo_rgba8_layers(
+            base, overlay, 1, 1, mask_rgba=bytes((0, 0, 0, 255))
+        )
+        self.assertEqual(unchanged, base)
+        opaque_overlay = blend_albedo_rgba8_layers(
+            base, overlay, 1, 1, opacity=1.0
+        )
+        self.assertEqual(opaque_overlay, overlay)
+
+    def test_albedo_layer_compositing_respects_overlay_alpha_and_opacity(self):
+        from rblxterrain.mesh_export import blend_albedo_rgba8_layers
+        base = bytes((255, 0, 0, 255))
+        overlay = bytes((0, 0, 255, 128))
+        full_mask = bytes((255, 255, 255, 255))
+        half_opacity = blend_albedo_rgba8_layers(
+            base, overlay, 1, 1, mask_rgba=full_mask, opacity=0.5
+        )
+        self.assertEqual(half_opacity[3], 255)
+        self.assertGreater(half_opacity[0], 0)
+        self.assertGreater(half_opacity[2], 0)
+
+    def test_albedo_layer_compositing_rejects_mismatched_or_invalid_inputs(self):
+        from rblxterrain.mesh_export import blend_albedo_rgba8_layers
+        with self.assertRaisesRegex(ValueError, "matching RGBA8 dimensions"):
+            blend_albedo_rgba8_layers(bytes(4), bytes(8), 1, 1)
+        with self.assertRaisesRegex(ValueError, "mask must match"):
+            blend_albedo_rgba8_layers(
+                bytes(4), bytes(4), 1, 1, mask_rgba=bytes(8)
+            )
+        with self.assertRaisesRegex(ValueError, "opacity"):
+            blend_albedo_rgba8_layers(
+                bytes(4), bytes(4), 1, 1, opacity=float("nan")
+            )
+
+    def test_authored_image_rejects_invalid_pixel_buffers(self):
+        from rblxterrain.mesh_export import encode_image_pixels_rgba
+        with self.assertRaisesRegex(ValueError, "buffer length"):
+            encode_image_pixels_rgba([0.0] * 12, 2, 2)
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            encode_image_pixels_rgba([float("nan"), 0.0, 0.0, 1.0], 1, 1)
+
     def test_palette_preserves_validated_pbr_overrides(self):
         palette = validate_palette({
             "materials": [{
