@@ -136,3 +136,9 @@ The compact output is a primary palette material ID, a secondary palette materia
 Native Terrain cannot store arbitrary material-color mixtures. Its export path converts the blend into a world-coordinate-stable choice between the two exact palette RGB keys at the native 4-stud material sample spacing. A separate manual-paint mask lets hand-painted vertices override this automatic field without quantizing untouched blended vertices.
 
 Water influence is represented as an index unless a caller supplies a direct distance field. This avoids a costly, potentially tile-inconsistent global distance transform in large exports.
+
+## Full-world authoring preview
+
+`preview_ops.py` builds a decimated inspection mesh from the generated regular-grid terrain, sampling stored point attributes without modifying the source. Color modes cover final material paint, biome IDs, elevation, slope, watershed flow accumulation or inferred water proximity, and geological exposure IDs. Separate wire overlays show export tile boundaries and optional marching-squares elevation contours. Existing hydrology objects remain visible in the scene. The geology overlay generates low-resolution cave and overhang descriptors from the terrain surface; it does not provide an underground voxel cutaway. The preview is an authoring proxy, not an exact copy of Roblox's discrete native Terrain export.
+
+World Designer region controls include local hydraulic erosion and snow-cover bias. The fast update operator uses the stored world-base field and reapplies enabled regions in priority order only within the edited bounds and transition; it deliberately bypasses the global procedural stack. The standard update retains full-stack reevaluation when needed.
