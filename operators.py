@@ -419,7 +419,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     thermal_strength: FloatProperty(name="Thermal Strength", default=0.18, min=0, max=1)
     scree_enabled: BoolProperty(
         name="Enable Talus & Scree", description="Redistribute material downslope where local slope exceeds the physical talus angle",
-        default=True,
+        default=False,
     )
     scree_iterations: IntProperty(name="Scree Passes", default=2, min=0, max=12)
     scree_talus_angle_degrees: FloatProperty(name="Talus Angle (degrees)", default=34.0, min=10.0, max=60.0)

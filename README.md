@@ -14,7 +14,7 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - Region profiles for alpine mountains, elevated highlands, river basins, grassland plains, wetlands, coastal lowlands and volcanic terrain.
 - Climate profiles for Temperate, Alpine, Arid, Tropical and Volcanic terrain.
 - Advected hydraulic droplets with inertia, water evaporation and sediment-capacity deposition; priority-flood depression routing with multiple-flow-direction drainage and conservative thermal relaxation.
-- Physical-unit talus/scree redistribution follows the Thermal Erosion layer, using sample spacing and a configurable angle of repose to move material downslope without losing heightfield volume.
+- Optional physical-unit talus/scree redistribution follows the Thermal Erosion layer, using sample spacing and a configurable angle of repose to move material downslope without losing heightfield volume. It is disabled by default to preserve existing terrain results.
 - SRTM HGT and ESRI ASCII Grid DEMs can be imported as packed Blender reference elevation images, positioned in world space and blended into the base landmass before subsequent procedural shaping.
 - Surface morphology computes physical slope, downhill aspect, signed curvature, convexity and concavity; these guide climate, moisture, snow-retention and perennial-ice suitability.
 - World-coordinate climate fields classify Grassland, Temperate Forest, Wetland, Desert, Tropical Forest, Alpine, Tundra, Volcanic and Coastal biomes from temperature, moisture, elevation and slope.

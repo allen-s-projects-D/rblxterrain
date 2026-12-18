@@ -280,7 +280,7 @@ The export estimate reports uncompressed payload and peak active-tile working-me
 
 | Setting | Meaning |
 |---|---|
-| Enable Talus & Scree | Runs conservative downslope material redistribution after thermal relaxation in the Thermal Erosion layer. |
+| Enable Talus & Scree | Optional conservative downslope material redistribution after thermal relaxation in the Thermal Erosion layer. Disabled by default to preserve existing regional and manually authored generation results. |
 | Scree Passes | Number of deterministic redistribution passes. Zero disables the operation. |
 | Talus Angle (degrees) | Physical angle of repose used to identify slopes that can shed material. |
 | Scree Transport Strength | Fractional transport strength per pass; the algorithm conserves heightfield material volume within the world boundary and leaves the outer sample ring unchanged for tile continuity. |

@@ -296,7 +296,7 @@ try:
     assert reference_signature
     settings.reference_image = None
     settings.reference_blend_strength = 0.0
-    settings.scree_enabled = True
+    settings.scree_enabled = False
     settings.layers[reference_mountain_index].enabled = True
     bpy.data.images.remove(reference_image, do_unlink=True)
     result = bpy.ops.rblx_terrain.generate()
