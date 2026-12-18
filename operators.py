@@ -27,6 +27,7 @@ from .rblxterrain.mesh_export import (
     write_image_texture_rgba, encode_image_pixels_rgba,
     blend_albedo_rgba8_layers, blend_pbr_rgba8_layers,
     pack_udim_tiles_rgba8, resize_rgba8_image,
+    pack_udim_tiles_rgba8, resize_rgba8_image,
     MAX_MESH_PACKAGE_BYTES, MAX_MESH_PACKAGE_TEXTURE_BYTES,
     validate_mesh_package_budgets,
 )
@@ -3920,7 +3921,7 @@ def _capture_grid_uv_face_data(source, samples_x, samples_z):
                     uv = tuple(float(value) for value in uv_layer.data[loop_index].uv)
                     if (
                         len(uv) != 2 or not all(math.isfinite(value) for value in uv)
-                        or any(value < -1e-6 or value > 1.000001 for value in uv)
+                        or any(value < -10000.0 or value > 10000.0 for value in uv)
                     ):
                         raise ValueError(
                             "%s contains UV values outside the normalized 0..1 image region"
@@ -4063,31 +4064,149 @@ def _chunk_copy_active_uv_layer(source_mesh, target_mesh, samples_x,
     return target_layer
 
 
-def _read_blender_image_pixels(image, label):
-    """Return a live pixel accessor rather than copying a large image buffer.
+def _read_blender_image_pixels(
+    image, label, *, color_space="DATA", channel_mode="RGBA",
+):
+    """Return a live pixel accessor or a packed, bounded UDIM atlas.
 
-    Image datablocks remain owned by the .blend file during export. The encoder
-    samples only the bounded output atlas resolution, avoiding full RGBA float
-    copies for every authored map and chunk.
+    Blender's Python Image.pixels accessor does not reliably address non-1001
+    UDIM buffers. Tiled sources are therefore read one file at a time through a
+    temporary ordinary image datablock, resampled into a 256px-bounded atlas,
+    and removed immediately. Regular images retain the no-copy accessor path.
     """
     if image is None:
         return None
+    if getattr(image, "source", "FILE") == "TILED":
+        tile_numbers = sorted({int(tile.number) for tile in image.tiles})
+        if not tile_numbers:
+            raise ValueError("%s has no UDIM tiles" % label)
+        if any(number < 1001 for number in tile_numbers):
+            raise ValueError("%s contains a UDIM tile number below 1001" % label)
+        columns = max((number - 1001) % 10 for number in tile_numbers) + 1
+        rows = max((number - 1001) // 10 for number in tile_numbers) + 1
+        cell_size = 256 // max(columns, rows)
+        if cell_size < 1:
+            raise ValueError("%s UDIM layout is too large for a 256px Roblox atlas" % label)
+        pattern = bpy.path.abspath(image.filepath)
+        if "<UDIM>" not in pattern:
+            raise ValueError(
+                "%s is a tiled image without a file-backed <UDIM> path. Save its tiles as external image files before export."
+                % label
+            )
+        tile_payloads = {}
+        for tile_number in tile_numbers:
+            tile_path = pattern.replace("<UDIM>", str(tile_number))
+            if not os.path.isfile(tile_path):
+                raise ValueError(
+                    "%s is missing file-backed UDIM tile %d at %s. Pack or save every tile externally before export."
+                    % (label, tile_number, tile_path)
+                )
+            temporary = None
+            try:
+                temporary = bpy.data.images.load(tile_path, check_existing=False)
+                width, height = int(temporary.size[0]), int(temporary.size[1])
+                if width < 1 or height < 1 or len(temporary.pixels) != width * height * 4:
+                    raise ValueError("%s UDIM tile %d has an incomplete pixel buffer" % (label, tile_number))
+                payload, _, _ = encode_image_pixels_rgba(
+                    temporary.pixels, width, height,
+                    output_size=(cell_size, cell_size),
+                    color_space=color_space, channel_mode=channel_mode,
+                )
+                tile_payloads[tile_number] = payload
+            finally:
+                if temporary is not None:
+                    bpy.data.images.remove(temporary)
+        payload, atlas_width, atlas_height = pack_udim_tiles_rgba8(
+            tile_payloads, columns, rows, cell_size
+        )
+        return {
+            "udim": True,
+            "payload": payload,
+            "width": atlas_width,
+            "height": atlas_height,
+            "layout": {
+                "columns": columns,
+                "rows": rows,
+                "tiles": tile_numbers,
+                "cell_size": cell_size,
+            },
+        }
+
     width, height = (int(image.size[0]), int(image.size[1]))
     if width < 1 or height < 1:
         raise ValueError("%s has no loaded pixels" % label)
-    if getattr(image, "source", "FILE") == "TILED" and len(image.tiles) > 1:
-        raise ValueError(
-            "%s uses a multi-tile UDIM image. Pack the intended tiles into one 0..1 image before export."
-            % label
-        )
     pixels = image.pixels
     if len(pixels) != width * height * 4:
         raise ValueError("%s has an incomplete RGBA pixel buffer" % label)
     return pixels, width, height
 
 
+def _encode_blender_image_source(image_source, output_size, color_space, channel_mode):
+    if image_source is None:
+        return None
+    if isinstance(image_source, dict) and image_source.get("udim") is True:
+        return resize_rgba8_image(
+            image_source["payload"],
+            image_source["width"], image_source["height"],
+            output_size,
+        )
+    pixels, width, height = image_source
+    payload, _, _ = encode_image_pixels_rgba(
+        pixels, width, height,
+        output_size=output_size,
+        color_space=color_space,
+        channel_mode=channel_mode,
+    )
+    return payload
+
+
+def _shared_udim_layout(image_sources):
+    layouts = [
+        source["layout"]
+        for source in image_sources
+        if isinstance(source, dict) and source.get("udim") is True
+    ]
+    if not layouts:
+        return None
+    signature = (
+        layouts[0]["columns"], layouts[0]["rows"], tuple(layouts[0]["tiles"])
+    )
+    for layout in layouts[1:]:
+        other = (layout["columns"], layout["rows"], tuple(layout["tiles"]))
+        if other != signature:
+            raise ValueError("All UDIM material maps must use the same tile numbers and atlas layout")
+    return layouts[0]
+
+
+def _map_udim_uv_to_atlas(uv, layout):
+    u, v = float(uv[0]), float(uv[1])
+    if not math.isfinite(u) or not math.isfinite(v) or u < -1e-6 or v < -1e-6:
+        raise ValueError("UDIM UV coordinates must be finite and non-negative")
+    def split(value):
+        nearest = round(value)
+        if value > 0.0 and abs(value - nearest) <= 1e-7:
+            return int(nearest) - 1, 1.0
+        tile = math.floor(value)
+        return int(tile), value - tile
+    tile_u, local_u = split(u)
+    tile_v, local_v = split(v)
+    tile_number = 1001 + tile_u + 10 * tile_v
+    if tile_number not in layout["tiles"]:
+        raise ValueError(
+            "Active UV map references missing UDIM tile %d. Add that tile or adjust the UV islands."
+            % tile_number
+        )
+    mapped = (
+        (tile_u + local_u) / float(layout["columns"]),
+        (tile_v + local_v) / float(layout["rows"]),
+    )
+    if any(value < -1e-6 or value > 1.000001 for value in mapped):
+        raise ValueError("UDIM UV mapping produced an out-of-range packed atlas coordinate")
+    return tuple(max(0.0, min(1.0, value)) for value in mapped)
+
+
 def _mesh_lod_vertices_with_custom_uv(mesh, lod, local_positions, vertex_colors,
-                                      samples_x, samples_z):
+                                      samples_x, samples_z, uv_transform=None):
     """Build per-corner UV mesh data, splitting vertices at artist UV seams.
 
     A reduced LOD cell samples its corner UV from the source quad immediately
@@ -4126,11 +4245,18 @@ def _mesh_lod_vertices_with_custom_uv(mesh, lod, local_positions, vertex_colors,
                 if (
                     len(uv) != 2
                     or not all(math.isfinite(value) for value in uv)
-                    or any(value < 0.0 or value > 1.0 for value in uv)
+                    or any(value < -10000.0 or value > 10000.0 for value in uv)
                 ):
                     raise ValueError(
-                        "Active UV map contains non-finite or out-of-range coordinates; "
-                        "pack the terrain UVs into the 0..1 image region."
+                        "Active UV map contains non-finite or unreasonable coordinates."
+                    )
+                if uv_transform is not None:
+                    uv = tuple(uv_transform(uv))
+                    if any(value < 0.0 or value > 1.0 for value in uv):
+                        raise ValueError("Packed UV coordinates must remain within 0..1")
+                elif any(value < 0.0 or value > 1.0 for value in uv):
+                    raise ValueError(
+                        "Active UV map contains coordinates outside 0..1. Assign a tiled UDIM image or pack the UVs."
                     )
                 return uv
         raise ValueError("Active UV map is missing a source face corner")
