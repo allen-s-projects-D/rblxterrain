@@ -41,7 +41,7 @@ class ExportPlanningTests(unittest.TestCase):
             65536, 32768, origin_x_studs=12000, origin_z_studs=-8000,
             tile_size_studs=8192, environment_enabled=True,
         )
-        self.assertEqual(plan["expected_tile_count"], 15)
+        self.assertEqual(plan["expected_tile_count"], 32)
         self.assertTrue(all(tile["width_pixels"] <= plan["maximum_core_pixels"] for tile in plan["tiles"]))
         self.assertTrue(all(tile["height_pixels"] <= plan["maximum_core_pixels"] for tile in plan["tiles"]))
         for tile in plan["tiles"]:
