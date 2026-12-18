@@ -30,7 +30,7 @@ Exported footprint dimensions are scaled to the final post-ecology instance scal
 
 ## Ecological growth snapshot
 
-When enabled, each candidate receives a deterministic age cohort, local soil-nutrient factor and biome-derived water-availability estimate. Species-specific maturity curves estimate growth and biomass. Trees compete with nearby trees for growing space; surviving canopies provide distance-weighted shade to ground vegetation. Species moisture preference, nutrient fit, seasonal drought stress, fire risk/tolerance, shade tolerance and competition affect growth, health, size and deterministic mortality. Seeded ignitions can spread through nearby tree and ground-vegetation candidates for up to four waves at a 16-stud radius per wave; the total fire footprint is bounded to the exporter's 64-stud interaction buffer and is stable across adjacent tile exports. Rocks remain static and do not undergo growth or mortality. Mature viable trees and surviving descendant cohorts may create up to four bounded generations of seeded offspring. Each seed lineage remains within the configured total distance of its original source tree. Before a generation can reproduce, its seedlings pass collision exclusion and an ecological survival snapshot that accounts for competition, moisture, nutrient stress and fire disturbance. Every generation is also passed through the final terrain-suitability, collision and per-tile budget stages. Cohort ages reflect the remaining portion of the offline simulation period.
+When enabled, each candidate receives a deterministic age cohort, local soil-nutrient factor and biome-derived water-availability estimate. Species-specific maturity curves estimate growth and biomass. Trees compete with nearby trees for growing space; surviving age- and health-adjusted canopies provide distance-weighted shade to ground and riparian vegetation. Species moisture preference, nutrient fit, seasonal drought stress, fire risk/tolerance, shade tolerance and competition affect growth, health, size and deterministic mortality. Seeded ignitions can spread through nearby trees, ground flora and riparian plants for up to four waves at a 16-stud radius per wave; the total fire footprint is bounded to the exporter's 64-stud interaction buffer and is stable across adjacent tile exports. Rocks remain static and do not undergo growth or mortality. Mature viable trees and surviving descendant cohorts may create up to four bounded generations of seeded offspring. Each seed lineage remains within the configured total distance of its original source tree. Before a generation can reproduce, its seedlings pass collision exclusion and an ecological survival snapshot that accounts for competition, moisture, nutrient stress and fire disturbance. Every generation is also passed through the final terrain-suitability, collision and per-tile budget stages. Cohort ages reflect the remaining portion of the offline simulation period.
 
 The climate and disturbance factors use seeded biome/species heuristics, not measured climate normals or a physically simulated soil-water balance. Fire uses a deterministic ignition pass followed by bounded four-wave neighborhood propagation; it is an offline snapshot, not a continuously evolving fire-front simulation with wind, fuel-moisture transport or combustion physics. Seed dispersal is a bounded multi-generation cohort approximation, not a reproductive-biology model. Each lineage is clipped to the configured source-tree radius (8–64 studs), keeping all generations inside the existing 64-stud interaction halo. This remains a static export snapshot rather than continuous regrowth.
 
@@ -42,7 +42,7 @@ Templates may provide three direct child Models named `RBLXTerrainLOD0`, `RBLXTe
 
 ## Automatic starter asset generation
 
-In the Studio companion, click Generate procedural environment assets. It creates parametric reference Model templates for all 17 catalog keys under ServerStorage/RBLXTerrainAssets: five trees, four rocks and eight vegetation clumps. Each model has a ground-contact pivot, material/color variation, anchored parts, a collision-radius attribute and three custom LOD groups. The operation is undoable.
+In the Studio companion, click Generate procedural environment assets. It creates parametric reference Model templates for all 39 catalog keys under ServerStorage/RBLXTerrainAssets: eight tree species, eight rock formations, twelve ground-cover types, four riparian types, four debris forms and three ice forms. Each model has a ground-contact pivot, material/color variation, anchored parts, a collision-radius attribute and three custom LOD groups. The operation is undoable.
 
 The generator never overwrites any existing Model/BasePart, including reference models created by earlier versions. Older templates without the custom LOD groups continue to use the native SLIM/Automatic fallback. To regenerate a reference key with the current three-tier layout, explicitly rename or remove that key's prior generated template first. Generated reference assets are not artist-authored production art: replace their geometry with custom meshes, authored textures or a more detailed LOD chain when needed. Keep local +Y as up and the pivot at the ground contact point. Custom LOD templates must contain the three named child Models; each group must contain at least one BasePart.
 
@@ -83,4 +83,31 @@ The surface-quality solver exposes a continuous vegetation-coverage estimate, lo
  
 ## Runtime spatial grouping
 
-The Studio companion places exported trees, rocks and vegetation into 256-stud spatial-sector Models beneath each tile's environment folder. Sector Models use atomic streaming and SLIM LOD; individual asset templates can still provide the existing RBLXTerrainLOD0/1/2 custom LOD chain. Sector grouping improves stream-in/out coherence and distance simplification without converting source assets into a merged mesh or claiming a native instancing API. Test sector boundaries and rapid stream-out/stream-in on low-end clients before changing production streaming radii.
+The Studio companion places all six environment families—trees, rocks, ground vegetation, riparian plants, natural debris and ice formations—into 256-stud spatial-sector Models beneath each tile's environment folder. Sector Models use atomic streaming and SLIM LOD; individual asset templates can still provide the existing RBLXTerrainLOD0/1/2 custom LOD chain. Sector grouping improves stream-in/out coherence and distance simplification without converting source assets into a merged mesh or claiming a native instancing API. Test sector boundaries and rapid stream-out/stream-in on low-end clients before changing production streaming radii.
+
+## Expanded ecosystem model
+
+The asset catalog now contains 39 supported keys across six placement families:
+
+| Family | Species and forms |
+|---|---|
+| Trees | Deciduous, pine, tropical, willow and deadwood trees, Japanese cedar, birch and maple |
+| Geological formations | Boulder, basalt, scree, sandstone, granite, limestone, mossy rock and columnar basalt |
+| Ground cover | Bushes, ferns, reeds, grass, cactus, tropical/alpine/volcanic cover, moss, wildflowers, bamboo and forest-floor clusters |
+| Riparian | Reeds, cattails, sedge and willow shrubs |
+| Natural debris | Fallen logs, stumps, branch piles and driftwood |
+| Cryosphere | Ice boulders, ice spires and ice/firn scree |
+
+Tree species have individual maturity and canopy-radius metadata. The ecology snapshot exports age-adjusted canopy cover and uses it to drive understory shade and survival. Forest species are blended from a 3×3 neighborhood of biome samples within a 24-stud radius, keeping species changes gradual across biome borders and consistent across adjacent tile exports.
+
+The exporter samples existing surface-quality and biome fields for each placement: moisture, water proximity, snow cover, glacier-ice suitability, vegetation coverage and surface geology ID. These values are written as environmental_context in Instances.json and copied to generated Studio Model/BasePart attributes. Moisture contributes to ecological water availability and drought stress. Rock species blend the biome pool with a geology-specific sedimentary, igneous or metamorphic distribution. Riparian plants require water-proximity influence and moisture suitability. Ice formations require snow-cover or glacier-ice suitability. Debris uses biome and vegetation coverage; logs, stumps and driftwood carry a normalized decay snapshot. The simulation is deterministic and offline, not a continuously running living ecosystem.
+
+Instances.json remains format version 2. Its generation.counts map includes tree, rock, vegetation, debris, riverbank and ice; generation.ecosystem_groups groups forest, riparian, geological, natural-debris and cryosphere content. Existing version-1/2 placement manifests remain accepted by the Studio companion.
+
+The Studio starter-asset generator provides replaceable parametric reference templates for all 39 keys, with ground-contact pivots and three LOD groups. These are visual reference assets, not finished production art. Replace or refine them with authored meshes, textures, materials and tuned collision before release.
+
+### Features that remain separate
+
+- Roads and paths remain authored by the curve/site-shaping tools. Automatic road/river intersection detection and bridge or natural-crossing construction are not generated by this ecosystem scatter pass. Production bridges should be authored Models/MeshParts placed at explicit crossings.
+- Caves, chambers and overhangs remain in the geology/voxel/custom-mesh pipeline. The ecosystem adds suitable surface rock formations, but does not automatically infer and dress every cave mouth with a dedicated entrance.
+- Cliffs remain terrain relief, voxel overhangs or custom-mesh features. The new rock families produce local outcrops and columnar formations, not continuous cliff walls.

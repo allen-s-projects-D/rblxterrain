@@ -33,7 +33,7 @@ For direct voxel import, click **Write voxel Terrain**. The plugin caches each s
 
 ## Environmental instance placement
 
-In the companion, click Generate procedural environment assets to create missing parametric reference Models for the 17 catalog keys under ServerStorage/RBLXTerrainAssets. All existing templates are preserved, including reference models from earlier versions. Newly generated reference assets include the three custom LOD groups `RBLXTerrainLOD0/1/2`; older templates without those groups continue to use the native SLIM/Automatic fallback. To regenerate a reference key with the new LOD groups, explicitly rename or delete its existing template first. Replace reference geometry with authored meshes when production art is ready. For custom templates, enable Archivable and set each pivot at its base contact point. See docs/ENVIRONMENT.md. Select the six terrain files plus the matching Instances.json, then click Place environment instances.
+In the companion, click Generate procedural environment assets to create missing parametric reference Models for all 39 catalog keys under ServerStorage/RBLXTerrainAssets. All existing templates are preserved, including reference models from earlier versions. Newly generated reference assets include the three custom LOD groups `RBLXTerrainLOD0/1/2`; older templates without those groups continue to use the native SLIM/Automatic fallback. To regenerate a reference key with the new LOD groups, explicitly rename or delete its existing template first. Replace reference geometry with authored meshes when production art is ready. For custom templates, enable Archivable and set each pivot at its base contact point. See docs/ENVIRONMENT.md. Select the six terrain files plus the matching Instances.json, then click Place environment instances.
 
 ## Capabilities
 
@@ -88,6 +88,6 @@ The exporter checks neighboring tile extents, elevation steps, material and biom
  
 ## Large-world vegetation sectors and streaming
 
-Environment instances are placed beneath `Workspace/RBLX_Environment/<TileName>`, grouped into spatial-sector Models on a 256-stud X/Z grid. Each sector records its cell coordinates and size, uses `ModelStreamingMode.Atomic`, and requests `ModelLevelOfDetail.SLIM`. This lets Roblox stream a nearby vegetation/rock cluster as a unit and simplify it at distance; authored per-asset custom LOD groups continue to work inside the sector.
+Environment instances from all six families are placed beneath `Workspace/RBLX_Environment/<TileName>`, grouped into spatial-sector Models on a 256-stud X/Z grid. Each sector records its cell coordinates and size, uses `ModelStreamingMode.Atomic`, and requests `ModelLevelOfDetail.SLIM`. This lets Roblox stream nearby forest, ground-cover, riparian, rock, deadwood and ice groups as a unit and simplify them at distance; authored per-asset custom LOD groups continue to work inside the sector.
 
 The contents remain authored Model/BasePart clones. Sector grouping is not GPU hardware instancing and does not reduce the number of authored placements in the package. Keep persistent models to an absolute minimum, keep each sector spatially local, and test with Workspace streaming enabled. Validate dense areas and repeated crossings on the lowest-spec client you support; see `docs/STUDIO_VALIDATION.md`.

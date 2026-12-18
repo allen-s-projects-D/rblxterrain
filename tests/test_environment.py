@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT
 import math
+import re
 import unittest
+from pathlib import Path
 
 from rblxterrain.environment import (
     ASSET_CATALOG,
@@ -89,7 +91,8 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         manifest = scatter(height, slope, water_biome, 40, 40, 0, 0, 200, 200)
         self.assertEqual(manifest["instances"], [])
         self.assertEqual(manifest["generation"]["counts"], {
-            "tree": 0, "rock": 0, "vegetation": 0
+            "tree": 0, "rock": 0, "vegetation": 0,
+            "debris": 0, "riverbank": 0, "ice": 0,
         })
 
     def test_per_tile_budget_is_deterministic_and_enforced(self):
@@ -216,6 +219,26 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         )
         self.assertNotIn("_fire_event", doomed)
 
+    def test_canopy_and_deadwood_decay_are_exported(self):
+        height, slope, biome = sample_fields(0, 0, 288, 288, 72, 72)
+        manifest = scatter(
+            height, slope, biome, 128, 128, 0, 0, 288, 288,
+            tree_density=0.8, rock_density=0.0, vegetation_density=0.0,
+            debris_density=1.0, riverbank_density=0.0, ice_density=0.0,
+            collision_enabled=False, ecology_years=100,
+            seed_dispersal_enabled=False, fire_return_interval_years=0,
+        )
+        trees = [item for item in manifest["instances"] if item["category"] == "tree"]
+        debris = [item for item in manifest["instances"] if item["category"] == "debris"]
+        self.assertTrue(trees)
+        self.assertTrue(debris)
+        for item in trees:
+            self.assertGreaterEqual(item["ecology"]["canopy_cover"], 0.0)
+            self.assertLessEqual(item["ecology"]["canopy_cover"], 1.0)
+        for item in debris:
+            self.assertGreaterEqual(item["ecology"]["decay"], 0.0)
+            self.assertLessEqual(item["ecology"]["decay"], 1.0)
+
     def test_ecology_emits_climate_and_disturbance_metadata(self):
         height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
         manifest = scatter(height, slope, biome, 32, 32, 0, 0, 192, 192)
@@ -228,7 +251,7 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         manifest = scatter(height, slope, biome, 32, 32, 0, 0, 192, 192)
         for item in manifest["instances"]:
             self.assertIn(item["asset_key"], ASSET_CATALOG)
-            self.assertIn(item["category"], ("tree", "rock", "vegetation"))
+            self.assertIn(item["category"], ("tree", "rock", "vegetation", "debris", "riverbank", "ice"))
             self.assertEqual(len(item["position"]), 3)
             self.assertEqual(len(item["normal"]), 3)
             self.assertAlmostEqual(sum(value * value for value in item["normal"]), 1.0, places=5)
@@ -305,6 +328,27 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         disabled = scatter(height, slope, biome, 32, 32, 0, 0, 192, 192, ecology_enabled=False)
         self.assertTrue(enabled["generation"]["ecology"]["enabled"])
         self.assertFalse(disabled["generation"]["ecology"]["enabled"])
+
+    def test_studio_contract_and_additive_manifest_context(self):
+        height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
+        manifest = scatter(height, slope, biome, 32, 32, 0, 0, 192, 192)
+        self.assertEqual(manifest["format_version"], 2)
+        self.assertEqual(
+            set(manifest["generation"]["counts"]),
+            {"tree", "rock", "vegetation", "debris", "riverbank", "ice"},
+        )
+        self.assertEqual(
+            set(manifest["generation"]["ecosystem_groups"]),
+            {"forest", "riparian", "natural_debris", "geology", "cryosphere"},
+        )
+        for item in manifest["instances"]:
+            context = item["environmental_context"]
+            self.assertTrue(0.0 <= context["water_proximity"] <= 1.0)
+            self.assertTrue(0.0 <= context["snow_cover"] <= 1.0)
+            self.assertTrue(0.0 <= context["glacier_ice"] <= 1.0)
+            self.assertTrue(0.0 <= context["vegetation_coverage"] <= 1.0)
+            self.assertTrue(0.0 <= context["biome_transition"] <= 1.0)
+            self.assertTrue(context["biome_blend"])
 
     def test_custom_lod_thresholds_are_exported_and_validated(self):
         height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
@@ -447,8 +491,19 @@ class EnvironmentalGenerationTests(unittest.TestCase):
             self.assertGreater(asset["collision_radius_studs"], 0)
             if asset["category"] == "tree":
                 self.assertGreater(asset["maturity_years"], 0)
-            if asset["category"] == "vegetation":
+            if asset["category"] in ("vegetation", "riverbank"):
                 self.assertGreaterEqual(asset["shade_tolerance"], 0)
+            if asset["category"] == "debris":
+                self.assertGreater(asset["decay_years"], 0)
+
+    def test_studio_starter_asset_catalog_matches_python_catalog(self):
+        plugin_path = Path(__file__).resolve().parents[1] / "roblox-studio-plugin" / "RBLXTerrainStudio.plugin.lua"
+        source = plugin_path.read_text(encoding="utf-8")
+        marker = "local STARTER_ASSET_PRESETS = {"
+        self.assertIn(marker, source)
+        preset_section = source.split(marker, 1)[1].split("\n}", 1)[0]
+        studio_keys = set(re.findall(r"^\s+([a-z0-9_]+)\s*=\s*\{kind=", preset_section, re.MULTILINE))
+        self.assertEqual(studio_keys, set(ASSET_CATALOG))
 
     def test_environment_collection_filters_actual_scatter_asset_keys(self):
         height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
@@ -487,10 +542,213 @@ class EnvironmentalGenerationTests(unittest.TestCase):
             height, slope, biome, 64.0, 64.0, 0.0, 0.0,
             208.0, 208.0,
             tree_density=0.0, rock_density=0.0, vegetation_density=0.0,
+            debris_density=0.0, riverbank_density=0.0, ice_density=0.0,
             ecology_enabled=False,
         )
         self.assertEqual(manifest["format_version"], 2)
         self.assertEqual(manifest["instances"], [])
+
+    def test_ecosystem_catalog_contains_species_riparian_debris_and_ice_assets(self):
+        catalog = asset_catalog_manifest()
+        keys = {entry["asset_key"] for entry in catalog["assets"]}
+        self.assertTrue({
+            "tree_cedar", "tree_birch", "tree_maple",
+            "rock_granite", "rock_limestone", "rock_mossy", "rock_columnar_basalt",
+            "vegetation_moss", "vegetation_wildflowers", "vegetation_bamboo",
+            "vegetation_forest_floor", "riverbank_reeds", "riverbank_cattails",
+            "riverbank_sedge", "riverbank_willow_shrub",
+            "debris_fallen_log", "debris_stump", "debris_branch_pile", "debris_driftwood",
+            "ice_boulder", "ice_spire", "ice_scree",
+        }.issubset(keys))
+        self.assertEqual(ASSET_CATALOG["riverbank_reeds"]["category"], "riverbank")
+        self.assertEqual(ASSET_CATALOG["debris_fallen_log"]["category"], "debris")
+        self.assertEqual(ASSET_CATALOG["ice_spire"]["category"], "ice")
+
+    def test_rock_species_follow_surface_geology_id(self):
+        height, slope, biome = sample_fields(0, 0, 320, 320, 80, 80)
+        sedimentary = [[0 for _ in range(80)] for _ in range(80)]
+        igneous = [[1 for _ in range(80)] for _ in range(80)]
+        settings = dict(
+            tree_density=0.0, rock_density=1.0, vegetation_density=0.0,
+            debris_density=0.0, riverbank_density=0.0, ice_density=0.0,
+            tree_spacing_studs=16.0, rock_spacing_studs=8.0,
+            vegetation_spacing_studs=16.0, debris_spacing_studs=16.0,
+            riverbank_spacing_studs=16.0, ice_spacing_studs=16.0,
+            collision_enabled=False, ecology_enabled=False,
+        )
+        sedimentary_manifest = scatter(
+            height, slope, biome, 128, 128, 0, 0, 320, 320,
+            geology_id_grid=sedimentary, **settings
+        )
+        igneous_manifest = scatter(
+            height, slope, biome, 128, 128, 0, 0, 320, 320,
+            geology_id_grid=igneous, **settings
+        )
+        sedimentary_keys = {
+            item["asset_key"] for item in sedimentary_manifest["instances"]
+        }
+        igneous_keys = {
+            item["asset_key"] for item in igneous_manifest["instances"]
+        }
+        self.assertTrue(sedimentary_keys)
+        self.assertTrue(igneous_keys)
+        self.assertTrue({"rock_sandstone", "rock_limestone"} & sedimentary_keys)
+        self.assertTrue({"rock_basalt", "rock_columnar_basalt"} & igneous_keys)
+        self.assertNotEqual(sedimentary_keys, igneous_keys)
+
+    def test_sampled_moisture_is_exported_and_drives_ecology(self):
+        height, slope, biome = sample_fields(0, 0, 288, 288, 72, 72)
+        moisture = [[0.95 for _ in range(72)] for _ in range(72)]
+        water_proximity = [[0.10 for _ in range(72)] for _ in range(72)]
+        manifest = scatter(
+            height, slope, biome, 128, 128, 0, 0, 288, 288,
+            tree_density=0.0, rock_density=0.8, vegetation_density=0.0,
+            debris_density=0.0, riverbank_density=0.0, ice_density=0.0,
+            tree_spacing_studs=16.0, rock_spacing_studs=16.0,
+            vegetation_spacing_studs=16.0, debris_spacing_studs=16.0,
+            riverbank_spacing_studs=16.0, ice_spacing_studs=16.0,
+            moisture_grid=moisture, water_proximity_grid=water_proximity,
+            collision_enabled=False, ecology_enabled=True,
+            fire_return_interval_years=0,
+        )
+        self.assertTrue(manifest["instances"])
+        for item in manifest["instances"]:
+            self.assertEqual(item["environmental_context"]["moisture"], 0.95)
+            self.assertGreater(item["ecology"]["water_availability"], 0.80)
+            self.assertLessEqual(item["ecology"]["water_availability"], 1.0)
+
+        dry_moisture = [[0.10 for _ in range(72)] for _ in range(72)]
+        dry_manifest = scatter(
+            height, slope, biome, 128, 128, 0, 0, 288, 288,
+            tree_density=0.0, rock_density=0.8, vegetation_density=0.0,
+            debris_density=0.0, riverbank_density=0.0, ice_density=0.0,
+            tree_spacing_studs=16.0, rock_spacing_studs=16.0,
+            vegetation_spacing_studs=16.0, debris_spacing_studs=16.0,
+            riverbank_spacing_studs=16.0, ice_spacing_studs=16.0,
+            moisture_grid=dry_moisture, water_proximity_grid=water_proximity,
+            collision_enabled=False, ecology_enabled=True,
+            fire_return_interval_years=0,
+        )
+        self.assertTrue(dry_manifest["instances"])
+        self.assertTrue(all(
+            item["ecology"]["water_availability"] < manifest["instances"][index]["ecology"]["water_availability"]
+            for index, item in enumerate(dry_manifest["instances"])
+        ))
+
+    def test_riparian_placement_is_driven_by_water_proximity(self):
+        height = [[0.62 for _ in range(56)] for _ in range(56)]
+        slope = [[0.08 for _ in range(56)] for _ in range(56)]
+        biome = [[2 for _ in range(56)] for _ in range(56)]
+        dry = [[0.0 for _ in range(56)] for _ in range(56)]
+        wet = [[1.0 for _ in range(56)] for _ in range(56)]
+        settings = dict(
+            tree_density=0.0, rock_density=0.0, vegetation_density=0.0,
+            debris_density=0.0, riverbank_density=1.0, ice_density=0.0,
+            tree_spacing_studs=16.0, rock_spacing_studs=16.0,
+            vegetation_spacing_studs=16.0, debris_spacing_studs=16.0,
+            riverbank_spacing_studs=8.0, ice_spacing_studs=16.0,
+            collision_enabled=False, ecology_enabled=True,
+            fire_return_interval_years=0,
+        )
+        dry_manifest = scatter(
+            height, slope, biome, 64, 64, 0, 0, 224, 224,
+            water_proximity_grid=dry,
+            **settings
+        )
+        wet_manifest = scatter(
+            height, slope, biome, 64, 64, 0, 0, 224, 224,
+            water_proximity_grid=wet,
+            **settings
+        )
+        self.assertEqual(dry_manifest["generation"]["counts"]["riverbank"], 0)
+        self.assertGreater(wet_manifest["generation"]["counts"]["riverbank"], 0)
+        self.assertTrue(all(
+            item["environmental_context"]["water_proximity"] == 1.0
+            for item in wet_manifest["instances"]
+        ))
+
+    def test_ice_formation_placement_requires_snow_or_glacier_fields(self):
+        height = [[0.64 for _ in range(56)] for _ in range(56)]
+        slope = [[0.12 for _ in range(56)] for _ in range(56)]
+        biome = [[6 for _ in range(56)] for _ in range(56)]
+        absent = [[0.0 for _ in range(56)] for _ in range(56)]
+        present = [[1.0 for _ in range(56)] for _ in range(56)]
+        settings = dict(
+            tree_density=0.0, rock_density=0.0, vegetation_density=0.0,
+            debris_density=0.0, riverbank_density=0.0, ice_density=1.0,
+            tree_spacing_studs=16.0, rock_spacing_studs=16.0,
+            vegetation_spacing_studs=16.0, debris_spacing_studs=16.0,
+            riverbank_spacing_studs=16.0, ice_spacing_studs=8.0,
+            collision_enabled=False, ecology_enabled=False,
+        )
+        no_ice = scatter(
+            height, slope, biome, 64, 64, 0, 0, 224, 224,
+            snow_cover_grid=absent, glacier_ice_grid=absent,
+            **settings
+        )
+        ice = scatter(
+            height, slope, biome, 64, 64, 0, 0, 224, 224,
+            snow_cover_grid=present, glacier_ice_grid=present,
+            **settings
+        )
+        self.assertEqual(no_ice["generation"]["counts"]["ice"], 0)
+        self.assertGreater(ice["generation"]["counts"]["ice"], 0)
+        self.assertTrue(all(
+            item["environmental_context"]["snow_cover"] == 1.0
+            for item in ice["instances"]
+        ))
+
+    def test_rocks_debris_and_ice_survive_enabled_ecology(self):
+        height, slope, biome = sample_fields(0, 0, 224, 224, 56, 56)
+        biome = [[6 for _ in row] for row in biome]
+        cryosphere = [[1.0 for _ in row] for row in height]
+        manifest = scatter(
+            height, slope, biome, 64, 64, 0, 0, 224, 224,
+            tree_density=0.6, rock_density=0.7, vegetation_density=0.0,
+            debris_density=1.0, riverbank_density=0.0, ice_density=1.0,
+            tree_spacing_studs=24.0, rock_spacing_studs=16.0,
+            vegetation_spacing_studs=16.0, debris_spacing_studs=16.0,
+            riverbank_spacing_studs=16.0, ice_spacing_studs=16.0,
+            snow_cover_grid=cryosphere, glacier_ice_grid=cryosphere,
+            collision_enabled=False, ecology_enabled=True,
+            ecology_years=80, fire_return_interval_years=0,
+            seed_dispersal_enabled=False,
+        )
+        categories = {item["category"] for item in manifest["instances"]}
+        self.assertTrue({"tree", "rock", "debris", "ice"}.issubset(categories))
+        for item in manifest["instances"]:
+            if item["category"] in ("rock", "debris", "ice"):
+                self.assertIn("ecology", item)
+                self.assertEqual(item["ecology"]["growth"], 1.0)
+            if item["category"] == "debris":
+                self.assertIn("decay", item["ecology"])
+                self.assertGreaterEqual(item["ecology"]["decay"], 0.0)
+                self.assertLessEqual(item["ecology"]["decay"], 1.0)
+        for category in ("rock", "debris", "ice"):
+            self.assertGreater(manifest["generation"]["counts"][category], 0)
+
+    def test_biome_transitions_blend_species_and_export_field_context(self):
+        height, slope, biome = sample_fields(0, 0, 224, 224, 56, 56)
+        for row in range(28):
+            biome[row] = [1] * 56
+        manifest = scatter(
+            height, slope, biome, 64, 64, 0, 0, 224, 224,
+            collision_enabled=False, ecology_enabled=False,
+        )
+        self.assertTrue(manifest["instances"])
+        transitioned = [
+            item for item in manifest["instances"]
+            if item["environmental_context"]["biome_transition"] > 0.0
+        ]
+        self.assertTrue(transitioned)
+        self.assertTrue(all(
+            len(item["environmental_context"]["biome_blend"]) > 1
+            for item in transitioned
+        ))
+        self.assertTrue(all(
+            0.0 <= item["environmental_context"]["vegetation_coverage"] <= 1.0
+            for item in manifest["instances"]
+        ))
 
     def test_invalid_environment_grids_and_scatter_controls_are_rejected(self):
         height = [[0.5, 0.5], [0.5, 0.5]]
@@ -498,6 +756,12 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         biome = [[2, 2], [2, 2]]
         with self.assertRaisesRegex(ValueError, "must match"):
             build_environment_manifest(height, slope, [[2]], 8, 8, 0, 0, 100, sample_width_studs=144, sample_depth_studs=144)
+        with self.assertRaisesRegex(ValueError, "water proximity grid must match"):
+            build_environment_manifest(
+                height, slope, biome, 8, 8, 0, 0, 100,
+                sample_width_studs=144, sample_depth_studs=144,
+                water_proximity_grid=[[0.0]],
+            )
         with self.assertRaisesRegex(ValueError, "density must be 0-1"):
             build_environment_manifest(
                 height, slope, biome, 8, 8, 0, 0, 100,

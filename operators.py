@@ -560,9 +560,15 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     tree_density: FloatProperty(name="Tree Density", default=0.12, min=0.0, max=0.45)
     rock_density: FloatProperty(name="Rock Density", default=0.055, min=0.0, max=0.45)
     vegetation_density: FloatProperty(name="Ground Vegetation Density", default=0.012, min=0.0, max=0.25)
+    environment_debris_density: FloatProperty(name="Natural Debris Density", default=0.022, min=0.0, max=0.20)
+    environment_riverbank_density: FloatProperty(name="Riverbank Vegetation Density", default=0.032, min=0.0, max=0.30)
+    environment_ice_density: FloatProperty(name="Snow & Ice Formation Density", default=0.012, min=0.0, max=0.20)
     tree_spacing_studs: FloatProperty(name="Tree Scatter Spacing", default=88.0, min=16.0, max=512.0)
     rock_spacing_studs: FloatProperty(name="Rock Scatter Spacing", default=64.0, min=16.0, max=512.0)
     vegetation_spacing_studs: FloatProperty(name="Vegetation Scatter Spacing", default=28.0, min=8.0, max=256.0)
+    environment_debris_spacing_studs: FloatProperty(name="Debris Scatter Spacing", default=52.0, min=8.0, max=256.0)
+    environment_riverbank_spacing_studs: FloatProperty(name="Riverbank Scatter Spacing", default=24.0, min=8.0, max=256.0)
+    environment_ice_spacing_studs: FloatProperty(name="Ice Formation Scatter Spacing", default=56.0, min=8.0, max=256.0)
     environment_min_scale: FloatProperty(name="Minimum Instance Scale", default=0.78, min=0.25, max=2.5)
     environment_max_scale: FloatProperty(name="Maximum Instance Scale", default=1.28, min=0.25, max=2.5)
     environment_max_instances_per_tile: IntProperty(name="Maximum Instances per Tile", default=12000, min=1, max=50000)
@@ -3334,9 +3340,15 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     tree_density=s.tree_density,
                     rock_density=s.rock_density,
                     vegetation_density=s.vegetation_density,
+                    environment_debris_density=s.environment_debris_density,
+                    environment_riverbank_density=s.environment_riverbank_density,
+                    environment_ice_density=s.environment_ice_density,
                     tree_spacing_studs=s.tree_spacing_studs,
                     rock_spacing_studs=s.rock_spacing_studs,
                     vegetation_spacing_studs=s.vegetation_spacing_studs,
+                    environment_debris_spacing_studs=s.environment_debris_spacing_studs,
+                    environment_riverbank_spacing_studs=s.environment_riverbank_spacing_studs,
+                    environment_ice_spacing_studs=s.environment_ice_spacing_studs,
                     environment_min_scale=s.environment_min_scale,
                     environment_max_scale=s.environment_max_scale,
                     environment_max_instances_per_tile=s.environment_max_instances_per_tile,

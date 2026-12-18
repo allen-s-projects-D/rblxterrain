@@ -21,8 +21,8 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - Biome-driven surface materials and per-biome topsoil, subsoil, fractured-rock and bedrock strata.
 - Continuous two-material surface composition driven by elevation/snowline, physical slope and aspect, curvature, moisture/water influence, geological profile, soil retention, erosion exposure, vegetation coverage and season. Mesh surfaces use linear-color and PBR blends; native Terrain uses world-coordinate-stable dithering between exact Roblox palette keys.
 - Deterministic connected cave networks with chambers and cliff-shelf overhang descriptors; the Studio companion writes them as 3D voxel occupancy.
-- Biome- and slope-aware environmental scatter with yaw-aware collision-footprint exclusion, age cohorts, nutrient/moisture stress, bounded fire spread, multi-generation seed dispersal and tile-stable interaction halos.
-- Roblox-native vegetation LOD settings and a Studio companion generator for 17 replaceable parametric reference Models; custom developer assets can replace them without changing placement manifests.
+- World-anchored ecosystem scatter across tree species, ground flora, geology formations, riparian plants, natural debris and cryosphere features. Placement blends biome transitions and uses moisture, water-proximity, vegetation-cover, snow and glacier-ice fields; age cohorts, canopy competition, shade, fire and seed dispersal remain deterministic across tile halos.
+- Roblox-native environment LOD settings and a Studio companion generator for 39 replaceable parametric reference Models across six ecosystem families; authored developer assets can replace them without changing placement manifests.
 - NumPy-accelerated rectangular heightfield generation when NumPy is available; a pure-Python fallback is retained for portability.
 
 ### Reference-driven terrain and geological analysis
