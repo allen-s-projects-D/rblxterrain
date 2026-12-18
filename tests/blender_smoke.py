@@ -416,7 +416,6 @@ try:
 
     # An over-budget preflight refuses generation without replacing the current mesh.
 
-    # An over-budget preflight refuses generation without replacing the current mesh.
     settings.resolution = 1025
     settings.resolution_mode = "MANUAL"
     settings.generation_memory_limit_mb = 256
@@ -601,6 +600,9 @@ try:
     region_mesh = obj.data
     region.rblx_world_region.erosion_strength = 0.5
     region.rblx_world_region.snow_coverage_bias = 0.25
+    bpy.ops.object.select_all(action="DESELECT")
+    region.select_set(True)
+    bpy.context.view_layer.objects.active = region
     result = bpy.ops.rblx_terrain.update_world_region_local()
     assert "FINISHED" in result, result
     assert obj.data is region_mesh

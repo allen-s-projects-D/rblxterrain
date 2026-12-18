@@ -81,15 +81,11 @@ Select a region and choose the update mode after changing its boundary or proper
 
 **Update Region Locally (Fast)** skips the global procedural stack. It uses the stored world-base heightfield, reapplies enabled regional overlays in priority order and updates only the selected region's previous/current bounds plus transition. Use it for rapid local iteration when unrelated global layers do not need to be recalculated. It is not a substitute for a full-stack rebuild after changing a global layer.
 
-Both operations:
-- Reuses the terrain's stored RBLX_WorldBaseElevation.
-- Reapplies all enabled regions in priority order so overlapping regions remain correct.
-- Rewrites terrain vertex elevations only inside the union of that region's previous and current bounds, including the transition feather.
-- Preserves the difference between the current surface and its previous regional base as a sculpt offset.
-- Refreshes slope, biome, climate and generated material fields so the edited region and its overlap transitions remain consistent.
-- Preserves manually painted material colors where they differ from the previous automatic material colors.
+Both update modes preserve stored sculpt offsets and manually painted material colors when those differ from the previous automatic paint. They also refresh the affected region's slope, climate, biome and generated material fields.
 
-The fast local operation does not regenerate the original procedural heightfield or global erosion. Regional overlays, regional erosion, climate, snow and biome/material fields are recomputed from stored authoring data. Mesh elevation vertices outside the changed region window remain untouched; regional attribute and paint calculations can still read the full regular-grid field to preserve overlap and transition consistency.
+The standard **Update Selected Region** operation reevaluates the ordered procedural layer stack when one is present, including downstream erosion and biome stages. It may therefore recalculate terrain beyond the selected region; use it when a global layer or downstream world stage has changed.
+
+The **Update Region Locally (Fast)** operation deliberately skips the original procedural stack and global erosion. It starts from the stored RBLX_WorldBaseElevation, reapplies enabled regions in priority order, and rewrites mesh elevation vertices only within the union of the selected region's previous/current bounds and feathered transition. Regional climate, snow, biome, attributes and material calculations can still read the full regular-grid field to preserve overlap consistency, but unrelated mesh elevations remain unchanged.
 
 Use **Delete Selected Region** to remove a region. The previous region bounds are restored from the stored world base and all remaining regions are reapplied. Existing sculpt offsets are preserved.
 
