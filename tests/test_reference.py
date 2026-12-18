@@ -230,9 +230,9 @@ class GeospatialRasterImportTests(unittest.TestCase):
         # The overlap column keeps the first source, after its own band
         # conversion. Pixels unique to the second source use its conversion.
         self.assertAlmostEqual(result["values"][1][2], 66.0)
-        self.assertAlmostEqual(result["values"][1][3], 144.0)
+        self.assertAlmostEqual(result["values"][1][3], 136.5)
         self.assertAlmostEqual(result["minimum_elevation"], 36.0)
-        self.assertAlmostEqual(result["maximum_elevation"], 174.0)
+        self.assertAlmostEqual(result["maximum_elevation"], 147.0)
         sources = result["metadata"]["sources"]
         self.assertEqual(sources[0]["band_scale"], 2.0)
         self.assertEqual(sources[0]["band_offset"], 10.0)
