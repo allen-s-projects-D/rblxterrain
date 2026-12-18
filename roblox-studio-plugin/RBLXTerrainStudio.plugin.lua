@@ -1988,69 +1988,169 @@ end
 
 
 local CLIENT_ENVIRONMENT_LOD_CONTROLLER_SOURCE = [==[
+local AssetService = game:GetService("AssetService")
 local CollectionService = game:GetService("CollectionService")
 local TAG = "RBLXTerrainEnvironmentLODGroup"
 local states = {}
-local function collectParts(group)
-    local parts = {}
-    if group:IsA("BasePart") then table.insert(parts, group) end
-    for _, descendant in ipairs(group:GetDescendants()) do
-        if descendant:IsA("BasePart") then table.insert(parts, descendant) end
+
+local function setGroupPhysics(group, enabled)
+    if not group then return end
+    if group:IsA("BasePart") then
+        group.CanCollide = enabled
+        group.CanTouch = enabled
     end
-    return parts
-end
-local function setTier(state, tier)
-    for index, parts in ipairs(state.parts) do
-        local visible = (index - 1) == tier
-        for _, part in ipairs(parts) do
-            if part and part.Parent then part.LocalTransparencyModifier = visible and 0 or 1 end
+    for _, descendant in ipairs(group:GetDescendants()) do
+        if descendant:IsA("BasePart") then
+            descendant.CanCollide = enabled
+            descendant.CanTouch = enabled
         end
     end
-    state.tier = tier
 end
+
+local function loadedGroup(model)
+    local group = model:FindFirstChild("RBLXTerrainLOD0")
+    if group then return group, 0 end
+    for tier = 1, 2 do
+        group = model:FindFirstChild("RBLXTerrainLOD" .. tostring(tier))
+        if group then return group, tier end
+    end
+    return nil, nil
+end
+
+local function loadTier(state, tier, requestId)
+    local assetId = state.assetIds[tier]
+    if not assetId or assetId <= 0 then
+        warn("RBLX Terrain custom LOD has no published asset for tier " .. tostring(tier))
+        state.loading = false
+        return
+    end
+    local ok, assetModel = pcall(function()
+        return AssetService:LoadAssetAsync(assetId)
+    end)
+    if not ok then
+        warn("RBLX Terrain could not load environment LOD asset " .. tostring(assetId) ..
+            ". The active tier is retained. Check asset ownership and the LoadUnownedAsset capability. " ..
+            tostring(assetModel))
+        state.loading = false
+        return
+    end
+    if state.cancelled or requestId ~= state.requestId or not state.model.Parent then
+        if assetModel then assetModel:Destroy() end
+        state.loading = false
+        return
+    end
+    if not assetModel or not assetModel:IsA("Model") then
+        if assetModel then assetModel:Destroy() end
+        warn("RBLX Terrain LOD asset " .. tostring(assetId) .. " did not load as a Model")
+        state.loading = false
+        return
+    end
+    local children = assetModel:GetChildren()
+    if #children ~= 1 or (not children[1]:IsA("Model") and not children[1]:IsA("BasePart")) then
+        assetModel:Destroy()
+        warn("RBLX Terrain LOD asset " .. tostring(assetId) .. " must contain exactly one Model or BasePart")
+        state.loading = false
+        return
+    end
+    local nextGroup = children[1]
+    local transformOk, transformError = pcall(function()
+        assetModel:ScaleTo(state.scale)
+        assetModel:PivotTo(state.model:GetPivot())
+    end)
+    if not transformOk then
+        assetModel:Destroy()
+        warn("RBLX Terrain could not position environment LOD tier " .. tostring(tier) .. ": " .. tostring(transformError))
+        state.loading = false
+        return
+    end
+    nextGroup.Name = "RBLXTerrainLOD" .. tostring(tier)
+    setGroupPhysics(nextGroup, tier == 0)
+    nextGroup.Parent = state.model
+    assetModel:Destroy()
+    if state.cancelled or requestId ~= state.requestId or not state.model.Parent then
+        nextGroup:Destroy()
+        state.loading = false
+        return
+    end
+    local oldGroup = state.group
+    state.group = nextGroup
+    state.tier = tier
+    if oldGroup and oldGroup.Parent then oldGroup:Destroy() end
+    state.loading = false
+end
+
+local function requestTier(state, tier)
+    if tier == state.tier then return end
+    state.desiredTier = tier
+    if state.loading then return end
+    state.loading = true
+    state.requestId += 1
+    local requestId = state.requestId
+    task.spawn(function()
+        loadTier(state, tier, requestId)
+        if state.cancelled then return end
+        if not state.loading and state.desiredTier ~= state.tier then
+            requestTier(state, state.desiredTier)
+        end
+    end)
+end
+
 local function attach(model)
     if states[model] or not model:IsA("Model") then return end
-    local groups = {
-        model:FindFirstChild("RBLXTerrainLOD0"),
-        model:FindFirstChild("RBLXTerrainLOD1"),
-        model:FindFirstChild("RBLXTerrainLOD2"),
+    local group, tier = loadedGroup(model)
+    if not group then return end
+    local assetIds = {
+        [0] = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODAsset0")),
+        [1] = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODAsset1")),
+        [2] = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODAsset2")),
     }
-    if not groups[1] or not groups[2] or not groups[3] then return end
-    local parts = {collectParts(groups[1]), collectParts(groups[2]), collectParts(groups[3])}
-    if #parts[1] == 0 or #parts[2] == 0 or #parts[3] == 0 then return end
-    local boundsCFrame, boundsSize = model:GetBoundingBox()
+    if not assetIds[0] or not assetIds[1] or not assetIds[2] then
+        warn(model:GetFullName() .. " is missing a published environment LOD asset ID. Keeping its authored LOD0 group.")
+        return
+    end
+    local offset = model:GetAttribute("RBLXTerrainEnvironmentLODCenterOffset")
+    if typeof(offset) ~= "Vector3" then offset = Vector3.zero end
     states[model] = {
-        parts = parts, center = boundsCFrame.Position, radius = boundsSize.Magnitude * 0.5,
+        model = model,
+        group = group,
+        tier = tier,
+        desiredTier = tier,
+        assetIds = assetIds,
+        center = model:GetPivot().Position + offset,
+        radius = math.max(0, tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODBoundsRadius")) or 0),
+        scale = math.max(0.01, tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODScale")) or 1),
         medium = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODMedium")) or 320,
         low = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODLow")) or 900,
         hysteresis = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODHysteresis")) or 40,
-        tier = -1,
+        loading = false,
+        requestId = 0,
+        cancelled = false,
     }
-    setTier(states[model], 0)
+    setGroupPhysics(group, tier == 0)
 end
+
 local function detach(model)
     local state = states[model]
     if not state then return end
-    for _, groupParts in ipairs(state.parts) do
-        for _, part in ipairs(groupParts) do
-            if part and part.Parent then part.LocalTransparencyModifier = 0 end
-        end
-    end
+    state.cancelled = true
+    state.requestId += 1
     states[model] = nil
 end
+
 for _, model in ipairs(CollectionService:GetTagged(TAG)) do task.spawn(attach, model) end
 CollectionService:GetInstanceAddedSignal(TAG):Connect(function(model) task.spawn(attach, model) end)
 CollectionService:GetInstanceRemovedSignal(TAG):Connect(detach)
+
 while true do
     local camera = workspace.CurrentCamera
     if camera then
         local position = camera.CFrame.Position
         for model, state in pairs(states) do
             if not model.Parent then
-                states[model] = nil
+                detach(model)
             else
                 local distance = math.max(0, (position - state.center).Magnitude - state.radius)
-                local tier = state.tier
+                local tier = state.desiredTier
                 if tier == 0 then
                     if distance > state.low + state.hysteresis then tier = 2
                     elseif distance > state.medium + state.hysteresis then tier = 1 end
@@ -2061,14 +2161,17 @@ while true do
                     if distance < state.medium - state.hysteresis then tier = 0
                     elseif distance < state.low - state.hysteresis then tier = 1 end
                 end
-                if tier ~= state.tier then setTier(state, tier) end
+                if tier ~= state.desiredTier then
+                    requestTier(state, tier)
+                elseif not state.loading and tier ~= state.tier then
+                    requestTier(state, tier)
+                end
             end
         end
     end
     task.wait(0.2)
 end
 ]==]
-
 
 local SERVER_LIVE_ECOLOGY_SOURCE = [==[
 local CollectionService = game:GetService("CollectionService")
