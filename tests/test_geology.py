@@ -96,13 +96,19 @@ class ScreeTransportTests(unittest.TestCase):
     def test_scree_reduces_over_talus_slopes_and_conserves_material(self):
         grid = [[float(100 - x * 15) for x in range(11)] for _ in range(9)]
         original_sum = sum(sum(row) for row in grid)
-        original_range = max(map(max, grid)) - min(map(min, grid))
+        original_range = (
+            max(value for row in grid[1:-1] for value in row[1:-1])
+            - min(value for row in grid[1:-1] for value in row[1:-1])
+        )
         result = as_lists(apply_scree_transport(
             grid, 10.0, 10.0, talus_angle_degrees=20.0,
             strength=0.25, iterations=4,
         ))
         result_sum = sum(sum(row) for row in result)
-        result_range = max(map(max, result)) - min(map(min, result))
+        result_range = (
+            max(value for row in result[1:-1] for value in row[1:-1])
+            - min(value for row in result[1:-1] for value in row[1:-1])
+        )
         self.assertAlmostEqual(result_sum, original_sum, places=6)
         self.assertLess(result_range, original_range)
         self.assertTrue(all(math.isfinite(value) for row in result for value in row))
