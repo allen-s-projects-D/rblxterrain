@@ -203,6 +203,34 @@ class MeshExportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mode"):
             blend_pbr_rgba8_layers(base_gray, overlay_gray, 1, 1, mode="BAD")
 
+    def test_udim_uv_integer_boundaries_follow_face_interior_tile(self):
+        from rblxterrain.mesh_export import map_udim_uv_to_atlas
+        right_tile = {"columns": 2, "rows": 1, "tiles": [1002]}
+        right_face = ((1.0, 0.1), (1.2, 0.1), (1.2, 0.3), (1.0, 0.3))
+        mapped = map_udim_uv_to_atlas(
+            (1.0, 0.1), right_tile,
+            face_center=(1.1, 0.2), face_uvs=right_face,
+        )
+        self.assertEqual(mapped, (0.5, 0.1))
+
+        left_tile = {"columns": 1, "rows": 1, "tiles": [1001]}
+        left_face = ((0.8, 0.1), (1.0, 0.1), (1.0, 0.3), (0.8, 0.3))
+        mapped = map_udim_uv_to_atlas(
+            (1.0, 0.1), left_tile,
+            face_center=(0.9, 0.2), face_uvs=left_face,
+        )
+        self.assertEqual(mapped, (1.0, 0.1))
+
+    def test_udim_uv_rejects_missing_tile_covered_by_face(self):
+        from rblxterrain.mesh_export import map_udim_uv_to_atlas
+        layout = {"columns": 3, "rows": 1, "tiles": [1001, 1003]}
+        face = ((0.2, 0.1), (2.2, 0.1), (2.2, 0.3), (0.2, 0.3))
+        with self.assertRaisesRegex(ValueError, "spans missing tile 1002"):
+            map_udim_uv_to_atlas(
+                (0.2, 0.1), layout,
+                face_center=(1.2, 0.2), face_uvs=face,
+            )
+
     def test_udim_atlas_packs_tiles_in_udim_row_order(self):
         from rblxterrain.mesh_export import pack_udim_tiles_rgba8
         red = bytes((255, 0, 0, 255))
