@@ -19,24 +19,40 @@ def main():
         if "--" not in sys.argv:
             raise RuntimeError("Worker arguments must follow Blender's -- separator")
         arguments = sys.argv[sys.argv.index("--") + 1:]
-        if len(arguments) != 2:
-            raise RuntimeError("Worker expects a configuration JSON and result file path")
-        config_path, result_path = arguments
-
+        if len(arguments) not in (2, 3):
+            raise RuntimeError(
+                "Worker expects config/result paths for heightfields or config/input/result paths for grid operations"
+            )
         package_parent = Path(__file__).resolve().parents[1]
         sys.path.insert(0, str(package_parent))
-        from rblxterrain import TerrainConfig
-        from rblxterrain.engine import generate_heightfield_steps
 
-        with open(config_path, "r", encoding="utf-8") as stream:
-            config_values = json.load(stream)
-        config = TerrainConfig(**config_values)
-        steps = generate_heightfield_steps(config)
-        _emit({
-            "kind": "progress",
-            "progress": 0.0,
-            "message": "Starting isolated base heightfield generation",
-        })
+        if len(arguments) == 2:
+            config_path, result_path = arguments
+            from rblxterrain import TerrainConfig
+            from rblxterrain.engine import generate_heightfield_steps
+            with open(config_path, "r", encoding="utf-8") as stream:
+                config_values = json.load(stream)
+            steps = generate_heightfield_steps(TerrainConfig(**config_values))
+            _emit({
+                "kind": "progress", "stage": "base", "progress": 0.0,
+                "message": "Starting isolated base heightfield generation",
+            })
+        else:
+            config_path, input_path, result_path = arguments
+            from rblxterrain.workers import _run_grid_task_steps
+            with open(config_path, "r", encoding="utf-8") as stream:
+                task_config = json.load(stream)
+            with open(input_path, "rb") as stream:
+                grid = pickle.load(stream)
+            task = task_config.get("task")
+            steps = _run_grid_task_steps(
+                task, grid, task_config.get("parameters", {})
+            )
+            _emit({
+                "kind": "progress", "stage": str(task), "progress": 0.0,
+                "message": "Starting isolated %s terrain stage" % task,
+            })
+
         while True:
             try:
                 update = next(steps)
@@ -47,8 +63,9 @@ def main():
                 return
             _emit({
                 "kind": "progress",
+                "stage": str(update.get("stage", "base")),
                 "progress": float(update.get("progress", 0.0)),
-                "message": str(update.get("message", "Generating base terrain")),
+                "message": str(update.get("message", "Generating terrain")),
             })
     except BaseException:
         try:
