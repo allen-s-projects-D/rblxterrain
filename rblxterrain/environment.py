@@ -640,14 +640,14 @@ def _propagate_fire_events(candidates):
 
 
 def _ecological_survivor_ids(
-    candidates, collision_enabled, collision_margin,
+    candidates, collision_enabled, collision_margin, defer_collision_to_studio=False,
     ecology_years, seasonal_climate_variability, fire_return_interval_years,
 ):
     """Return the IDs that survive collision exclusion and the ecology snapshot."""
     # _ecological_snapshot replaces top-level fields and adds temporary flags.
     # Shallow copies isolate those changes without copying each position/normal list.
     preview = [dict(item) for item in candidates]
-    if collision_enabled:
+    if collision_enabled and not defer_collision_to_studio:
         preview, _ = _collision_filter(preview, collision_margin)
     survivors, _, _ = _ecological_snapshot(
         preview, True, ecology_years,
@@ -851,6 +851,7 @@ def build_environment_manifest(
     debris_spacing_studs=None, riverbank_spacing_studs=None, ice_spacing_studs=None,
     minimum_scale=0.78, maximum_scale=1.28, max_instances_per_tile=12000,
     water_below=0.015, collision_enabled=True, collision_margin_studs=1.0,
+    defer_collision_to_studio=False,
     ecology_enabled=True, runtime_ecology_enabled=False, ecology_years=30, lod_enabled=True,
     interaction_buffer_studs=ENVIRONMENT_INTERACTION_BUFFER_STUDS,
     soil_fertility=0.68, seasonal_climate_variability=0.35,
@@ -1183,6 +1184,7 @@ def build_environment_manifest(
             generation_ids = {item["id"] for item in generation_candidates}
             surviving_ids = _ecological_survivor_ids(
                 emitted + seedling_candidates, collision_enabled, collision_margin,
+                defer_collision_to_studio,
                 ecology_years, seasonal_climate_variability, fire_return_interval_years,
             )
             surviving_generation_ids = {
@@ -1195,7 +1197,7 @@ def build_environment_manifest(
             ]
         emitted.extend(seedling_candidates)
     candidate_count = len(emitted)
-    if collision_enabled:
+    if collision_enabled and not defer_collision_to_studio:
         collision_survivors, collision_rejected = _collision_filter(emitted, collision_margin)
     else:
         collision_survivors, collision_rejected = emitted, 0
@@ -1261,8 +1263,13 @@ def build_environment_manifest(
             "minimum_scale": minimum_scale, "maximum_scale": maximum_scale,
             "max_instances_per_tile": max_instances_per_tile,
             "candidate_count_before_interactions": candidate_count,
-            "collision": {"enabled": bool(collision_enabled), "margin_studs": collision_margin,
-                          "rejected_candidates": collision_rejected},
+            "collision": {
+                "enabled": bool(collision_enabled),
+                "mode": "studio_3d_oriented_part_bounds" if defer_collision_to_studio and collision_enabled else "offline_2d_footprints",
+                "margin_studs": collision_margin,
+                "deferred_to_studio": bool(defer_collision_to_studio and collision_enabled),
+                "rejected_candidates": collision_rejected,
+            },
             "ecology": {
                 "enabled": bool(ecology_enabled),
                 "runtime_enabled": bool(runtime_ecology_enabled and ecology_enabled),
