@@ -558,8 +558,8 @@ def _vertical_crs_components(source_crs):
         from pyproj import CRS
     except ImportError as exc:
         raise RuntimeError(
-            "Vertical datum conversion requires pyproj. Install requirements-geospatial.txt "
-            "into Blender's Python environment."
+            "Geospatial CRS inspection and vertical datum conversion require pyproj. "
+            "Install requirements-geospatial.txt into Blender's bundled Python environment."
         ) from exc
 
     parsed = CRS.from_wkt(source_crs.to_wkt()) if hasattr(source_crs, "to_wkt") else CRS.from_user_input(source_crs)
