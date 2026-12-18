@@ -582,6 +582,11 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     environment_collision_enabled: BoolProperty(name="Avoid Environment Collisions", default=True)
     environment_collision_margin_studs: FloatProperty(name="Collision Clearance (studs)", default=1.0, min=0.0, max=8.0)
     environment_ecology_enabled: BoolProperty(name="Simulate Ecological Growth", default=True)
+    environment_runtime_ecology_enabled: BoolProperty(
+        name="Enable Live Runtime Ecology",
+        description="Generate an optional server-side ecology controller for runtime growth, drought stress, fire and bounded seed dispersal",
+        default=False,
+    )
     environment_ecology_years: IntProperty(name="Ecological Age (years)", default=30, min=0, max=300)
     environment_soil_fertility: FloatProperty(name="Soil Fertility", default=0.68, min=0.0, max=1.0)
     environment_seasonal_variability: FloatProperty(name="Seasonal Climate Variability", default=0.35, min=0.0, max=1.0)
@@ -3479,6 +3484,7 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     environment_collision_enabled=s.environment_collision_enabled,
                     environment_collision_margin_studs=s.environment_collision_margin_studs,
                     environment_ecology_enabled=s.environment_ecology_enabled,
+                    environment_runtime_ecology_enabled=s.environment_runtime_ecology_enabled,
                     environment_ecology_years=s.environment_ecology_years,
                     environment_soil_fertility=s.environment_soil_fertility,
                     environment_seasonal_variability=s.environment_seasonal_variability,
