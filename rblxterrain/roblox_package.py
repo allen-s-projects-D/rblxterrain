@@ -9,6 +9,8 @@ from .engine import generate_heightfield, apply_hydraulic_erosion, apply_thermal
 from .hydrology import apply_river_carving
 from .materials import load_palette
 from .biomes import build_biome_fields
+from .geology import compute_surface_morphology
+from .surfaces import material_names_from_ids
 from .caves import (
     build_geology_features, add_tile_boundary_cave_connections,
     clip_manual_cave_features, validate_voxel_geology_limits,
@@ -286,6 +288,10 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                         cave_count=2, cave_radius_studs=12.0, overhang_density=0.22,
                         overhang_length_studs=48.0, topsoil_depth_studs=8.0,
                         subsoil_depth_studs=32.0,
+                        surface_season="SUMMER", surface_geology_profile="AUTO",
+                        surface_variation_strength=0.12, surface_blend_strength=1.0,
+                        surface_water_proximity_studs=160.0,
+                        painted_material_mask_grid=None,
                         manual_cave_segments=None, manual_cave_chambers=None,
                         environment_enabled=True,
                         tree_density=0.12, rock_density=0.055,
@@ -343,6 +349,10 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
         if (paint_width < 2 or paint_height < 2 or
                 any(len(row) != paint_width for row in painted_material_grid)):
             raise ValueError("Painted material field must be a rectangular grid of at least 2x2")
+        if painted_material_mask_grid is not None:
+            if (len(painted_material_mask_grid) != paint_height or
+                    any(len(row) != paint_width for row in painted_material_mask_grid)):
+                raise ValueError("Manual paint mask must match the painted material grid")
     if sculpt_delta_grid is not None:
         sculpt_height = len(sculpt_delta_grid)
         sculpt_width = len(sculpt_delta_grid[0]) if sculpt_height else 0
@@ -448,6 +458,10 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                         )
                     tile_biome_override.append(id_row)
                     tile_biome_strength.append(strength_row)
+            surface_morphology = compute_surface_morphology(
+                halo_grid, STUDS_PER_PIXEL, STUDS_PER_PIXEL,
+                height_scale=float(cfg.height),
+            )
             biome_halo_fields = build_biome_fields(
                 halo_grid, slope_halo, seed=cfg.seed, world_span=cfg.world_span,
                 origin_x=center_x, origin_z=center_z,
@@ -458,11 +472,22 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 moisture_offset=biome_moisture_offset,
                 biome_override_grid=tile_biome_override,
                 biome_override_strength_grid=tile_biome_strength,
+                slope_degrees_grid=surface_morphology["slope_degrees"],
+                aspect_degrees_grid=surface_morphology["aspect_degrees"],
+                curvature_index_grid=surface_morphology["curvature_index"],
                 pixel_centers=True, palette=palette,
+                season=surface_season,
+                geology_profile=surface_geology_profile,
+                surface_variation_strength=surface_variation_strength,
+                surface_blend_strength=surface_blend_strength,
+                surface_water_proximity_studs=surface_water_proximity_studs,
+                surface_topsoil_depth_studs=topsoil_depth_studs,
+                height_range_studs=float(cfg.height),
             )
             biome_fields = {
                 key: (_crop_halo(value, halo_padding_pixels) if key in (
-                    "temperature", "moisture", "biome_ids", "materials"
+                    "temperature", "moisture", "biome_ids", "materials",
+                    "surface_export_material_ids"
                 ) else value)
                 for key, value in biome_halo_fields.items()
             }
@@ -517,6 +542,16 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 overhang_length_studs,
                 pixel_centers=True,
             )
+            geology["surface_quality"] = {
+                "season": str(surface_season).upper(),
+                "geology_profile": str(surface_geology_profile).upper(),
+                "variation_strength": float(surface_variation_strength),
+                "blend_strength": float(surface_blend_strength),
+                "water_proximity_falloff_studs": float(surface_water_proximity_studs),
+                "native_material_resolution_studs": STUDS_PER_PIXEL,
+                "native_material_blending": "world-space deterministic palette dithering",
+                "mesh_material_blending": "continuous linear vertex-color and PBR blending",
+            }
             if tile_caves_enabled:
                 geology = add_tile_boundary_cave_connections(
                     geology, halo_grid, tile_x0, tile_z0, tile_width, tile_depth,
@@ -575,13 +610,21 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 value_scale=float(cfg.height),
                 value_offset=float(sea_level_y)
             )
-            tile_materials = None
+            # The native 4-stud voxel material map accepts only exact palette RGB
+            # keys. The blend solver therefore dithers between two valid keys in
+            # absolute world space; custom mesh exports keep the continuous blend.
+            if biome_fields.get("surface_export_material_ids") is not None:
+                tile_materials = material_names_from_ids(
+                    biome_fields["surface_export_material_ids"], palette
+                )
+            else:
+                tile_materials = biome_fields["materials"]
             if painted_material_grid is not None:
                 source_h = len(painted_material_grid)
                 source_w = len(painted_material_grid[0]) if source_h else 0
                 if source_w < 2 or source_h < 2:
                     raise ValueError("Painted material field must be at least 2x2")
-                tile_materials = []
+                merged_materials = []
                 for py in range(pixel_height):
                     world_z = tile_z0 + (py + 0.5) * STUDS_PER_PIXEL
                     sy = max(0, min(source_h - 1, int(round(
@@ -593,12 +636,17 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                         sx = max(0, min(source_w - 1, int(round(
                             ((world_x - world_min_x) / float(cfg.width)) * (source_w - 1)
                         ))))
-                        row_materials.append(painted_material_grid[sy][sx])
-                    tile_materials.append(row_materials)
-                write_colormap_png(color_path, tile_materials, palette)
-            else:
-                tile_materials = biome_fields["materials"]
-                write_colormap_png(color_path, tile_materials, palette)
+                        is_manual = (
+                            True if painted_material_mask_grid is None
+                            else bool(painted_material_mask_grid[sy][sx])
+                        )
+                        row_materials.append(
+                            painted_material_grid[sy][sx]
+                            if is_manual else tile_materials[py][px]
+                        )
+                    merged_materials.append(row_materials)
+                tile_materials = merged_materials
+            write_colormap_png(color_path, tile_materials, palette)
             write_heightmap_raw16(
                 raw_height_path, grid,
                 minimum=heightmap_min_y, maximum=heightmap_max_y,

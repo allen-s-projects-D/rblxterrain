@@ -314,3 +314,19 @@ Generated meshes retain morphology attributes including slope, aspect and curvat
 
 The **Generate Editable Scree Fans** operation identifies steep source areas and creates a separate mesh object per fan. Each fan has an editable surface and point attributes `RBLX_GrainSizeMm`, `RBLX_GrainClass`, `RBLX_DepositThicknessStuds` and `RBLX_FanDistanceRatio`. Grain size decreases along the fan from coarse boulders at the apex to fine sediment at the toe. The geometry is an authoring approximation, not a granular discrete-element simulation.
 
+## Automatic surface quality
+
+The Materials, Biomes & Strata section includes automatic surface-composition controls:
+
+- **Surface Season** adjusts seasonal foliage coverage and snow cover.
+- **Surface Geology** selects automatic, sedimentary, igneous or metamorphic exposure.
+- **Surface Spatial Variation** controls deterministic world-space mottling. Adjacent tiles evaluate the same noise at shared world positions.
+- **Surface Material Blending** controls the continuous transition between the two strongest material candidates.
+- **Water Influence Distance** controls the falloff used by inferred shoreline and wetness influence.
+- **Topsoil Depth** is both a strata setting and the maximum local topsoil depth used by the surface-quality estimate.
+
+Automatic composition uses elevation and climate/snow fields, physical slope and aspect, signed curvature, moisture, inferred water proximity, geological profile, soil retention, erosion exposure, vegetation coverage and season. The solver stores two palette material IDs and a blend factor rather than allocating a full material-weight layer for every palette entry.
+
+Generated meshes expose the point attributes RBLX_SurfacePrimaryMaterialId, RBLX_SurfaceSecondaryMaterialId, RBLX_SurfaceBlend, RBLX_VegetationCoverage, RBLX_SoilDepthStuds, RBLX_ErosionExposure, RBLX_WaterProximity and RBLX_GeologyId. Manual vertex paint is preserved on changed vertices; untouched vertices are refreshed from the automatic blend during regeneration.
+
+Water proximity is currently an inferred continuous index derived from height above the waterline, moisture and local concavity. The solver accepts a direct world-stud distance field for integrations that have a complete river/lake distance raster; the default generation/export path does not compute an exact shortest distance to every separate water body.

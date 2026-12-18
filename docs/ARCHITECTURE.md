@@ -127,3 +127,12 @@ HGT, ESRI ASCII Grid, GeoTIFF and Cloud Optimized GeoTIFF elevations are convert
 
 These models are deterministic procedural approximations whose parameters should be calibrated to local field data for scientific use. Existing guide-based mountain/glacier landforms, hydraulic/thermal erosion, watershed routing, 2D water/sediment simulation and coastal shaping remain available as complementary authoring systems.
 
+## Surface composition pipeline
+
+rblxterrain/surfaces.py evaluates automatic surface quality after biome and climate classification. It combines elevation-driven climate/snow, physical slope and aspect, curvature, moisture, water influence, vegetation coverage, soil retention, erosion exposure and an automatic or selected geological profile. Season changes snow and foliage response. Deterministic noise is evaluated from absolute world X/Z, so overlapping tile samples remain consistent.
+
+The compact output is a primary palette material ID, a secondary palette material ID, a blend factor, a native-export dither ID and scalar quality fields. Blender mesh vertex colors are blended in linear color space. Mesh PBR baking uses the same pair and weight for normal strength, roughness and metalness. Existing discrete classification functions remain available as compatibility helpers.
+
+Native Terrain cannot store arbitrary material-color mixtures. Its export path converts the blend into a world-coordinate-stable choice between the two exact palette RGB keys at the native 4-stud material sample spacing. A separate manual-paint mask lets hand-painted vertices override this automatic field without quantizing untouched blended vertices.
+
+Water influence is represented as an index unless a caller supplies a direct distance field. This avoids a costly, potentially tile-inconsistent global distance transform in large exports.

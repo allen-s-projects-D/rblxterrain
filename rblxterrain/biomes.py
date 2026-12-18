@@ -146,6 +146,13 @@ def build_biome_fields(
     slope_degrees_grid=None,
     aspect_degrees_grid=None,
     curvature_index_grid=None,
+    season="SUMMER",
+    geology_profile="AUTO",
+    surface_variation_strength=0.12,
+    surface_blend_strength=1.0,
+    surface_water_proximity_studs=160.0,
+    surface_topsoil_depth_studs=8.0,
+    height_range_studs=900.0,
 ):
     """Return temperature, moisture, biome IDs/names and surface material keys.
 
@@ -384,7 +391,7 @@ def build_biome_fields(
             )
             materials[snow_material] = "Snow"
         materials[heights <= float(rules.get("water_below", water_threshold))] = "Water" if "Water" in available else fallback
-        return {
+        result = {
             "temperature": temperature.astype(np.float32),
             "moisture": moisture.astype(np.float32),
             "snow_cover": snow_cover.astype(np.float32, copy=False),
@@ -393,6 +400,26 @@ def build_biome_fields(
             "materials": materials,
             "biome_names": BIOME_NAMES.copy(),
         }
+        from .surfaces import build_surface_material_fields
+        result.update(build_surface_material_fields(
+            height_grid, slope_grid, result["temperature"], result["moisture"],
+            result["biome_ids"], result["snow_cover"], result["glacier_ice"],
+            palette or {"materials": [{"name": name, "rgb": [128, 128, 128]} for name in sorted(available)]},
+            seed=seed, world_span=world_span, origin_x=origin_x, origin_z=origin_z,
+            width_studs=width_studs, depth_studs=depth_studs,
+            height_range_studs=height_range_studs,
+            water_level=water_threshold,
+            water_proximity_studs=surface_water_proximity_studs,
+            topsoil_depth_studs=surface_topsoil_depth_studs,
+            slope_degrees_grid=slope_degrees_grid,
+            aspect_degrees_grid=aspect_degrees_grid,
+            curvature_index_grid=curvature_index_grid,
+            season=season, geology_profile=geology_profile,
+            variation_strength=surface_variation_strength,
+            blend_strength=surface_blend_strength,
+            pixel_centers=pixel_centers,
+        ))
+        return result
     except ImportError:
         temperatures = []
         moistures = []
@@ -545,7 +572,7 @@ def build_biome_fields(
                         and material_grid[y][x] != "Water"
                     ):
                         material_grid[y][x] = "Snow"
-        return {
+        result = {
             "temperature": temperatures,
             "moisture": moistures,
             "snow_cover": snow_cover,
@@ -554,6 +581,26 @@ def build_biome_fields(
             "materials": material_grid,
             "biome_names": BIOME_NAMES.copy(),
         }
+        from .surfaces import build_surface_material_fields
+        result.update(build_surface_material_fields(
+            height_grid, slope_grid, result["temperature"], result["moisture"],
+            result["biome_ids"], result["snow_cover"], result["glacier_ice"],
+            palette or {"materials": [{"name": name, "rgb": [128, 128, 128]} for name in sorted(available)]},
+            seed=seed, world_span=world_span, origin_x=origin_x, origin_z=origin_z,
+            width_studs=width_studs, depth_studs=depth_studs,
+            height_range_studs=height_range_studs,
+            water_level=water_threshold,
+            water_proximity_studs=surface_water_proximity_studs,
+            topsoil_depth_studs=surface_topsoil_depth_studs,
+            slope_degrees_grid=slope_degrees_grid,
+            aspect_degrees_grid=aspect_degrees_grid,
+            curvature_index_grid=curvature_index_grid,
+            season=season, geology_profile=geology_profile,
+            variation_strength=surface_variation_strength,
+            blend_strength=surface_blend_strength,
+            pixel_centers=pixel_centers,
+        ))
+        return result
 
 
 def paint_colors_from_material_grid(material_grid, palette):

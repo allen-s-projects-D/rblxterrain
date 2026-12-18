@@ -143,3 +143,13 @@ The cave/overhang/strata path is Studio-validated only after the six-file import
 ## Performance acceptance
 
 Test on the lowest target device class and record chunk count, active render MeshParts (one per chunk in asset-backed mode; three in visibility fallback mode), collision piece count, total triangles, EditableMesh creation failures, asset loading failures, memory use, collision fidelity and frame time. Compare the dynamic-LOD result with a single-tier package. A successful plugin build or Python test suite is not a substitute for these real Studio and client runtime checks.
+
+## Surface-quality acceptance checks
+
+1. Generate a small temperate terrain with the automatic geology profile. Confirm that forest, grassland, wet hollows, exposed ridges, shoreline lowlands and snowy elevations produce gradual two-material transitions rather than a single hard material boundary.
+2. Switch Surface Season between Summer and Winter. Confirm that foliage coverage and snow response change while the same seed and world coordinates remain deterministic.
+3. Change Surface Geology among Sedimentary, Igneous and Metamorphic. Confirm that exposed-rock material candidates respond and that the stored RBLX_GeologyId changes.
+4. Split the mesh into Roblox chunks and export the mesh package. Inspect the base-color texture and PBR normal, roughness and metalness maps at shared chunk boundaries for matching transitions.
+5. Paint a small manual patch, regenerate, and export native Terrain. Confirm that the painted patch is retained while untouched vertices continue to use the automatic surface field.
+6. Open the native package in Studio and verify that every colormap value exactly matches the palette snapshot. Expanded Terrain must be enabled before using custom slots or MaterialVariants.
+7. Test custom-mesh publishing in a published test experience with Mesh and Image API access enabled for the publishing owner. Verify asset ownership/permissions and SurfaceAppearance registration; local unit tests cannot validate Roblox-side permissions or publication.

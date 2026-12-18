@@ -36,8 +36,14 @@ from .layer_ops import RBLX_PG_TerrainLayer, ensure_default_layer_stack, seriali
 from .rblxterrain.layers import evaluate_layer_stack_steps, build_region_mask_grid, clone_grid
 from .rblxterrain.performance import resolve_resolution, estimate_generation_memory
 from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid, resample_delta_grid
-from .rblxterrain.materials import load_palette, classify_material_name, palette_color_linear, paint_color_grid_to_material_names
+from .rblxterrain.materials import (
+    load_palette, classify_material_name, palette_color_linear,
+    linear_channel_to_srgb, paint_color_grid_to_material_names,
+)
 from .rblxterrain.biomes import build_biome_fields, paint_colors_from_material_grid, BIOME_IDS
+from .rblxterrain.surfaces import (
+    build_surface_material_fields, paint_colors_from_surface_fields,
+)
 from .rblxterrain.geology import compute_surface_morphology, iter_scree_transport, simulate_snow_glacier
 from .rblxterrain.debris import build_scree_fan_features
 from .rblxterrain.reference import (
@@ -98,8 +104,17 @@ def _terrain_generation_field_signature(settings, scene):
     )
     region_state_sha256 = hashlib.sha256(region_state_json.encode("utf-8")).hexdigest()
     base_signature = _terrain_field_signature(cfg, settings.sea_level_y)
+    surface_state = json.dumps({
+        "season": settings.surface_season,
+        "geology_profile": settings.surface_geology_profile,
+        "variation_strength": float(settings.surface_variation_strength),
+        "blend_strength": float(settings.surface_blend_strength),
+        "water_proximity_studs": float(settings.surface_water_proximity_studs),
+        "topsoil_depth_studs": float(settings.topsoil_depth_studs),
+    }, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    surface_signature = hashlib.sha256(surface_state.encode("utf-8")).hexdigest()
     return hashlib.sha256(
-        (base_signature + ":" + layer_stack_sha256 + ":" + region_state_sha256).encode("ascii")
+        (base_signature + ":" + layer_stack_sha256 + ":" + region_state_sha256 + ":" + surface_signature).encode("ascii")
     ).hexdigest()
 
 
@@ -375,6 +390,43 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     biome_moisture_offset: FloatProperty(name="Moisture Bias", default=0.0, min=-0.5, max=0.5)
     topsoil_depth_studs: FloatProperty(name="Topsoil Depth (studs)", default=8.0, min=4.0, max=256.0)
     subsoil_depth_studs: FloatProperty(name="Subsoil Depth (studs)", default=32.0, min=4.0, max=512.0)
+    surface_season: EnumProperty(
+        name="Surface Season",
+        description="Seasonal foliage and snowline treatment used by automatic surface classification",
+        items=[
+            ("SPRING", "Spring", "Regrowth, wet soils and transitional snow cover"),
+            ("SUMMER", "Summer", "Full foliage and reduced seasonal snow cover"),
+            ("AUTUMN", "Autumn", "Dormant foliage and cooler surface conditions"),
+            ("WINTER", "Winter", "Reduced foliage and increased snow cover"),
+        ],
+        default="SUMMER",
+    )
+    surface_geology_profile: EnumProperty(
+        name="Surface Geology",
+        description="Choose an automatic or dominant geological composition for exposed surfaces",
+        items=[
+            ("AUTO", "Automatic", "Infer sedimentary, igneous and metamorphic exposure from terrain and biome"),
+            ("SEDIMENTARY", "Sedimentary", "Favor sedimentary rock and weathered soil surfaces"),
+            ("IGNEOUS", "Igneous", "Favor volcanic and crystalline rock surfaces"),
+            ("METAMORPHIC", "Metamorphic", "Favor foliated and recrystallized rock exposure"),
+        ],
+        default="AUTO",
+    )
+    surface_variation_strength: FloatProperty(
+        name="Surface Spatial Variation",
+        description="Strength of deterministic world-space material mottling and local variation",
+        default=0.12, min=0.0, max=0.5,
+    )
+    surface_blend_strength: FloatProperty(
+        name="Surface Material Blending",
+        description="Strength of continuous two-material transitions on mesh surfaces",
+        default=1.0, min=0.0, max=1.0,
+    )
+    surface_water_proximity_studs: FloatProperty(
+        name="Water Influence Distance (studs)",
+        description="World-space falloff for lowland moisture and shoreline material transitions",
+        default=160.0, min=8.0, max=4096.0,
+    )
     cave_count: IntProperty(name="Cave Networks", default=2, min=0, max=8)
     cave_radius_studs: FloatProperty(name="Cave Radius (studs)", default=12.0, min=4.0, max=64.0)
     manual_cave_radius_studs: FloatProperty(name="Manual Cave Radius", default=10.0, min=2.0, max=64.0)
@@ -1060,6 +1112,93 @@ def _capture_vertex_paint_grid(source, samples_x, samples_z):
 
 
 
+
+def _capture_manual_paint_mask_grid(source, samples_x, samples_z):
+    """Mark samples changed by the artist instead of carrying automatic paint forward."""
+    if source is None or source.type != "MESH" or samples_x < 2 or samples_z < 2:
+        return None
+    collection = bpy.data.collections.get(source.name + "_RobloxChunks")
+    candidates = list(collection.objects) if collection else [source]
+    try:
+        import numpy as np
+        mask_sum = np.zeros((samples_z, samples_x), dtype=np.float32)
+        counts = np.zeros((samples_z, samples_x), dtype=np.uint16)
+        for obj in candidates:
+            if obj.type != "MESH":
+                continue
+            paint = obj.data.attributes.get("RBLX_MaterialPaint")
+            if paint is None or paint.domain != "POINT" or paint.data_type != "FLOAT_COLOR":
+                continue
+            if obj is source:
+                nx, nz, x_start, z_start = samples_x, samples_z, 0, 0
+            else:
+                nx = int(obj.get("rblxterrain_chunk_samples_x", 0))
+                nz = int(obj.get("rblxterrain_chunk_samples_z", 0))
+                x_start = int(obj.get("rblxterrain_chunk_x_vertex_start", -1))
+                z_start = int(obj.get("rblxterrain_chunk_z_vertex_start", -1))
+            if (nx < 2 or nz < 2 or x_start < 0 or z_start < 0
+                    or x_start + nx > samples_x or z_start + nz > samples_z
+                    or len(obj.data.vertices) != nx * nz or len(paint.data) != nx * nz):
+                continue
+            current = np.empty(nx * nz * 4, dtype=np.float32)
+            paint.data.foreach_get("color", current)
+            automatic = obj.data.attributes.get("RBLX_AutomaticMaterialPaint")
+            if (automatic is None or automatic.domain != "POINT"
+                    or automatic.data_type != "FLOAT_COLOR"
+                    or len(automatic.data) != nx * nz):
+                block = np.ones((nz, nx), dtype=np.float32)
+            else:
+                previous = np.empty(nx * nz * 4, dtype=np.float32)
+                automatic.data.foreach_get("color", previous)
+                block = (
+                    np.max(np.abs(current.reshape((nz, nx, 4)) - previous.reshape((nz, nx, 4))), axis=2)
+                    > 1e-4
+                ).astype(np.float32)
+            mask_sum[z_start:z_start+nz, x_start:x_start+nx] += block
+            counts[z_start:z_start+nz, x_start:x_start+nx] += 1
+        if not counts.any():
+            return None
+        if np.any(counts == 0):
+            raise ValueError("Manual paint mask coverage is incomplete across the terrain/chunks")
+        return (mask_sum / counts) >= 0.5
+    except ImportError:
+        mask_sum = [[0.0] * samples_x for _ in range(samples_z)]
+        counts = [[0] * samples_x for _ in range(samples_z)]
+        for obj in candidates:
+            if obj.type != "MESH":
+                continue
+            paint = obj.data.attributes.get("RBLX_MaterialPaint")
+            if paint is None or paint.domain != "POINT" or paint.data_type != "FLOAT_COLOR":
+                continue
+            if obj is source:
+                nx, nz, x_start, z_start = samples_x, samples_z, 0, 0
+            else:
+                nx = int(obj.get("rblxterrain_chunk_samples_x", 0))
+                nz = int(obj.get("rblxterrain_chunk_samples_z", 0))
+                x_start = int(obj.get("rblxterrain_chunk_x_vertex_start", -1))
+                z_start = int(obj.get("rblxterrain_chunk_z_vertex_start", -1))
+            automatic = obj.data.attributes.get("RBLX_AutomaticMaterialPaint")
+            for z in range(nz):
+                for x in range(nx):
+                    if x_start + x >= samples_x or z_start + z >= samples_z:
+                        continue
+                    current = paint.data[z * nx + x].color
+                    changed = True
+                    if automatic is not None and len(automatic.data) == nx * nz:
+                        old = automatic.data[z * nx + x].color
+                        changed = max(abs(float(current[c]) - float(old[c])) for c in range(4)) > 1e-4
+                    mask_sum[z_start + z][x_start + x] += 1.0 if changed else 0.0
+                    counts[z_start + z][x_start + x] += 1
+        if not any(any(row) for row in counts):
+            return None
+        if any(value == 0 for row in counts for value in row):
+            raise ValueError("Manual paint mask coverage is incomplete across the terrain/chunks")
+        return [
+            [mask_sum[z][x] / counts[z][x] >= 0.5 for x in range(samples_x)]
+            for z in range(samples_z)
+        ]
+
+
 def _capture_biome_override_grid(source, samples_x, samples_z, manual=False):
     """Capture combined region overrides or artist-painted overrides from terrain/chunks."""
     id_name = "RBLX_ManualBiomeOverride" if manual else "RBLX_BiomeOverride"
@@ -1681,6 +1820,7 @@ class RBLX_OT_generate(bpy.types.Operator):
         existing = bpy.data.objects.get(s.output_name)
         sculpt_delta = None
         previous_paint_grid = None
+        previous_manual_paint_mask = None
         previous_biome_override_grid = None
         previous_biome_override_strength_grid = None
         previous_landform_layers = {}
@@ -1708,6 +1848,7 @@ class RBLX_OT_generate(bpy.types.Operator):
                     existing, old_nx, old_nz
                 )
                 previous_paint_grid = _capture_vertex_paint_grid(existing, old_nx, old_nz)
+                previous_manual_paint_mask = _capture_manual_paint_mask_grid(existing, old_nx, old_nz)
                 previous_biome_override_grid, previous_biome_override_strength_grid = (
                     _capture_biome_override_grid(existing, old_nx, old_nz, manual=True)
                 )
@@ -1997,6 +2138,13 @@ class RBLX_OT_generate(bpy.types.Operator):
             slope_degrees_grid=slope_degrees_grid,
             aspect_degrees_grid=aspect_degrees_grid,
             curvature_index_grid=curvature_index_grid,
+            season=s.surface_season,
+            geology_profile=s.surface_geology_profile,
+            surface_variation_strength=s.surface_variation_strength,
+            surface_blend_strength=s.surface_blend_strength,
+            surface_water_proximity_studs=s.surface_water_proximity_studs,
+            surface_topsoil_depth_studs=s.topsoil_depth_studs,
+            height_range_studs=s.height,
         )
         yield {"stage": "attributes", "progress": 0.58, "message": "Calculated biome and material fields"}
 
@@ -2157,10 +2305,48 @@ class RBLX_OT_generate(bpy.types.Operator):
             )
         else:
             obj["rblxterrain_cryosphere_enabled"] = False
-        automatic_paint = paint_colors_from_material_grid(biome_fields["materials"], palette)
+        if cfg.cryosphere_enabled:
+            biome_fields.update(build_surface_material_fields(
+                final_surface, slope_grid, biome_fields["temperature"],
+                biome_fields["moisture"], biome_fields["biome_ids"],
+                biome_fields["snow_cover"], biome_fields["glacier_ice"], palette,
+                seed=s.seed, world_span=s.world_span,
+                origin_x=s.origin_x, origin_z=s.origin_y,
+                width_studs=s.width, depth_studs=s.depth,
+                height_range_studs=s.height,
+                water_proximity_studs=s.surface_water_proximity_studs,
+                topsoil_depth_studs=s.topsoil_depth_studs,
+                slope_degrees_grid=slope_degrees_grid,
+                aspect_degrees_grid=aspect_degrees_grid,
+                curvature_index_grid=curvature_index_grid,
+                season=s.surface_season,
+                geology_profile=s.surface_geology_profile,
+                variation_strength=s.surface_variation_strength,
+                blend_strength=s.surface_blend_strength,
+            ))
+        automatic_paint = paint_colors_from_surface_fields(biome_fields, palette)
 
         if previous_paint_grid is not None:
-            paint_colors = resample_color_grid(previous_paint_grid, n, n)
+            prior_paint = resample_color_grid(previous_paint_grid, n, n)
+            prior_mask = (
+                resample_delta_grid(previous_manual_paint_mask, n, n)
+                if previous_manual_paint_mask is not None else [[1.0] * n for _ in range(n)]
+            )
+            try:
+                import numpy as np
+                paint_values = np.asarray(automatic_paint, dtype=np.float32).copy()
+                prior_values = np.asarray(prior_paint, dtype=np.float32)
+                manual_mask = np.asarray(prior_mask, dtype=np.float32) >= 0.5
+                paint_values[manual_mask] = prior_values[manual_mask]
+                paint_colors = paint_values
+            except ImportError:
+                paint_colors = [
+                    [
+                        prior_paint[y][x] if float(prior_mask[y][x]) >= 0.5 else automatic_paint[y][x]
+                        for x in range(n)
+                    ]
+                    for y in range(n)
+                ]
         else:
             paint_colors = automatic_paint
         create_point_float_attribute(mesh, "RBLX_Elevation", elevations)
@@ -2180,6 +2366,14 @@ class RBLX_OT_generate(bpy.types.Operator):
         create_point_float_attribute(mesh, "RBLX_BiomeId", _flat_numeric(biome_fields["biome_ids"]))
         create_point_float_attribute(mesh, "RBLX_Temperature", _flat_numeric(biome_fields["temperature"]))
         create_point_float_attribute(mesh, "RBLX_Moisture", _flat_numeric(biome_fields["moisture"]))
+        create_point_float_attribute(mesh, "RBLX_SurfacePrimaryMaterialId", _flat_numeric(biome_fields["surface_primary_material_ids"]))
+        create_point_float_attribute(mesh, "RBLX_SurfaceSecondaryMaterialId", _flat_numeric(biome_fields["surface_secondary_material_ids"]))
+        create_point_float_attribute(mesh, "RBLX_SurfaceBlend", _flat_numeric(biome_fields["surface_blend"]))
+        create_point_float_attribute(mesh, "RBLX_VegetationCoverage", _flat_numeric(biome_fields["vegetation_coverage"]))
+        create_point_float_attribute(mesh, "RBLX_SoilDepthStuds", _flat_numeric(biome_fields["soil_depth_studs"]))
+        create_point_float_attribute(mesh, "RBLX_ErosionExposure", _flat_numeric(biome_fields["erosion_exposure"]))
+        create_point_float_attribute(mesh, "RBLX_WaterProximity", _flat_numeric(biome_fields["water_proximity"]))
+        create_point_float_attribute(mesh, "RBLX_GeologyId", _flat_numeric(biome_fields["geology_id"]))
         manual_id_attribute = mesh.attributes.new("RBLX_ManualBiomeOverride", type="INT", domain="POINT")
         manual_id_attribute.data.foreach_set("value", [int(value) for row in manual_ids for value in row])
         manual_strength_attribute = mesh.attributes.new("RBLX_ManualBiomeOverrideStrength", type="FLOAT", domain="POINT")
@@ -2614,6 +2808,7 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
             palette = _palette_for_settings(s)
             source = bpy.data.objects.get(s.output_name)
             painted_material_grid = None
+            painted_material_mask_grid = None
             sculpt_delta_grid = None
             biome_override_grid = None
             biome_override_strength_grid = None
@@ -2673,6 +2868,7 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                 if paint_grid is None:
                     raise ValueError("No valid material-paint samples were found; regenerate or repair the terrain/chunks")
                 painted_material_grid = paint_color_grid_to_material_names(paint_grid, palette)
+                painted_material_mask_grid = _capture_manual_paint_mask_grid(source, samples_x, samples_z)
                 biome_override_grid, biome_override_strength_grid = _capture_biome_override_grid(
                     source, samples_x, samples_z
                 )
@@ -2709,6 +2905,7 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     cfg, bpy.path.abspath(self.directory), s.tile_size_studs,
                     s.sea_level_y, (bpy.path.abspath(s.palette_file) if s.palette_file else None),
                     update_progress, True, painted_material_grid,
+                    painted_material_mask_grid=painted_material_mask_grid,
                     sculpt_delta_grid=sculpt_delta_grid,
                     biome_override_grid=biome_override_grid,
                     biome_override_strength_grid=biome_override_strength_grid,
@@ -2725,6 +2922,11 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     overhang_length_studs=s.overhang_length_studs,
                     topsoil_depth_studs=s.topsoil_depth_studs,
                     subsoil_depth_studs=s.subsoil_depth_studs,
+                    surface_season=s.surface_season,
+                    surface_geology_profile=s.surface_geology_profile,
+                    surface_variation_strength=s.surface_variation_strength,
+                    surface_blend_strength=s.surface_blend_strength,
+                    surface_water_proximity_studs=s.surface_water_proximity_studs,
                     environment_enabled=s.environment_enabled,
                     tree_density=s.tree_density,
                     rock_density=s.rock_density,
@@ -2947,7 +3149,12 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                     mesh.materials.append(material)
                 attribute_names = (
                     "RBLX_Elevation", "RBLX_BaseElevation", "RBLX_WorldBaseElevation",
-                    "RBLX_Slope", "RBLX_BiomeId", "RBLX_Temperature", "RBLX_Moisture",
+                    "RBLX_Slope", "RBLX_SlopeDegrees", "RBLX_AspectDegrees",
+                    "RBLX_CurvatureIndex", "RBLX_BiomeId", "RBLX_Temperature",
+                    "RBLX_Moisture", "RBLX_SurfacePrimaryMaterialId",
+                    "RBLX_SurfaceSecondaryMaterialId", "RBLX_SurfaceBlend",
+                    "RBLX_VegetationCoverage", "RBLX_SoilDepthStuds",
+                    "RBLX_ErosionExposure", "RBLX_WaterProximity", "RBLX_GeologyId",
                     "RBLX_BiomeOverride", "RBLX_BiomeOverrideStrength",
                     "RBLX_ManualBiomeOverride", "RBLX_ManualBiomeOverrideStrength",
                     "RBLX_AutomaticMaterialPaint", "RBLX_MaterialPaint",
@@ -3112,7 +3319,13 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                         color = paint.data[vertex_index].color
                         material_name = nearest_palette_material_name(color, palette)
                     material_names.append(material_name)
-                    colors.append(palette_rgb[material_name])
+                    if paint is None:
+                        colors.append(palette_rgb[material_name])
+                    else:
+                        colors.append(tuple(
+                            max(0, min(255, int(round(linear_channel_to_srgb(channel) * 255.0))))
+                            for channel in paint.data[vertex_index].color[:3]
+                        ))
 
                 chunk_record = {
                     "id": index,
@@ -3141,12 +3354,47 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     "format": "RGBA8",
                     "origin": "top-left",
                 }
+                pbr_primary_names = list(material_names)
+                pbr_secondary_names = list(material_names)
+                pbr_blend_weights = [0.0] * len(material_names)
+                primary_ids = chunk.data.attributes.get("RBLX_SurfacePrimaryMaterialId")
+                secondary_ids = chunk.data.attributes.get("RBLX_SurfaceSecondaryMaterialId")
+                surface_blend = chunk.data.attributes.get("RBLX_SurfaceBlend")
+                automatic_paint = chunk.data.attributes.get("RBLX_AutomaticMaterialPaint")
+                if (
+                    primary_ids is not None and secondary_ids is not None
+                    and surface_blend is not None and automatic_paint is not None
+                    and primary_ids.domain == "POINT" and secondary_ids.domain == "POINT"
+                    and surface_blend.domain == "POINT" and automatic_paint.domain == "POINT"
+                    and len(primary_ids.data) == len(material_names)
+                    and len(secondary_ids.data) == len(material_names)
+                    and len(surface_blend.data) == len(material_names)
+                    and len(automatic_paint.data) == len(material_names)
+                    and paint is not None
+                ):
+                    for vertex_index in range(len(material_names)):
+                        current_color = paint.data[vertex_index].color
+                        auto_color = automatic_paint.data[vertex_index].color
+                        if max(abs(float(current_color[channel]) - float(auto_color[channel])) for channel in range(4)) <= 1e-4:
+                            primary_id = int(round(primary_ids.data[vertex_index].value))
+                            secondary_id = int(round(secondary_ids.data[vertex_index].value))
+                            if (
+                                0 <= primary_id < len(palette["materials"])
+                                and 0 <= secondary_id < len(palette["materials"])
+                            ):
+                                pbr_primary_names[vertex_index] = palette["materials"][primary_id]["name"]
+                                pbr_secondary_names[vertex_index] = palette["materials"][secondary_id]["name"]
+                                pbr_blend_weights[vertex_index] = max(
+                                    0.0, min(0.5, float(surface_blend.data[vertex_index].value))
+                                )
                 pbr_maps = bake_pbr_texture_maps(
-                    material_names, nx, nz, world_positions,
+                    pbr_primary_names, nx, nz, world_positions,
                     material_overrides={
                         entry["name"]: entry.get("pbr", {})
                         for entry in palette["materials"]
                     },
+                    secondary_material_names=pbr_secondary_names,
+                    blend_weights=pbr_blend_weights,
                 )
                 pbr_records = {}
                 for map_name, (map_payload, map_width, map_height) in pbr_maps.items():

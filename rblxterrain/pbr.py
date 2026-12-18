@@ -85,7 +85,8 @@ def _settings_for(name, overrides):
 
 
 def bake_pbr_texture_maps(material_names, samples_x, samples_z, world_positions,
-                          material_overrides=None, max_dimension=TEXTURE_MAX_DIMENSION):
+                          material_overrides=None, max_dimension=TEXTURE_MAX_DIMENSION,
+                          secondary_material_names=None, blend_weights=None):
     """Bake aligned tangent-space normal, roughness and metalness RGBA8 maps.
 
     The regular terrain UV convention is U=+world X and V=-world Z. Normal
@@ -111,7 +112,24 @@ def bake_pbr_texture_maps(material_names, samples_x, samples_z, world_positions,
     if any(not name for name in names):
         raise ValueError("PBR material names cannot be empty")
     overrides = material_overrides or {}
-    settings = {name: _settings_for(name, overrides) for name in set(names)}
+    secondary_names = (
+        [str(name) for name in secondary_material_names]
+        if secondary_material_names is not None else list(names)
+    )
+    weights = (
+        [float(value) for value in blend_weights]
+        if blend_weights is not None else [0.0] * len(names)
+    )
+    if len(secondary_names) != len(names) or len(weights) != len(names):
+        raise ValueError("PBR secondary materials and blend weights must match the source grid")
+    if any(not name for name in secondary_names):
+        raise ValueError("PBR secondary material names cannot be empty")
+    if any(not math.isfinite(value) or value < 0.0 or value > 0.5 for value in weights):
+        raise ValueError("PBR blend weights must be finite values from zero to 0.5")
+    settings = {
+        name: _settings_for(name, overrides)
+        for name in set(names + secondary_names)
+    }
 
     width, height = min(nx, limit), min(nz, limit)
     normal = bytearray(width * height * 4)
@@ -125,9 +143,19 @@ def bake_pbr_texture_maps(material_names, samples_x, samples_z, world_positions,
             source_x = int(round(column * (nx - 1) / max(1, width - 1)))
             source_index = source_z * nx + source_x
             name = names[source_index]
-            material = settings[name]
+            secondary_name = secondary_names[source_index]
+            weight = weights[source_index]
+            first = settings[name]
+            second = settings[secondary_name]
+            material = {
+                key: first[key] * (1.0 - weight) + second[key] * weight
+                for key in ("roughness", "metalness", "normal_strength")
+            }
             world_x, _, world_z = positions[source_index]
-            salt = _material_salt(name)
+            salt = int(round(
+                _material_salt(name) * (1.0 - weight)
+                + _material_salt(secondary_name) * weight
+            ))
             u, v = world_x * frequency, -world_z * frequency
             height_scale = 0.55
             du = (
