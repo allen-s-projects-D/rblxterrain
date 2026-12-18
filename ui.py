@@ -77,7 +77,7 @@ _SECTIONS = (
         "properties": (
             "width", "depth", "world_span", "origin_x", "origin_y",
             "height", "sea_level_y", "ocean_depth", "resolution_mode",
-            "resolution", "generation_memory_limit_mb",
+            "resolution", "generation_memory_limit_mb", "generation_use_process_worker",
             "generation_memory_calibration_ratio", "generation_last_estimated_peak_mb",
             "generation_last_observed_growth_mb", "generation_last_elapsed_seconds",
             "generation_last_cache_summary", "seed",
