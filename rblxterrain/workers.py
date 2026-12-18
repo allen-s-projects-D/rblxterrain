@@ -270,19 +270,30 @@ def _run_grid_task_steps(task, grid, parameters):
         )
         return (yield from steps)
     if task_name == "thermal_scree":
+        from .geology import iter_scree_transport
         result = grid
         thermal_iterations = int(options.get("iterations", 0))
         scree_iterations = int(options.get("scree_iterations", 0))
+        split_progress = thermal_iterations > 0 and scree_iterations > 0
         if thermal_iterations:
-            result = yield from iter_thermal_erosion(
+            thermal_steps = iter_thermal_erosion(
                 result,
                 thermal_iterations,
                 float(options["talus"]),
                 float(options["strength"]),
             )
+            while True:
+                try:
+                    update = next(thermal_steps)
+                except StopIteration as completed:
+                    result = completed.value
+                    break
+                yield {
+                    **update,
+                    "progress": float(update.get("progress", 0.0)) * (0.5 if split_progress else 1.0),
+                }
         if scree_iterations:
-            from .geology import iter_scree_transport
-            result = yield from iter_scree_transport(
+            scree_steps = iter_scree_transport(
                 result,
                 float(options["spacing_x"]),
                 float(options["spacing_y"]),
@@ -291,6 +302,17 @@ def _run_grid_task_steps(task, grid, parameters):
                 iterations=scree_iterations,
                 height_scale=float(options["height_scale"]),
             )
+            while True:
+                try:
+                    update = next(scree_steps)
+                except StopIteration as completed:
+                    result = completed.value
+                    break
+                yield {
+                    **update,
+                    "progress": (0.5 if split_progress else 0.0)
+                    + float(update.get("progress", 0.0)) * (0.5 if split_progress else 1.0),
+                }
         return result
     raise ValueError("Unsupported isolated terrain grid task: %s" % task_name)
 
