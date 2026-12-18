@@ -96,7 +96,9 @@ Cave Networks controls the number of seeded tunnel networks per tile, and Cave R
 
 The Material Palette JSON points to the editable Roblox stock/custom palette. The Paint Material selector is populated from the active palette. Click **Use Selected Terrain Material**, then paint the `RBLX_MaterialPaint` vertex-color layer in Blender Vertex Paint Mode. The brush uses the selected palette material's sRGB key converted into Blender's linear working color.
 
-During Roblox export, painted colors are quantized back to exact palette RGB keys. Keep the palette file with the tile package.
+During Roblox export, material-painted colors are quantized back to exact palette RGB keys. Keep the palette file with the tile package.
+
+For the MeshPart route, click **Use PBR Paint Layer** to activate `RBLX_PBRPaint` in Vertex Paint Mode. Paint **R** for roughness, **G** for metalness and **B** for normal strength, each from 0 (minimum) to 1 (maximum). This layer begins with the palette-derived PBR values, is independent of albedo material paint, is copied into mesh chunks and preserves manual edits during compatible terrain regeneration. PBR paint affects exported MeshPart texture maps only; native Roblox Terrain continues to use its material palette.
 
 ## Preset asset collection
 
