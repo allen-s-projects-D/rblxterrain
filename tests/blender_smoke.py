@@ -424,7 +424,7 @@ try:
     except RuntimeError as exc:
         # Blender raises RuntimeError for an operator that reports ERROR and
         # returns CANCELLED in background mode.
-        assert "Estimated peak memory" in str(exc), str(exc)
+        assert "Calibrated peak estimate" in str(exc), str(exc)
     else:
         assert "CANCELLED" in result, result
     assert bpy.data.objects[settings.output_name].data is original_source_mesh
