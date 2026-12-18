@@ -2459,6 +2459,12 @@ local function updateModel(model, now, dryness)
     end
     local category = model:GetAttribute("RBLXTerrainCategory")
     if category ~= "tree" and category ~= "vegetation" and category ~= "riverbank" then return end
+    if model:GetAttribute("RBLXTerrainDead") == true then
+        model:SetAttribute("RBLXTerrainFireEvent", false)
+        model:SetAttribute("RBLXTerrainBurning", false)
+        setBurning(model, false)
+        return
+    end
 
     local health = clamp(tonumber(model:GetAttribute("RBLXTerrainHealth")) or 0.75, 0, 1)
     local growth = clamp(tonumber(model:GetAttribute("RBLXTerrainGrowth")) or 0, 0, 1)
