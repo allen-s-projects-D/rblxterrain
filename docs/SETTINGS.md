@@ -227,7 +227,7 @@ Generated meshes carry `RBLX_Elevation`, `RBLX_BaseElevation`, `RBLX_Slope`, `RB
 
 | Setting | Default | Meaning |
 |---|---:|---|
-| Export three mesh LOD tiers | Off | Opt-in. Writes full, half-resolution and quarter-resolution render meshes only when enabled. Registered persistent assets allow one active render MeshPart per chunk; without published assets, all three are retained and visibility-switched. |
+| Export three mesh LOD tiers | Off | Opt-in. Writes full, half-resolution and quarter-resolution render meshes only when enabled. Registered persistent render assets (and the albedo atlas when present) allow one active tier to be loaded on demand; without the complete registry, only LOD0 is placed with Roblox `RenderFidelity.Automatic`. |
 | LOD High → Medium Distance | 600 studs | Bounding-sphere distance at which the client switches from full to half-resolution, with hysteresis applied. |
 | LOD Medium → Low Distance | 1,600 studs | Bounding-sphere distance at which the client switches from half to quarter-resolution. Must exceed the High → Medium distance. |
 | LOD Distance Hysteresis | 100 studs | Adds/removes a dead band around each threshold to prevent rapid tier toggling. |
@@ -238,7 +238,7 @@ Generated meshes carry `RBLX_Elevation`, `RBLX_BaseElevation`, `RBLX_Slope`, `RB
 | Render Fidelity | Performance | Roblox MeshPart render detail setting. Automatic adds engine-managed distance-based fidelity. |
 | Terrain Meshes Cast Shadows | On | Controls shadow casting on visible render MeshParts. Collision pieces never cast shadows. |
 
-Create chunks before exporting. Three-tier render LOD is opt-in. When enabled, registered persistent assets allow the generated LocalScript to load one active tier per chunk; without those assets, the compatibility path retains all three tiers and switches visibility. Imported chunk Models use atomic instance streaming so render geometry and collision proxies stream together when Workspace.StreamingEnabled is enabled. Single-tier packages use Roblox's native SLIM distant representation when supported. Version 1 packages remain importable with the legacy package-wide tier selector; newer packages use camera-distance transitions and multi-piece collision volumes.
+Create chunks before exporting. Three-tier render LOD is opt-in. When enabled, complete persistent render-mesh/albedo registration allows the generated LocalScript to load one active tier per chunk; without those assets, the importer places only LOD0 with Roblox's native Automatic render fidelity instead of retaining all three tiers. PBR image registration is optional and missing maps fall back to the albedo atlas. Imported chunk Models use atomic instance streaming so render geometry and collision proxies stream together when Workspace.StreamingEnabled is enabled. Single-tier packages use Roblox's native SLIM distant representation when supported. Version 1 packages remain importable with the legacy package-wide tier selector; newer registered asset packages use camera-distance transitions and multi-piece collision volumes.
 
 The Studio companion can explicitly publish every LOD and collision payload as Roblox Mesh assets. It stores the resulting asset IDs under ReplicatedStorage/RBLXTerrainMeshAssets; save the place to retain that registry. Asset publishing is a separate action from placement and requires Studio asset-publishing API availability and permissions. See docs/MESH_EXPORT.md.
 
