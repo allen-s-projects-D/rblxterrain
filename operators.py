@@ -3695,6 +3695,150 @@ class RBLX_OT_set_albedo_paint_brush(bpy.types.Operator):
             return {"CANCELLED"}
 
 
+def _ensure_regular_grid_uv_map(mesh, samples_x, samples_z):
+    """Return the active UV layer, creating the default world-grid map once."""
+    active = mesh.uv_layers.active
+    if active is not None:
+        return active
+    layer = mesh.uv_layers.new(name="RBLXTerrainUV")
+    for loop in mesh.loops:
+        vertex_index = int(loop.vertex_index)
+        z, x = divmod(vertex_index, int(samples_x))
+        if z >= samples_z:
+            raise ValueError("Generated mesh UV mapping found a vertex outside the regular grid")
+        layer.data[loop.index].uv = (
+            x / float(samples_x - 1),
+            1.0 - z / float(samples_z - 1),
+        )
+    return layer
+
+
+def _chunk_copy_active_uv_layer(source_mesh, target_mesh, samples_x,
+                                chunk_x_start, chunk_z_start,
+                                chunk_samples_x, chunk_samples_z):
+    """Copy the source active UV loop data into a newly generated chunk."""
+    source_layer = source_mesh.uv_layers.active
+    if source_layer is None:
+        return None
+    target_layer = target_mesh.uv_layers.new(name=source_layer.name)
+    for local_z in range(chunk_samples_z - 1):
+        for local_x in range(chunk_samples_x - 1):
+            source_polygon_index = (
+                (chunk_z_start + local_z) * (samples_x - 1)
+                + chunk_x_start + local_x
+            )
+            target_polygon_index = (
+                local_z * (chunk_samples_x - 1) + local_x
+            )
+            if (
+                source_polygon_index >= len(source_mesh.polygons)
+                or target_polygon_index >= len(target_mesh.polygons)
+            ):
+                raise ValueError("UV transfer found incomplete regular-grid face coverage")
+            source_polygon = source_mesh.polygons[source_polygon_index]
+            target_polygon = target_mesh.polygons[target_polygon_index]
+            if len(source_polygon.loop_indices) != len(target_polygon.loop_indices):
+                raise ValueError("UV transfer requires matching source and chunk face loops")
+            for source_loop, target_loop in zip(
+                source_polygon.loop_indices, target_polygon.loop_indices
+            ):
+                target_layer.data[target_loop].uv = source_layer.data[source_loop].uv
+    return target_layer
+
+
+def _mesh_lod_vertices_with_custom_uv(mesh, lod, local_positions, vertex_colors,
+                                      samples_x, samples_z):
+    """Build per-corner UV mesh data, splitting vertices at artist UV seams.
+
+    A reduced LOD cell samples its corner UV from the source quad immediately
+    inside that coarse cell. This preserves authored seams at coarse-cell
+    boundaries without creating degenerate topology or changing the terrain
+    heightfield coordinates.
+    """
+    uv_layer = mesh.uv_layers.active
+    if uv_layer is None:
+        indices = lod["source_indices"]
+        return (
+            [local_positions[index] for index in indices],
+            [vertex_colors[index] for index in indices],
+            [
+                (x / float(samples_x - 1), 1.0 - z / float(samples_z - 1))
+                for z in lod["z_samples"] for x in lod["x_samples"]
+            ],
+            list(lod["triangles"]),
+        )
+
+    polygon_lookup = {
+        tuple(sorted(int(index) for index in polygon.vertices)): polygon
+        for polygon in mesh.polygons
+    }
+
+    def uv_at_corner(quad_x, quad_z, vertex_index):
+        a = quad_z * samples_x + quad_x
+        face_key = tuple(sorted((a, a + 1, a + samples_x + 1, a + samples_x)))
+        polygon = polygon_lookup.get(face_key)
+        if polygon is None:
+            raise ValueError("Active UV map requires the original regular-grid quad topology")
+        for loop_index in polygon.loop_indices:
+            loop = mesh.loops[loop_index]
+            if int(loop.vertex_index) == int(vertex_index):
+                uv = tuple(float(value) for value in uv_layer.data[loop_index].uv)
+                if (
+                    len(uv) != 2
+                    or not all(math.isfinite(value) for value in uv)
+                    or any(value < 0.0 or value > 1.0 for value in uv)
+                ):
+                    raise ValueError(
+                        "Active UV map contains non-finite or out-of-range coordinates; "
+                        "pack the terrain UVs into the 0..1 image region."
+                    )
+                return uv
+        raise ValueError("Active UV map is missing a source face corner")
+
+    x_samples, z_samples = lod["x_samples"], lod["z_samples"]
+    out_positions, out_colors, out_uvs, out_triangles = [], [], [], []
+    vertex_lookup = {}
+
+    def output_index(source_index, uv):
+        key = (int(source_index), round(uv[0], 7), round(uv[1], 7))
+        index = vertex_lookup.get(key)
+        if index is None:
+            index = len(out_positions)
+            vertex_lookup[key] = index
+            out_positions.append(local_positions[source_index])
+            out_colors.append(vertex_colors[source_index])
+            out_uvs.append(uv)
+        return index
+
+    for row in range(len(z_samples) - 1):
+        z0, z1 = z_samples[row], z_samples[row + 1]
+        for column in range(len(x_samples) - 1):
+            x0, x1 = x_samples[column], x_samples[column + 1]
+            a = z0 * samples_x + x0
+            b = z0 * samples_x + x1
+            c = z1 * samples_x + x1
+            d = z1 * samples_x + x0
+            corner_uvs = (
+                uv_at_corner(x0, z0, a),
+                uv_at_corner(x1 - 1, z0, b),
+                uv_at_corner(x1 - 1, z1 - 1, c),
+                uv_at_corner(x0, z1 - 1, d),
+            )
+            corner_indices = (
+                output_index(a, corner_uvs[0]),
+                output_index(b, corner_uvs[1]),
+                output_index(c, corner_uvs[2]),
+                output_index(d, corner_uvs[3]),
+            )
+            out_triangles.append((
+                corner_indices[0], corner_indices[2], corner_indices[1]
+            ))
+            out_triangles.append((
+                corner_indices[0], corner_indices[3], corner_indices[2]
+            ))
+    return out_positions, out_colors, out_uvs, out_triangles
+
+
 class RBLX_OT_chunk_mesh(bpy.types.Operator):
     bl_idname = "rblx_terrain.chunk_mesh"
     bl_label = "Create Roblox Mesh Chunks"
@@ -3714,6 +3858,7 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
             depth = float(source.get("rblxterrain_depth_studs", 0))
             if nx < 2 or nz < 2 or len(source.data.vertices) != nx * nz:
                 raise ValueError("Active mesh is not a supported generated regular heightfield")
+            _ensure_regular_grid_uv_map(source.data, nx, nz)
             chunks = plan_grid_chunks(nx, nz, width, depth, max_chunks=MAX_MESH_CHUNKS)
             collection_name = source.name + "_RobloxChunks"
             collection = bpy.data.collections.get(collection_name)
@@ -3741,6 +3886,10 @@ class RBLX_OT_chunk_mesh(bpy.types.Operator):
                 mesh = bpy.data.meshes.new("%s_Chunk_%04d_Mesh" % (source.name, index))
                 mesh.from_pydata(local_verts, [], faces)
                 mesh.update()
+                _chunk_copy_active_uv_layer(
+                    source.data, mesh, nx, x0, z0,
+                    x1 - x0 + 1, z1 - z0 + 1,
+                )
                 for material in source.data.materials:
                     mesh.materials.append(material)
                 attribute_names = (
@@ -4037,17 +4186,21 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 selected_tiers = lod_specs if s.mesh_lod_enabled else lod_specs[:1]
                 for tier, stride, label in selected_tiers:
                     lod = grid_lod_indices(nx, nz, stride)
-                    selected_positions = [local_positions[source_index] for source_index in lod["source_indices"]]
-                    selected_colors = [render_vertex_colors[source_index] for source_index in lod["source_indices"]]
-                    selected_uvs = [uv_grid[source_index] for source_index in lod["source_indices"]]
-                    if len(lod["triangles"]) > MAX_MESH_TRIANGLES:
+                    (
+                        selected_positions, selected_colors, selected_uvs,
+                        selected_triangles,
+                    ) = _mesh_lod_vertices_with_custom_uv(
+                        chunk.data, lod, local_positions, render_vertex_colors,
+                        nx, nz,
+                    )
+                    if len(selected_triangles) > MAX_MESH_TRIANGLES:
                         raise ValueError("%s LOD%d exceeds the %d-triangle limit" % (
                             chunk.name, tier, MAX_MESH_TRIANGLES
                         ))
                     filename = "%s_Chunk_%04d_LOD%d.meshbin" % (safe_prefix, index, tier)
                     stats = write_mesh_binary(
                         os.path.join(self.directory, filename),
-                        selected_positions, lod["triangles"], selected_colors, uvs=selected_uvs
+                        selected_positions, selected_triangles, selected_colors, uvs=selected_uvs
                     )
                     total_mesh_payload_bytes += int(stats["bytes"])
                     validate_mesh_package_budgets(
