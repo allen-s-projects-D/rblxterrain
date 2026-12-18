@@ -29,7 +29,7 @@ from .rblxterrain.mesh_export import (
     MAX_MESH_PACKAGE_BYTES, MAX_MESH_PACKAGE_TEXTURE_BYTES,
     validate_mesh_package_budgets,
 )
-from .rblxterrain.mesh_volume import build_collision_volume, rasterize_displaced_heightfield, MAX_VOLUME_GRID_POINTS
+from .rblxterrain.mesh_volume import build_collision_volume, rasterize_displaced_heightfield, validate_closed_triangle_mesh, MAX_VOLUME_GRID_POINTS
 from .rblxterrain.pbr import bake_pbr_texture_maps, build_pbr_paint_grid
 from .rblxterrain.caves import build_geology_features, clip_manual_cave_features
 from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MAX_MESH_CHUNKS
@@ -4657,6 +4657,115 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                             "vertex_count": stats["vertex_count"],
                             "triangle_count": stats["triangle_count"],
                             "bytes": stats["bytes"],
+                        })
+
+                    # Additional closed artist-authored collision volumes can be
+                    # tagged with the Boolean custom property
+                    # rblxterrain_collision_source. They remain independent from
+                    # the heightfield SDF and support freeform underground geometry.
+                    chunk_min_x = collision_origin[0] - collision_width * 0.5
+                    chunk_max_x = collision_origin[0] + collision_width * 0.5
+                    chunk_min_z = collision_origin[2] - collision_depth * 0.5
+                    chunk_max_z = collision_origin[2] + collision_depth * 0.5
+                    authored_objects = sorted(
+                        (
+                            obj for obj in context.scene.objects
+                            if obj.type == "MESH"
+                            and bool(obj.get("rblxterrain_collision_source", False))
+                        ),
+                        key=lambda obj: obj.name,
+                    )
+                    for collision_object in authored_objects:
+                        collision_mesh = collision_object.data
+                        if not collision_mesh.polygons:
+                            raise ValueError(
+                                "Authored collision source %s has no faces"
+                                % collision_object.name
+                            )
+                        collision_mesh.calc_loop_triangles()
+                        authored_world = []
+                        for vertex in collision_mesh.vertices:
+                            world = collision_object.matrix_world @ vertex.co
+                            authored_world.append((
+                                float(world.x), float(world.z), float(world.y)
+                            ))
+                        authored_min_x = min(point[0] for point in authored_world)
+                        authored_max_x = max(point[0] for point in authored_world)
+                        authored_min_z = min(point[1] for point in authored_world)
+                        authored_max_z = max(point[1] for point in authored_world)
+                        if (
+                            authored_max_x < chunk_min_x - 1e-4
+                            or authored_min_x > chunk_max_x + 1e-4
+                            or authored_max_z < chunk_min_z - 1e-4
+                            or authored_min_z > chunk_max_z + 1e-4
+                        ):
+                            continue
+                        wholly_inside = (
+                            authored_min_x >= chunk_min_x - 1e-4
+                            and authored_max_x <= chunk_max_x + 1e-4
+                            and authored_min_z >= chunk_min_z - 1e-4
+                            and authored_max_z <= chunk_max_z + 1e-4
+                        )
+                        if not wholly_inside:
+                            raise ValueError(
+                                "Authored collision source %s crosses a terrain chunk boundary. "
+                                "Split it into separate closed watertight objects, one per chunk."
+                                % collision_object.name
+                            )
+                        local_authored = [
+                            (
+                                point[0] - collision_origin[0],
+                                point[1] - collision_origin[2],
+                                point[2] - collision_origin[1],
+                            )
+                            for point in authored_world
+                        ]
+                        authored_triangles = [
+                            (
+                                int(triangle.vertices[0]),
+                                int(triangle.vertices[2]),
+                                int(triangle.vertices[1]),
+                            )
+                            for triangle in collision_mesh.loop_triangles
+                        ]
+                        validate_closed_triangle_mesh(
+                            local_authored, authored_triangles
+                        )
+                        if len(local_authored) > 30000 or len(authored_triangles) > 19998:
+                            raise ValueError(
+                                "Authored collision source %s exceeds the per-MeshPart "
+                                "limits (30000 vertices / 19998 triangles). Reduce or split "
+                                "the closed mesh without opening its boundary."
+                                % collision_object.name
+                            )
+                        piece_index = len(collision_records)
+                        if piece_index >= 128:
+                            raise ValueError(
+                                "Chunk %d exceeds the 128 collision-piece limit after adding authored geometry"
+                                % index
+                            )
+                        filename = (
+                            "%s_Chunk_%04d_Collision_%03d_Authored.meshbin"
+                            % (safe_prefix, index, piece_index)
+                        )
+                        stats = write_mesh_binary(
+                            os.path.join(self.directory, filename),
+                            local_authored,
+                            authored_triangles,
+                            [fallback_rgb] * len(local_authored),
+                        )
+                        total_mesh_payload_bytes += int(stats["bytes"])
+                        validate_mesh_package_budgets(
+                            total_mesh_payload_bytes, total_texture_payload_bytes
+                        )
+                        collision_records.append({
+                            "file": filename,
+                            "piece_index": piece_index,
+                            "vertex_count": stats["vertex_count"],
+                            "triangle_count": stats["triangle_count"],
+                            "bytes": stats["bytes"],
+                            "source_object": collision_object.name,
+                            "representation": "authored_closed_mesh",
                         })
                     chunk_record["collision"] = {
                         "width_studs": collision_width,
