@@ -1,3 +1,6 @@
 # Optional dependency for GeoTIFF/COG, CRS reprojection and DEM mosaics.
 # Install this into Blender's bundled Python interpreter.
 rasterio>=1.3.10,<2.0
+
+# PROJ-based 3D / vertical datum coordinate transformations.
+pyproj>=3.6.1,<4.0
