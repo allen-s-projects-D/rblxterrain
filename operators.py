@@ -25,7 +25,8 @@ from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight
 from .rblxterrain.mesh_export import (
     grid_lod_indices, write_mesh_binary, encode_texture_rgba,
     write_image_texture_rgba, encode_image_pixels_rgba,
-    blend_albedo_rgba8_layers,
+    blend_albedo_rgba8_layers, blend_pbr_rgba8_layers,
+    pack_udim_tiles_rgba8, resize_rgba8_image,
     MAX_MESH_PACKAGE_BYTES, MAX_MESH_PACKAGE_TEXTURE_BYTES,
     validate_mesh_package_budgets,
 )
@@ -649,6 +650,94 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     )
     mesh_albedo_layer3_opacity: FloatProperty(
         name="Albedo Overlay 3 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_albedo_layer4_image: PointerProperty(
+        name="Albedo Overlay 4 Image", type=bpy.types.Image,
+        description="Optional additional albedo layer; blended over previous layers with a grayscale mask",
+    )
+    mesh_albedo_layer4_mask: PointerProperty(
+        name="Albedo Overlay 4 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask; white shows this layer and black hides it",
+    )
+    mesh_albedo_layer4_opacity: FloatProperty(
+        name="Albedo Overlay 4 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_albedo_layer5_image: PointerProperty(
+        name="Albedo Overlay 5 Image", type=bpy.types.Image,
+        description="Optional additional albedo layer; blended over previous layers with a grayscale mask",
+    )
+    mesh_albedo_layer5_mask: PointerProperty(
+        name="Albedo Overlay 5 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask; white shows this layer and black hides it",
+    )
+    mesh_albedo_layer5_opacity: FloatProperty(
+        name="Albedo Overlay 5 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_albedo_layer6_image: PointerProperty(
+        name="Albedo Overlay 6 Image", type=bpy.types.Image,
+        description="Optional additional albedo layer; blended over previous layers with a grayscale mask",
+    )
+    mesh_albedo_layer6_mask: PointerProperty(
+        name="Albedo Overlay 6 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask; white shows this layer and black hides it",
+    )
+    mesh_albedo_layer6_opacity: FloatProperty(
+        name="Albedo Overlay 6 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_albedo_layer7_image: PointerProperty(
+        name="Albedo Overlay 7 Image", type=bpy.types.Image,
+        description="Optional additional albedo layer; blended over previous layers with a grayscale mask",
+    )
+    mesh_albedo_layer7_mask: PointerProperty(
+        name="Albedo Overlay 7 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask; white shows this layer and black hides it",
+    )
+    mesh_albedo_layer7_opacity: FloatProperty(
+        name="Albedo Overlay 7 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_albedo_layer8_image: PointerProperty(
+        name="Albedo Overlay 8 Image", type=bpy.types.Image,
+        description="Optional additional albedo layer; blended over previous layers with a grayscale mask",
+    )
+    mesh_albedo_layer8_mask: PointerProperty(
+        name="Albedo Overlay 8 Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask; white shows this layer and black hides it",
+    )
+    mesh_albedo_layer8_opacity: FloatProperty(
+        name="Albedo Overlay 8 Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_normal_overlay_image: PointerProperty(
+        name="Normal Overlay Image", type=bpy.types.Image,
+        description="Optional additional normal map blended over the generated or authored base map",
+    )
+    mesh_normal_overlay_mask: PointerProperty(
+        name="Normal Overlay Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for the normal overlay",
+    )
+    mesh_normal_overlay_opacity: FloatProperty(
+        name="Normal Overlay Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_roughness_overlay_image: PointerProperty(
+        name="Roughness Overlay Image", type=bpy.types.Image,
+        description="Optional additional roughness map blended over the generated or authored base map",
+    )
+    mesh_roughness_overlay_mask: PointerProperty(
+        name="Roughness Overlay Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for the roughness overlay",
+    )
+    mesh_roughness_overlay_opacity: FloatProperty(
+        name="Roughness Overlay Opacity", default=1.0, min=0.0, max=1.0,
+    )
+    mesh_metalness_overlay_image: PointerProperty(
+        name="Metalness Overlay Image", type=bpy.types.Image,
+        description="Optional additional metalness map blended over the generated or authored base map",
+    )
+    mesh_metalness_overlay_mask: PointerProperty(
+        name="Metalness Overlay Mask", type=bpy.types.Image,
+        description="Optional Non-Color grayscale mask for the metalness overlay",
+    )
+    mesh_metalness_overlay_opacity: FloatProperty(
+        name="Metalness Overlay Opacity", default=1.0, min=0.0, max=1.0,
     )
     mesh_normal_image: PointerProperty(
         name="Authored Tangent Normal Image", type=bpy.types.Image,
