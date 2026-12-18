@@ -692,8 +692,16 @@ def read_geospatial_dem_sources(
         raster_band = mosaic[0]
         band = np.asarray(raster_band.filled(np.nan), dtype=np.float64)
         valid = np.isfinite(band) & ~np.ma.getmaskarray(raster_band)
-        if band.ndim != 2 or min(band.shape) < 3 or not valid.any():
-            raise ValueError("Projected DEM mosaic contains no valid 3 x 3 elevation area")
+        if band.ndim != 2 or min(band.shape) < 2:
+            raise ValueError(
+                "Projected DEM mosaic is smaller than 2 x 2 samples (%s)"
+                % (tuple(band.shape),)
+            )
+        if not valid.any():
+            raise ValueError(
+                "Projected DEM mosaic contains no valid elevation samples (%s)"
+                % (tuple(band.shape),)
+            )
         band *= vertical_scale
         band[~valid] = 0.0
         minimum = float(band[valid].min())
