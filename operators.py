@@ -2009,13 +2009,11 @@ class RBLX_OT_generate(bpy.types.Operator):
             region_state_json.encode("utf-8")
         ).hexdigest()
         obj["rblxterrain_region_state_sha256"] = region_state_sha256
-        base_field_signature = _terrain_field_signature(cfg, s.sea_level_y)
-        obj["rblxterrain_field_signature"] = hashlib.sha256(
-            (
-                base_field_signature + ":" + layer_stack_sha256
-                + ":" + region_state_sha256
-            ).encode("ascii")
-        ).hexdigest()
+        # Persist the same composite signature used by connected editing so
+        # changes to automatic surface composition invalidate stale mesh data.
+        obj["rblxterrain_field_signature"] = _terrain_generation_field_signature(
+            s, context.scene
+        )
         obj["rblxterrain_seed"] = s.seed
         obj["rblxterrain_region_profile"] = s.region_profile
         obj["rblxterrain_climate_profile"] = s.biome
