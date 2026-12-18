@@ -516,6 +516,33 @@ def _automatic_projected_crs(datasets, source_crs_values):
     return "EPSG:%d" % ((32600 if latitude >= 0.0 else 32700) + zone)
 
 
+def _scaled_first_merge_method(scales, offsets):
+    """Build a Rasterio merge callback that applies each source band's physical
+    scale/offset while preserving the existing first-valid-source precedence.
+    """
+    import numpy as np
+
+    scales = tuple(float(value) for value in scales)
+    offsets = tuple(float(value) for value in offsets)
+    if not scales or len(scales) != len(offsets):
+        raise ValueError("Raster band scale and offset lists must have matching entries")
+    if not all(math.isfinite(value) for value in scales + offsets):
+        raise ValueError("Raster band scale/offset metadata must be finite")
+
+    def copy_scaled_first(merged_data, new_data, merged_mask, new_mask,
+                          index=0, **_kwargs):
+        source_index = int(index)
+        if source_index < 0 or source_index >= len(scales):
+            raise ValueError("Raster merge returned an invalid source index")
+        copy_mask = np.empty_like(merged_mask, dtype=bool)
+        np.logical_not(new_mask, out=copy_mask)
+        np.logical_and(merged_mask, copy_mask, out=copy_mask)
+        scaled_data = new_data * scales[source_index] + offsets[source_index]
+        np.copyto(merged_data, scaled_data, where=copy_mask, casting="unsafe")
+
+    return copy_scaled_first
+
+
 def read_geospatial_dem_sources(
     filepaths,
     *,
@@ -565,6 +592,8 @@ def read_geospatial_dem_sources(
     virtual_datasets = []
     try:
         source_crs_values = []
+        source_band_scales = []
+        source_band_offsets = []
         fingerprints = []
         for path in paths:
             open_path = path
@@ -588,13 +617,21 @@ def read_geospatial_dem_sources(
                 )
             if dataset.count < 1:
                 raise ValueError("%s contains no elevation band" % os.path.basename(path))
-            scale = float(dataset.scales[0] or 1.0)
-            offset = float(dataset.offsets[0] or 0.0)
-            if abs(scale - 1.0) > 1e-12 or abs(offset) > 1e-12:
+            scale_values = dataset.scales
+            offset_values = dataset.offsets
+            band_scale = float(
+                scale_values[0] if scale_values and scale_values[0] is not None else 1.0
+            )
+            band_offset = float(
+                offset_values[0] if offset_values and offset_values[0] is not None else 0.0
+            )
+            if not math.isfinite(band_scale) or not math.isfinite(band_offset):
                 raise ValueError(
-                    "%s uses a non-default band scale/offset. Convert the band to physical elevation values before importing."
+                    "%s has non-finite elevation band scale/offset metadata."
                     % os.path.basename(path)
                 )
+            source_band_scales.append(band_scale)
+            source_band_offsets.append(band_offset)
             source_crs_values.append(assigned_crs)
             try:
                 checksum = dataset.checksum(1)
@@ -611,6 +648,8 @@ def read_geospatial_dem_sources(
                 "width": int(dataset.width),
                 "height": int(dataset.height),
                 "nodata": nodata,
+                "band_scale": band_scale,
+                "band_offset": band_offset,
             })
 
         if target_crs:
@@ -683,7 +722,9 @@ def read_geospatial_dem_sources(
             res=(output_resolution_x, output_resolution_y),
             nodata=float("nan"),
             dtype="float32",
-            method="first",
+            method=_scaled_first_merge_method(
+                source_band_scales, source_band_offsets
+            ),
             resampling=Resampling.bilinear,
             masked=True,
         )
