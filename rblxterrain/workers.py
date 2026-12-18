@@ -9,12 +9,18 @@ from dataclasses import asdict, is_dataclass
 def _generate_heightfield_worker(config_values, sender):
     """Spawn target: import only pure terrain code; never touch Blender data."""
     try:
-        from . import TerrainConfig, generate_heightfield
-        result = generate_heightfield(TerrainConfig(**config_values))
-        sender.send((True, result))
+        from . import TerrainConfig, generate_heightfield_steps
+        steps = generate_heightfield_steps(TerrainConfig(**config_values))
+        while True:
+            try:
+                update = next(steps)
+            except StopIteration as completed:
+                sender.send(("result", completed.value))
+                break
+            sender.send(("progress", update))
     except BaseException:
         try:
-            sender.send((False, traceback.format_exc()))
+            sender.send(("error", traceback.format_exc()))
         except (BrokenPipeError, EOFError, OSError):
             pass
     finally:
@@ -50,10 +56,19 @@ def generate_heightfield_process_steps(config, poll_seconds=0.1):
         started_at = time.monotonic()
         while True:
             if receiver.poll(interval):
-                succeeded, payload = receiver.recv()
+                message_type, payload = receiver.recv()
+                if message_type == "progress":
+                    yield {
+                        "stage": "base",
+                        "progress": max(0.0, min(1.0, float(payload.get("progress", 0.0)))),
+                        "message": str(payload.get("message", "Generating base terrain in an isolated process")),
+                    }
+                    continue
                 process.join()
-                if not succeeded:
+                if message_type == "error":
                     raise RuntimeError("Isolated terrain worker failed:\n" + str(payload))
+                if message_type != "result":
+                    raise RuntimeError("Isolated terrain worker returned an unknown message type")
                 if process.exitcode != 0:
                     raise RuntimeError(
                         "Isolated terrain worker returned data but exited with code %s"
@@ -63,10 +78,10 @@ def generate_heightfield_process_steps(config, poll_seconds=0.1):
             if not process.is_alive():
                 process.join()
                 if receiver.poll():
-                    succeeded, payload = receiver.recv()
-                    if succeeded:
-                        return payload
-                    raise RuntimeError("Isolated terrain worker failed:\n" + str(payload))
+                    # The last progress or result message can arrive as the
+                    # process exits. Keep draining instead of treating progress
+                    # as a completed field.
+                    continue
                 raise RuntimeError(
                     "Isolated terrain worker exited with code %s without returning a field"
                     % process.exitcode
@@ -74,8 +89,8 @@ def generate_heightfield_process_steps(config, poll_seconds=0.1):
             elapsed = time.monotonic() - started_at
             yield {
                 "stage": "base",
-                "progress": 0.15,
-                "message": "Generating base terrain in an isolated process (%.0f s)" % elapsed,
+                "progress": 0.0,
+                "message": "Starting isolated base terrain worker (%.0f s)" % elapsed,
             }
     finally:
         if started and process.is_alive():
