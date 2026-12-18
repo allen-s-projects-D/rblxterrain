@@ -614,8 +614,26 @@ class EnvironmentalGenerationTests(unittest.TestCase):
         self.assertTrue(manifest["instances"])
         for item in manifest["instances"]:
             self.assertEqual(item["environmental_context"]["moisture"], 0.95)
-            self.assertGreater(item["ecology"]["water_availability"], 0.60)
-            self.assertLess(item["ecology"]["water_availability"], 0.85)
+            self.assertGreater(item["ecology"]["water_availability"], 0.80)
+            self.assertLessEqual(item["ecology"]["water_availability"], 1.0)
+
+        dry_moisture = [[0.10 for _ in range(72)] for _ in range(72)]
+        dry_manifest = scatter(
+            height, slope, biome, 128, 128, 0, 0, 288, 288,
+            tree_density=0.0, rock_density=0.8, vegetation_density=0.0,
+            debris_density=0.0, riverbank_density=0.0, ice_density=0.0,
+            tree_spacing_studs=16.0, rock_spacing_studs=16.0,
+            vegetation_spacing_studs=16.0, debris_spacing_studs=16.0,
+            riverbank_spacing_studs=16.0, ice_spacing_studs=16.0,
+            moisture_grid=dry_moisture, water_proximity_grid=water_proximity,
+            collision_enabled=False, ecology_enabled=True,
+            fire_return_interval_years=0,
+        )
+        self.assertTrue(dry_manifest["instances"])
+        self.assertTrue(all(
+            item["ecology"]["water_availability"] < manifest["instances"][index]["ecology"]["water_availability"]
+            for index, item in enumerate(dry_manifest["instances"])
+        ))
 
     def test_riparian_placement_is_driven_by_water_proximity(self):
         height = [[0.62 for _ in range(56)] for _ in range(56)]

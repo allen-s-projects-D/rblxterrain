@@ -1110,7 +1110,7 @@ def build_environment_manifest(
                         0.72 + 0.28 * _random01(cell_x, cell_z, seed, salt + 21)
                     ))),
                     "_water_availability": max(0.0, min(1.0,
-                        moisture * 0.72 + water_influence * 0.28
+                        moisture
                         + (_cluster_noise(world_x, world_z, seed, salt + 22) - 0.5) * 0.16
                     )),
                     "_fire_risk": _BIOME_FIRE_RISK.get(biome_id, 0.3),
