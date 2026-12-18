@@ -467,7 +467,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     )
     generation_use_process_worker: BoolProperty(
         name="Use Isolated Generation Worker",
-        description="Compute the base heightfield in a spawned process; Blender data is only touched on the main thread",
+        description="Run base heightfield, hydraulic erosion and thermal/scree calculations in an isolated background process; Blender data is only touched on the foreground thread",
         default=False,
     )
     generation_memory_calibration_ratio: FloatProperty(
