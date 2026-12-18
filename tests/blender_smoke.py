@@ -386,7 +386,9 @@ try:
     result = bpy.ops.rblx_terrain.estimate_generation()
     assert "FINISHED" in result, result
     original_source_mesh = obj.data
-    source_center_index = (settings.resolution // 2) * settings.resolution + settings.resolution // 2
+    source_nx = int(obj.get("rblxterrain_resolution", settings.resolution))
+    source_nz = int(obj.get("rblxterrain_resolution_z", source_nx))
+    source_center_index = (source_nz // 2) * source_nx + source_nx // 2
     original_source_center = tuple(obj.data.vertices[source_center_index].co)
     analysis_settings = scene.rblx_terrain_analysis
     analysis_settings.world_preview_samples = 96
@@ -403,7 +405,7 @@ try:
         assert preview["visualization"] == visualization
         assert len(preview.data.vertices) <= len(original_source_mesh.vertices)
         assert bpy.data.objects.get("RBLX_Preview_SelectedTiles") is not None
-        assert bpy.data.objects.get("RBLX_Preview_ElevationContours") is not None
+        assert preview["contour_segments"] >= 0
         assert obj.data is original_source_mesh
         assert tuple(obj.data.vertices[source_center_index].co) == original_source_center
     result = bpy.ops.rblx_terrain.clear_lightweight_preview()

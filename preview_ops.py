@@ -270,7 +270,7 @@ def _preview_colors(source, x_indices, z_indices, visualization):
 
     if visualization == "ELEVATION":
         values = [
-            float(source.data.vertices[z * nx + x].co.z) + float(source.location.z)
+            float((source.matrix_world @ source.data.vertices[z * nx + x].co).z)
             for z in z_indices for x in x_indices
         ]
         return [_linear_color(color) for color in colorize_values(values)]

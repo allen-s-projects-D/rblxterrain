@@ -857,7 +857,7 @@ def _draw_world_designer(layout, context, query=None, actions=None):
     if not query:
         row = layout.row(align=True)
         row.operator("rblx_terrain.update_world_region_local", text="Update Region Locally", icon="MOD_DISPLACE")
-        row.operator("rblx_terrain.update_world_region", text="Rebuild Full Stack", icon="FILE_REFRESH")
+        row.operator("rblx_terrain.update_world_region", text="Update Selected Region", icon="FILE_REFRESH")
 
 
 def _draw_world_preview_controls(layout, context):

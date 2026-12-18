@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Tests for deterministic regional terrain and climate blending."""
 
+import math
 import unittest
 
 from rblxterrain.regions import (
