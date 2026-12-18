@@ -407,7 +407,7 @@ _SECTIONS = (
             "mesh_lod_medium_distance", "mesh_lod_low_distance",
             "mesh_lod_hysteresis", "mesh_collision_enabled",
             "mesh_collision_voxel_size", "mesh_collision_bottom_depth",
-            "mesh_collision_fidelity", "mesh_render_fidelity", "mesh_cast_shadows",
+            "mesh_collision_fidelity", "mesh_collision_precision", "mesh_render_fidelity", "mesh_cast_shadows",
             "export_include_caves", "export_include_water", "environment_enabled",
         ),
         "actions": (
@@ -517,6 +517,7 @@ _PROPERTY_ALIASES = {
     "mesh_collision_enabled": ("mesh collision", "collision volume"),
     "mesh_collision_voxel_size": ("collision resolution",),
     "mesh_collision_fidelity": ("collision fidelity",),
+    "mesh_collision_precision": ("tunable collision precision",),
     "mesh_render_fidelity": ("render fidelity",),
     "mesh_cast_shadows": ("mesh shadows",),
 }
