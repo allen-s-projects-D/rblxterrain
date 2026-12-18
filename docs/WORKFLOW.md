@@ -209,8 +209,11 @@ To create reusable inventory assets, select the same package and click Publish/u
 1. Choose **Large World Preview**, **World Authoring** or **High Detail** under World Dimensions → Resolution Strategy. Manual mode continues to use Grid Resolution.
 2. Run **Estimate Generation Memory**. Adjust the Generation RAM Limit or choose a coarser strategy when the conservative estimate is above the available memory budget.
 3. Generate terrain. The interactive modal operator reports row, erosion and mesh progress; press **Esc** to cancel before the replacement mesh is committed.
-4. Use **Create Adaptive World Preview** for a lightweight inspection copy of a dense source mesh. It does not change the source geometry. Keep the exact 4-stud voxel preview for small areas where stepped height cells are specifically required.
-5. When shaping or eroding connected terrain tiles, inspect any shared-edge warning. Regenerate neighboring tiles with matching world settings or repair the boundary before production handoff.
+4. Use **Preview & Analysis → Create Adaptive World Preview** to create a full-world, decimated inspection surface. Select export-material, biome, elevation, slope, hydrology or geology colors and set the preview sample limit (64–512 per axis). Enable export-tile boundaries and elevation contours as needed. The preview is a separate proxy and does not change the source mesh or exactly reproduce the native 4-stud voxel result.
+5. For hydrology, the preview visualizes stored flow accumulation or inferred water proximity while existing river, lake and waterfall meshes remain in the scene. For geology, it shows lithology and optional low-resolution cave/chamber/overhang descriptors; it does not cut open the landscape to show true underground voxel geometry.
+6. Use **Create Character Scale Dummy** to place the approximately 5-stud humanoid reference on the terrain. Use the existing 4-stud voxel preview for small regions where stepped height cells are specifically required.
+7. In World Designer, edit a mountain or other region and use **Update Region Locally (Fast)** to re-evaluate the region and feathered transition without running unrelated global procedural layers. Use **Update Selected Region** when a changed global layer or downstream full-world stage must be recalculated.
+8. When shaping or eroding connected terrain tiles, inspect any shared-edge warning. Regenerate neighboring tiles with matching world settings or repair the boundary before production handoff.
 
 Adaptive authoring resolution does not change Roblox export sampling: heightmap export remains one pixel per 4 × 4-stud Terrain voxel. See [PERFORMANCE.md](PERFORMANCE.md) for how progress, caches, memory guards, local region updates and seam diagnostics work.
 

@@ -7,7 +7,7 @@ World Designer adds editable world-space regional layers to the procedural terra
 - Editable closed Poly and Bezier boundary curves.
 - Freehand region drawing in the 3D Viewport.
 - Per-region terrain profile, climate, biome, feature type and noise configuration.
-- Regional elevation offsets, lake/plateau elevations, and feathered transition distances.
+- Regional elevation offsets, ridge profile, localized hydraulic erosion and snow-coverage bias, with feathered transitions.
 - Priority ordering for overlapping regions.
 - Region feature modes for mountain ranges, lakes, swamps, forests, plateaus and coastlines.
 - Region update and deletion through the ordered procedural layer stack, preserving separate manual sculpt offsets and paint.
@@ -43,6 +43,8 @@ The default Polygon and Bezier buttons create an editable rectangular starting b
 | Macro / Hill / Mountain Relief | Scales broad variation, rolling terrain and ridgeline contribution independently. |
 | Ridge Frequency / Direction / Sharpness | Controls ridge spacing, orientation and crest profile. |
 | Valley Definition | Controls the separation between ridge systems. |
+| Regional Erosion Intensity | Runs a deterministic, bounded hydraulic erosion pass inside the region and blends it through the transition (0 disables it). |
+| Snow Coverage Bias | Adds or suppresses automatic snow cover inside the region and its transition (-1 to +1). |
 | Noise Seed Offset | Adds stable per-region variation while preserving shared samples across adjoining tiles. |
 | Lake Water Level Offset / Lake Depth | Sets the lake surface relative to the configured world sea level and the target basin depth. |
 | Plateau Elevation / Flatten Strength | Sets the plateau top relative to sea level and controls how strongly the terrain is graded toward it. |
@@ -73,21 +75,21 @@ The region mask and procedural noise use absolute world coordinates. With the sa
 
 ## Editing one region
 
-Select a region and use **Update Selected Region** after changing its boundary or properties.
+Select a region and choose the update mode after changing its boundary or properties.
 
-The operation:
-- Reuses the terrain's stored RBLX_WorldBaseElevation.
-- Reapplies all enabled regions in priority order so overlapping regions remain correct.
-- Rewrites terrain vertex elevations only inside the union of that region's previous and current bounds, including the transition feather.
-- Preserves the difference between the current surface and its previous regional base as a sculpt offset.
-- Refreshes slope, biome, climate and generated material fields so the edited region and its overlap transitions remain consistent.
-- Preserves manually painted material colors where they differ from the previous automatic material colors.
+**Update Selected Region** uses the normal ordered procedural-layer workflow. When the terrain has a procedural layer stack, it reevaluates the stack and downstream erosion/biome stages, then reapplies saved sculpt offsets and manual paint.
 
-The original procedural heightfield and erosion are not regenerated for a local region update. Regional overlays are recomputed over the stored authoring grid to resolve priority and biome overlaps; the terrain mesh elevation vertices outside the changed region bounds are left untouched.
+**Update Region Locally (Fast)** skips the global procedural stack. It uses the stored world-base heightfield, reapplies enabled regional overlays in priority order and updates only the selected region's previous/current bounds plus transition. Use it for rapid local iteration when unrelated global layers do not need to be recalculated. It is not a substitute for a full-stack rebuild after changing a global layer.
+
+Both update modes preserve stored sculpt offsets and manually painted material colors when those differ from the previous automatic paint. They also refresh the affected region's slope, climate, biome and generated material fields.
+
+The standard **Update Selected Region** operation reevaluates the ordered procedural layer stack when one is present, including downstream erosion and biome stages. It may therefore recalculate terrain beyond the selected region; use it when a global layer or downstream world stage has changed.
+
+The **Update Region Locally (Fast)** operation deliberately skips the original procedural stack and global erosion. It starts from the stored RBLX_WorldBaseElevation, reapplies enabled regions in priority order, and rewrites mesh elevation vertices only within the union of the selected region's previous/current bounds and feathered transition. Regional climate, snow, biome, attributes and material calculations can still read the full regular-grid field to preserve overlap consistency, but unrelated mesh elevations remain unchanged.
 
 Use **Delete Selected Region** to remove a region. The previous region bounds are restored from the stored world base and all remaining regions are reapplied. Existing sculpt offsets are preserved.
 
-Region updates require an unchunked regular-grid terrain generated with World Designer support. When the procedural layer stack is present, region updates and deletion rerun the ordered layer evaluator so erosion and biome stages downstream from regional shaping remain consistent. Manual sculpt deltas, material paint and manual biome overrides are captured and reapplied separately. If the terrain has already been split into Roblox mesh chunks, regenerate the unchunked source mesh before updating regions.
+Region updates require an unchunked regular-grid terrain generated with World Designer support. The standard region update and deletion rerun the ordered layer evaluator when a procedural stack is present so downstream erosion and biome stages remain consistent. The fast local update explicitly bypasses that stack. Manual sculpt deltas, material paint and manual biome overrides are captured and reapplied separately. If the terrain has already been split into Roblox mesh chunks, regenerate the unchunked source mesh before updating regions.
 
 ## Regeneration and export
 

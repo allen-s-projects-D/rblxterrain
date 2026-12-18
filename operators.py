@@ -1467,14 +1467,17 @@ def _merge_layer_region_fields(target, source, layer, mask):
             weight *= mask_values
         old_temperature = np.asarray(target["temperature_bias"], dtype=np.float32)
         old_moisture = np.asarray(target["moisture_bias"], dtype=np.float32)
+        old_snow = np.asarray(target["snow_coverage_bias"], dtype=np.float32)
         source_temperature = np.asarray(source["temperature_bias"], dtype=np.float32)
         source_moisture = np.asarray(source["moisture_bias"], dtype=np.float32)
+        source_snow = np.asarray(source["snow_coverage_bias"], dtype=np.float32)
         target["temperature_bias"] = (
             old_temperature * (1.0 - weight) + source_temperature * weight
         )
         target["moisture_bias"] = (
             old_moisture * (1.0 - weight) + source_moisture * weight
         )
+        target["snow_coverage_bias"] = old_snow * (1.0 - weight) + source_snow * weight
         old_ids = np.asarray(target["biome_ids"], dtype=np.uint8)
         old_strengths = np.asarray(target["biome_strengths"], dtype=np.float32)
         source_ids = np.asarray(source["biome_ids"], dtype=np.uint8)
@@ -1498,6 +1501,10 @@ def _merge_layer_region_fields(target, source, layer, mask):
                     target["moisture_bias"][z][x] * (1.0 - weight)
                     + float(source["moisture_bias"][z][x]) * weight
                 )
+                target["snow_coverage_bias"][z][x] = (
+                    target["snow_coverage_bias"][z][x] * (1.0 - weight)
+                    + float(source["snow_coverage_bias"][z][x]) * weight
+                )
                 source_strength = float(source["biome_strengths"][z][x]) * weight
                 if source_strength > float(target["biome_strengths"][z][x]):
                     target["biome_ids"][z][x] = int(source["biome_ids"][z][x])
@@ -1514,6 +1521,7 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
         "biome_strengths": [[0.0 for _ in range(rows)] for _ in range(rows)],
         "temperature_bias": [[0.0 for _ in range(rows)] for _ in range(rows)],
         "moisture_bias": [[0.0 for _ in range(rows)] for _ in range(rows)],
+        "snow_coverage_bias": [[0.0 for _ in range(rows)] for _ in range(rows)],
     }
     region_fields = neutral_region_fields
     world_base_grid = [None]
@@ -2082,12 +2090,14 @@ class RBLX_OT_generate(bpy.types.Operator):
             "biome_strengths": [],
             "temperature_bias": [],
             "moisture_bias": [],
+            "snow_coverage_bias": [],
         }
         for z in range(n):
             biome_id_row = [BIOME_IDS["GRASSLAND"]] * n
             biome_strength_row = [1.0 - biome_opacity] * n
             temperature_row = []
             moisture_row = []
+            snow_row = []
             for x in range(n):
                 temperature_row.append(
                     float(region_fields["temperature_bias"][z][x]) * biome_opacity
@@ -2095,6 +2105,7 @@ class RBLX_OT_generate(bpy.types.Operator):
                 moisture_row.append(
                     float(region_fields["moisture_bias"][z][x]) * biome_opacity
                 )
+                snow_row.append(float(region_fields["snow_coverage_bias"][z][x]) * biome_opacity)
                 if biome_mask is not None and biome_mask[z][x] < 0.5:
                     biome_strength_row[x] = 1.0
                 if region_fields["biome_strengths"][z][x] > 0.0:
@@ -2104,6 +2115,7 @@ class RBLX_OT_generate(bpy.types.Operator):
             biome_region_fields["biome_strengths"].append(biome_strength_row)
             biome_region_fields["temperature_bias"].append(temperature_row)
             biome_region_fields["moisture_bias"].append(moisture_row)
+            biome_region_fields["snow_coverage_bias"].append(snow_row)
             if (z + 1) % 16 == 0 or z == n - 1:
                 yield {
                     "stage": "attributes",
@@ -2133,6 +2145,7 @@ class RBLX_OT_generate(bpy.types.Operator):
             biome_override_strength_grid=combined_strengths,
             temperature_bias_grid=biome_region_fields["temperature_bias"],
             moisture_bias_grid=biome_region_fields["moisture_bias"],
+            snow_coverage_bias_grid=biome_region_fields["snow_coverage_bias"],
             slope_degrees_grid=slope_degrees_grid,
             aspect_degrees_grid=aspect_degrees_grid,
             curvature_index_grid=curvature_index_grid,

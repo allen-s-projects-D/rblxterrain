@@ -846,6 +846,7 @@ def _draw_world_designer(layout, context, query=None, actions=None):
         properties.extend((
             "macro_relief", "hill_relief", "mountain_relief", "ridge_frequency",
             "range_direction", "ridge_sharpness", "valley_strength",
+            "erosion_strength", "snow_coverage_bias",
             "export_caves", "export_environment", "export_water",
         ))
     column = layout.column(align=True)
@@ -853,8 +854,32 @@ def _draw_world_designer(layout, context, query=None, actions=None):
     column.use_property_decorate = False
     for identifier in properties:
         column.prop(region_settings, identifier)
+    if not query:
+        row = layout.row(align=True)
+        row.operator("rblx_terrain.update_world_region_local", text="Update Region Locally", icon="MOD_DISPLACE")
+        row.operator("rblx_terrain.update_world_region", text="Update Selected Region", icon="FILE_REFRESH")
 
 
+def _draw_world_preview_controls(layout, context):
+    settings = context.scene.rblx_terrain_analysis
+    box = layout.box()
+    box.label(text="World Preview Display", icon="VIEW_CAMERA")
+    column = box.column(align=True)
+    column.use_property_split = True
+    column.prop(settings, "world_preview_visualization")
+    column.prop(settings, "world_preview_samples")
+    column.prop(settings, "world_preview_tile_boundaries")
+    column.prop(settings, "world_preview_contours")
+    if settings.world_preview_contours:
+        column.prop(settings, "contour_interval")
+    if settings.world_preview_visualization == "GEOLOGY":
+        column.prop(settings, "world_preview_geology_features")
+    row = box.row(align=True)
+    row.operator("rblx_terrain.clear_lightweight_preview", text="Clear World Preview", icon="TRASH")
+    if settings.world_preview_visualization == "HYDROLOGY":
+        box.label(text="Existing rivers, lakes and waterfalls remain visible.", icon="INFO")
+    elif settings.world_preview_visualization == "GEOLOGY":
+        box.label(text="Cave paths and overhangs are low-resolution descriptors, not a voxel cutaway.", icon="INFO")
 
 
 def _draw_export_tile_selector(layout, context, query=None):
@@ -1118,6 +1143,9 @@ class RBLX_PT_terrain(bpy.types.Panel):
                                 actions=actions, show_notes=False,
                             )
                             _draw_export_tile_selector(body, context, query=query)
+                        elif section["id"] == "preview_analysis":
+                            _draw_section_contents(body, settings, section, properties=properties, actions=actions, show_notes=False)
+                            _draw_world_preview_controls(body, context)
                         else:
                             _draw_section_contents(
                                 body,
@@ -1150,6 +1178,9 @@ class RBLX_PT_terrain(bpy.types.Panel):
                 elif section["id"] == "output_export":
                     _draw_section_contents(body, settings, section)
                     _draw_export_tile_selector(body, context)
+                elif section["id"] == "preview_analysis":
+                    _draw_section_contents(body, settings, section)
+                    _draw_world_preview_controls(body, context)
                 else:
                     _draw_section_contents(body, settings, section)
 

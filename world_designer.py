@@ -153,6 +153,10 @@ class RBLX_PG_WorldRegion(bpy.types.PropertyGroup):
     )
     ridge_sharpness: FloatProperty(name="Ridge Sharpness", default=0.7, min=0.25, max=1.5)
     valley_strength: FloatProperty(name="Valley Definition", default=0.5, min=0.0, max=1.0)
+    erosion_strength: FloatProperty(name="Regional Erosion Intensity", default=0.0, min=0.0, max=3.0,
+        description="Bounded hydraulic erosion applied inside this region and its transition")
+    snow_coverage_bias: FloatProperty(name="Snow Coverage Bias", default=0.0, min=-1.0, max=1.0,
+        description="Add or suppress automatic snow coverage in this region")
     seed_offset: IntProperty(
         name="Noise Seed Offset", description="Stable per-region variation independent of tile partition",
         default=0, min=-1000000, max=1000000,
@@ -615,6 +619,8 @@ def collect_world_region_specs(scene):
             "range_direction": math.degrees(settings.range_direction),
             "ridge_sharpness": settings.ridge_sharpness,
             "valley_strength": settings.valley_strength,
+            "erosion_strength": settings.erosion_strength,
+            "snow_coverage_bias": settings.snow_coverage_bias,
             "seed_offset": settings.seed_offset,
         })
     specs.sort(key=lambda item: (item["priority"], item["name"].casefold()))
@@ -895,14 +901,14 @@ def _write_point_attribute(mesh, name, data_type, values):
     return attribute
 
 
-def _rebuild_region_area(context, source, region_object=None, bounds_override=None):
+def _rebuild_region_area(context, source, region_object=None, bounds_override=None, force_local=False):
     settings = context.scene.rblx_terrain
     # The layered generator is now the source of truth for regional height,
     # erosion and biome stages. A local mask-only rebuild would bypass later
     # procedural layers and could produce a surface different from Generate.
     # Re-run the ordered stack instead; Generate captures/reapplies the user's
     # sculpt delta independently before writing the new mesh.
-    if getattr(settings, "layers", None) is not None and len(settings.layers):
+    if not force_local and getattr(settings, "layers", None) is not None and len(settings.layers):
         if source is None or source.type != "MESH":
             raise ValueError("Generate terrain before updating a World Designer region")
         if bpy.data.collections.get(source.name + "_RobloxChunks") is not None:
@@ -1027,6 +1033,7 @@ def _rebuild_region_area(context, source, region_object=None, bounds_override=No
             biome_override_strength_grid=combined_strengths,
             temperature_bias_grid=region_fields["temperature_bias"],
             moisture_bias_grid=region_fields["moisture_bias"],
+            snow_coverage_bias_grid=region_fields["snow_coverage_bias"],
             slope_degrees_grid=morphology["slope_degrees"],
             aspect_degrees_grid=morphology["aspect_degrees"],
             curvature_index_grid=morphology["curvature_index"],
@@ -1116,6 +1123,28 @@ class RBLX_OT_update_world_region(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class RBLX_OT_update_world_region_local(bpy.types.Operator):
+    bl_idname = "rblx_terrain.update_world_region_local"
+    bl_label = "Update Region Locally (Fast)"
+    bl_description = "Patch only the selected region and transition without rerunning unrelated global layers"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        region_object = context.view_layer.objects.active
+        if (region_object is None or region_object.type != "CURVE"
+                or not region_object.rblx_world_region.is_region):
+            self.report({"ERROR"}, "Select a World Designer region boundary")
+            return {"CANCELLED"}
+        source = bpy.data.objects.get(context.scene.rblx_terrain.output_name)
+        try:
+            window = _rebuild_region_area(context, source, region_object, force_local=True)
+        except (ValueError, RuntimeError, TypeError, MemoryError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        self.report({"INFO"}, "Locally updated sample window X %d:%d, Y %d:%d" % window)
+        return {"FINISHED"}
+
+
 class RBLX_OT_delete_world_region(bpy.types.Operator):
     bl_idname = "rblx_terrain.delete_world_region"
     bl_label = "Delete Selected Region"
@@ -1157,5 +1186,6 @@ CLASSES = (
     RBLX_OT_add_world_region,
     RBLX_OT_draw_freehand_world_region,
     RBLX_OT_update_world_region,
+    RBLX_OT_update_world_region_local,
     RBLX_OT_delete_world_region,
 )
