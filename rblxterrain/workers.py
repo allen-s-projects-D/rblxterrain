@@ -250,6 +250,297 @@ def _generate_heightfield_spawn_steps(config_values, interval):
             sender.close()
 
 
+
+def _run_grid_task_steps(task, grid, parameters):
+    """Run a pure numerical grid stage and return its resulting field."""
+    from .engine import iter_hydraulic_erosion, iter_thermal_erosion
+    task_name = str(task)
+    options = dict(parameters or {})
+    if task_name == "hydraulic_erosion":
+        steps = iter_hydraulic_erosion(
+            grid,
+            iterations=options["iterations"],
+            rain=options["rain"],
+            capacity=options["capacity"],
+            deposition=options["deposition"],
+            seed=options["seed"],
+            inertia=options["inertia"],
+            evaporation=options["evaporation"],
+            min_slope=options["minimum_slope"],
+        )
+        return (yield from steps)
+    if task_name == "thermal_scree":
+        result = grid
+        thermal_iterations = int(options.get("iterations", 0))
+        scree_iterations = int(options.get("scree_iterations", 0))
+        if thermal_iterations:
+            result = yield from iter_thermal_erosion(
+                result,
+                thermal_iterations,
+                float(options["talus"]),
+                float(options["strength"]),
+            )
+        if scree_iterations:
+            from .geology import iter_scree_transport
+            result = yield from iter_scree_transport(
+                result,
+                float(options["spacing_x"]),
+                float(options["spacing_y"]),
+                talus_angle_degrees=float(options["scree_angle"]),
+                strength=float(options["scree_strength"]),
+                iterations=scree_iterations,
+                height_scale=float(options["height_scale"]),
+            )
+        return result
+    raise ValueError("Unsupported isolated terrain grid task: %s" % task_name)
+
+
+def _generate_grid_worker(task, grid, parameters, sender):
+    try:
+        steps = _run_grid_task_steps(task, grid, parameters)
+        while True:
+            try:
+                update = next(steps)
+            except StopIteration as completed:
+                sender.send(("result", completed.value))
+                break
+            sender.send(("progress", update))
+    except BaseException:
+        try:
+            sender.send(("error", traceback.format_exc()))
+        except (BrokenPipeError, EOFError, OSError):
+            pass
+    finally:
+        sender.close()
+
+
+def _generate_grid_spawn_steps(task, grid, parameters, interval):
+    context = multiprocessing.get_context("spawn")
+    receiver, sender = context.Pipe(duplex=False)
+    process = context.Process(
+        target=_generate_grid_worker,
+        args=(task, grid, parameters, sender),
+        name="RBLXTerrainGridWorker",
+        daemon=True,
+    )
+    started = False
+    try:
+        process.start()
+        started = True
+        sender.close()
+        started_at = time.monotonic()
+        while True:
+            if receiver.poll(interval):
+                try:
+                    message_type, payload = receiver.recv()
+                except EOFError as exc:
+                    process.join()
+                    raise RuntimeError(
+                        "Isolated terrain grid worker closed its pipe with exit code %s"
+                        % process.exitcode
+                    ) from exc
+                if message_type == "progress":
+                    yield {
+                        "stage": str(payload.get("stage", task)),
+                        "progress": max(0.0, min(1.0, float(payload.get("progress", 0.0)))),
+                        "message": str(payload.get("message", "Processing terrain grid")),
+                    }
+                    continue
+                process.join()
+                if message_type == "error":
+                    raise RuntimeError("Isolated terrain grid worker failed:\n" + str(payload))
+                if message_type != "result":
+                    raise RuntimeError("Isolated terrain grid worker returned an unknown message type")
+                if process.exitcode != 0:
+                    raise RuntimeError(
+                        "Isolated terrain grid worker returned data but exited with code %s"
+                        % process.exitcode
+                    )
+                return payload
+            if not process.is_alive():
+                process.join()
+                if receiver.poll():
+                    continue
+                raise RuntimeError(
+                    "Isolated terrain grid worker exited with code %s without returning a field"
+                    % process.exitcode
+                )
+            elapsed = time.monotonic() - started_at
+            yield {
+                "stage": str(task),
+                "progress": 0.0,
+                "message": "Starting isolated %s worker (%.0f s)" % (task, elapsed),
+            }
+    finally:
+        if started and process.is_alive():
+            process.terminate()
+            process.join(timeout=5.0)
+        if started and not process.is_alive():
+            try:
+                process.close()
+            except ValueError:
+                pass
+        receiver.close()
+        if not sender.closed:
+            sender.close()
+
+
+def _generate_grid_blender_steps(task, grid, parameters, interval):
+    """Run an isolated grid operation in a background Blender executable."""
+    import bpy
+    import json
+    import os
+    import pickle
+    import queue
+    import subprocess
+    import tempfile
+    import threading
+
+    blender_binary = getattr(bpy.app, "binary_path", "")
+    if not blender_binary or not os.path.isfile(blender_binary):
+        raise RuntimeError("Blender's executable path is unavailable for isolated grid generation")
+    worker_script = os.path.join(os.path.dirname(__file__), "worker_entry.py")
+    if not os.path.isfile(worker_script):
+        raise RuntimeError("The isolated worker entry script is missing: " + worker_script)
+
+    with tempfile.TemporaryDirectory(prefix="rblxterrain-grid-worker-") as temp_directory:
+        config_path = os.path.join(temp_directory, "grid-config.json")
+        input_path = os.path.join(temp_directory, "grid-input.pickle")
+        result_path = os.path.join(temp_directory, "grid-result.pickle")
+        with open(config_path, "w", encoding="utf-8") as stream:
+            json.dump(
+                {"task": str(task), "parameters": dict(parameters or {})},
+                stream, allow_nan=False,
+            )
+        with open(input_path, "wb") as stream:
+            pickle.dump(grid, stream, protocol=pickle.HIGHEST_PROTOCOL)
+
+        command = [
+            blender_binary, "--background", "--factory-startup",
+            "--python", worker_script, "--", config_path, input_path, result_path,
+        ]
+        try:
+            process = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, bufsize=1,
+            )
+        except OSError as exc:
+            raise RuntimeError("Could not start the isolated Blender grid worker: %s" % exc) from exc
+
+        messages = queue.Queue()
+        output_tail = []
+
+        def collect_output():
+            try:
+                for line in process.stdout:
+                    messages.put(line.rstrip("\r\n"))
+            finally:
+                messages.put(None)
+
+        reader = threading.Thread(
+            target=collect_output, name="RBLXTerrainGridWorkerOutput", daemon=True
+        )
+        reader.start()
+        reader_finished = False
+        last_progress = 0.0
+        started_at = time.monotonic()
+        result_announced = False
+        try:
+            while True:
+                try:
+                    line = messages.get(timeout=interval)
+                except queue.Empty:
+                    if process.poll() is not None and reader_finished:
+                        raise RuntimeError(
+                            "Isolated Blender grid worker exited with code %s without a result. Output: %s"
+                            % (process.returncode, "\n".join(output_tail[-20:]))
+                        )
+                    yield {
+                        "stage": str(task), "progress": last_progress,
+                        "message": "Isolated %s worker running (%.0f s)" % (
+                            task, time.monotonic() - started_at
+                        ),
+                    }
+                    continue
+                if line is None:
+                    reader_finished = True
+                    if process.poll() is not None and not result_announced:
+                        raise RuntimeError(
+                            "Isolated Blender grid worker exited with code %s without a result. Output: %s"
+                            % (process.returncode, "\n".join(output_tail[-20:]))
+                        )
+                    continue
+
+                prefix = "RBLX_TERRAIN_WORKER:"
+                if not line.startswith(prefix):
+                    output_tail.append(line)
+                    if len(output_tail) > 40:
+                        del output_tail[:-40]
+                    continue
+                try:
+                    message = json.loads(line[len(prefix):])
+                except (TypeError, ValueError) as exc:
+                    raise RuntimeError("Isolated grid worker returned malformed progress JSON") from exc
+
+                kind = message.get("kind")
+                if kind == "progress":
+                    last_progress = max(0.0, min(1.0, float(message.get("progress", last_progress))))
+                    yield {
+                        "stage": str(message.get("stage", task)),
+                        "progress": last_progress,
+                        "message": str(message.get("message", "Processing terrain grid")),
+                    }
+                elif kind == "error":
+                    process.wait(timeout=10.0)
+                    raise RuntimeError(
+                        "Isolated Blender grid worker failed:\n"
+                        + str(message.get("traceback", "unknown error"))
+                    )
+                elif kind == "result":
+                    result_announced = True
+                    process.wait(timeout=10.0)
+                    if process.returncode != 0:
+                        raise RuntimeError(
+                            "Isolated Blender grid worker exited with code %s"
+                            % process.returncode
+                        )
+                    if not os.path.isfile(result_path):
+                        raise RuntimeError("Isolated Blender grid worker did not write its result file")
+                    with open(result_path, "rb") as stream:
+                        return pickle.load(stream)
+                else:
+                    raise RuntimeError("Isolated Blender grid worker returned an unknown message type")
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            if process.stdout is not None:
+                try:
+                    process.stdout.close()
+                except (OSError, ValueError):
+                    pass
+            reader.join(timeout=1.0)
+
+
+def generate_grid_process_steps(task, grid, parameters=None, poll_seconds=0.1):
+    """Isolate an expensive hydraulic or thermal/scree grid transformation."""
+    interval = float(poll_seconds)
+    if interval < 0.02 or interval > 2.0:
+        raise ValueError("Worker poll interval must be between 0.02 and 2 seconds")
+    if task not in ("hydraulic_erosion", "thermal_scree"):
+        raise ValueError("Unsupported isolated grid task: %s" % task)
+    try:
+        import bpy
+    except ImportError:
+        bpy = None
+    if bpy is not None and getattr(bpy.app, "binary_path", None):
+        return (yield from _generate_grid_blender_steps(task, grid, parameters, interval))
+    return (yield from _generate_grid_spawn_steps(task, grid, parameters, interval))
+
 def generate_heightfield_process_steps(config, poll_seconds=0.1):
     """Yield progress while an isolated process calculates the base heightfield.
 
