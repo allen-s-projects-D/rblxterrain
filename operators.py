@@ -27,7 +27,6 @@ from .rblxterrain.mesh_export import (
     write_image_texture_rgba, encode_image_pixels_rgba,
     blend_albedo_rgba8_layers, blend_pbr_rgba8_layers,
     pack_udim_tiles_rgba8, resize_rgba8_image,
-    pack_udim_tiles_rgba8, resize_rgba8_image,
     MAX_MESH_PACKAGE_BYTES, MAX_MESH_PACKAGE_TEXTURE_BYTES,
     validate_mesh_package_budgets,
 )
