@@ -2621,8 +2621,8 @@ local function environmentOBBCellKeys(box, padding)
 end
 
 local function environmentCollisionOverlaps(candidateBoxes, buckets, largeBoxes, allBoxes, margin)
-    local seen = {}
     for _, candidate in ipairs(candidateBoxes) do
+        local seen = {}
         local keys = environmentOBBCellKeys(candidate, margin)
         local possible = {}
         if keys then
