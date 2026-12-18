@@ -716,6 +716,12 @@ try:
 
     # Export capture must read the same edit field used by regeneration.
     operator_module = importlib.import_module("rblx_terrain_studio.operators")
+    signature_array = np.arange(16, dtype=np.float32).reshape((2, 2, 4))
+    signature = operator_module._stable_json_digest(signature_array)
+    assert signature == operator_module._stable_json_digest(signature_array.copy())
+    changed_signature_array = signature_array.copy()
+    changed_signature_array[0, 0, 0] += 1.0
+    assert signature != operator_module._stable_json_digest(changed_signature_array)
     captured = operator_module._capture_sculpt_delta_grid(obj, 33, 33)
     assert abs(float(captured[0][0]) - 12.5) < 1e-4
 

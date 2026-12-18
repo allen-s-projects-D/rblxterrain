@@ -136,12 +136,35 @@ def _field_cache_key(namespace, input_grid, parameters):
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+def _stable_json_default(value):
+    """Represent NumPy values deterministically without expanding full arrays."""
+    module = type(value).__module__.split(".", 1)[0]
+    if module == "numpy" and hasattr(value, "dtype") and hasattr(value, "shape"):
+        if getattr(value.dtype, "hasobject", False):
+            raise TypeError("Object-dtype NumPy arrays cannot be used in export signatures")
+        contiguous = value if value.flags.c_contiguous else value.copy(order="C")
+        byte_view = memoryview(contiguous).cast("B")
+        payload_digest = hashlib.sha256()
+        block_size = 1024 * 1024
+        for offset in range(0, len(byte_view), block_size):
+            payload_digest.update(byte_view[offset:offset + block_size])
+        return {
+            "__ndarray__": True,
+            "dtype": value.dtype.str,
+            "shape": [int(dimension) for dimension in value.shape],
+            "sha256": payload_digest.hexdigest(),
+        }
+    if module == "numpy" and callable(getattr(value, "item", None)):
+        return value.item()
+    raise TypeError("Object of type %s is not JSON serializable" % type(value).__name__)
+
+
 def _stable_json_digest(value):
     """Hash structured authoring data incrementally without building one large JSON string."""
     digest = hashlib.sha256()
     encoder = json.JSONEncoder(
         sort_keys=True, separators=(",", ":"), ensure_ascii=True,
-        allow_nan=False,
+        allow_nan=False, default=_stable_json_default,
     )
     for part in encoder.iterencode(value):
         digest.update(part.encode("utf-8"))
