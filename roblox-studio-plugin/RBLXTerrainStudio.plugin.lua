@@ -2022,20 +2022,24 @@ local function loadedGroup(model)
 end
 
 local function loadTier(state, tier, requestId)
+    local function fail(message)
+        state.failedTier = tier
+        state.retryAfter = os.clock() + 10
+        state.loading = false
+        warn(message)
+    end
     local assetId = state.assetIds[tier]
     if not assetId or assetId <= 0 then
-        warn("RBLX Terrain custom LOD has no published asset for tier " .. tostring(tier))
-        state.loading = false
+        fail("RBLX Terrain custom LOD has no published asset for tier " .. tostring(tier))
         return
     end
     local ok, assetModel = pcall(function()
         return AssetService:LoadAssetAsync(assetId)
     end)
     if not ok then
-        warn("RBLX Terrain could not load environment LOD asset " .. tostring(assetId) ..
-            ". The active tier is retained. Check asset ownership and the LoadUnownedAsset capability. " ..
+        fail("RBLX Terrain could not load environment LOD asset " .. tostring(assetId) ..
+            ". The active tier is retained. Check asset ownership, third-party asset permission and sandbox capabilities. " ..
             tostring(assetModel))
-        state.loading = false
         return
     end
     if state.cancelled or requestId ~= state.requestId or not state.model.Parent then
@@ -2045,15 +2049,13 @@ local function loadTier(state, tier, requestId)
     end
     if not assetModel or not assetModel:IsA("Model") then
         if assetModel then assetModel:Destroy() end
-        warn("RBLX Terrain LOD asset " .. tostring(assetId) .. " did not load as a Model")
-        state.loading = false
+        fail("RBLX Terrain LOD asset " .. tostring(assetId) .. " did not load as a Model")
         return
     end
     local children = assetModel:GetChildren()
     if #children ~= 1 or (not children[1]:IsA("Model") and not children[1]:IsA("BasePart")) then
         assetModel:Destroy()
-        warn("RBLX Terrain LOD asset " .. tostring(assetId) .. " must contain exactly one Model or BasePart")
-        state.loading = false
+        fail("RBLX Terrain LOD asset " .. tostring(assetId) .. " must contain exactly one Model or BasePart")
         return
     end
     local nextGroup = children[1]
@@ -2063,8 +2065,7 @@ local function loadTier(state, tier, requestId)
     end)
     if not transformOk then
         assetModel:Destroy()
-        warn("RBLX Terrain could not position environment LOD tier " .. tostring(tier) .. ": " .. tostring(transformError))
-        state.loading = false
+        fail("RBLX Terrain could not position environment LOD tier " .. tostring(tier) .. ": " .. tostring(transformError))
         return
     end
     nextGroup.Name = "RBLXTerrainLOD" .. tostring(tier)
@@ -2079,6 +2080,8 @@ local function loadTier(state, tier, requestId)
     local oldGroup = state.group
     state.group = nextGroup
     state.tier = tier
+    state.failedTier = nil
+    state.retryAfter = nil
     if oldGroup and oldGroup.Parent then oldGroup:Destroy() end
     state.loading = false
 end
@@ -2086,6 +2089,9 @@ end
 local function requestTier(state, tier)
     if tier == state.tier then return end
     state.desiredTier = tier
+    if state.failedTier == tier and os.clock() < (state.retryAfter or 0) then
+        return
+    end
     if state.loading then return end
     state.loading = true
     state.requestId += 1
@@ -2093,7 +2099,7 @@ local function requestTier(state, tier)
     task.spawn(function()
         loadTier(state, tier, requestId)
         if state.cancelled then return end
-        if not state.loading and state.desiredTier ~= state.tier then
+        if not state.loading and state.desiredTier ~= tier then
             requestTier(state, state.desiredTier)
         end
     end)
@@ -2120,7 +2126,7 @@ local function attach(model)
         tier = tier,
         desiredTier = tier,
         assetIds = assetIds,
-        center = model:GetPivot().Position + offset,
+        center = model:GetPivot():PointToWorldSpace(offset),
         radius = math.max(0, tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODBoundsRadius")) or 0),
         scale = math.max(0.01, tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODScale")) or 1),
         medium = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODMedium")) or 320,
@@ -2128,6 +2134,8 @@ local function attach(model)
         hysteresis = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODHysteresis")) or 40,
         loading = false,
         requestId = 0,
+        failedTier = nil,
+        retryAfter = 0,
         cancelled = false,
     }
     setGroupPhysics(group, tier == 0)
@@ -2872,7 +2880,8 @@ local function placeEnvironmentInstances(data)
     local spatialSectors = {}
     local spatialSectorCount = 0
     local collisionConfig = manifest.generation.collision or {}
-    local useThreeDimensionalCollision = collisionConfig.enabled == true
+    local useThreeDimensionalCollision =
+        collisionConfig.enabled == true and collisionConfig.deferred_to_studio == true
     local collisionMargin = tonumber(collisionConfig.margin_studs) or 1
     local collisionBuckets = {}
     local largeCollisionBoxes = {}
@@ -2923,7 +2932,10 @@ local function placeEnvironmentInstances(data)
                 local pivot = clone:GetPivot()
                 clone:SetAttribute("RBLXTerrainEnvironmentLODScale", scale)
                 clone:SetAttribute("RBLXTerrainEnvironmentLODBoundsRadius", boundsSize.Magnitude * 0.5)
-                clone:SetAttribute("RBLXTerrainEnvironmentLODCenterOffset", boundsCFrame.Position - pivot.Position)
+                clone:SetAttribute(
+                    "RBLXTerrainEnvironmentLODCenterOffset",
+                    pivot:PointToObjectSpace(boundsCFrame.Position)
+                )
                 for tier = 0, 2 do
                     local assetId = tonumber(template:GetAttribute(
                         "RBLXTerrainEnvironmentLODAsset" .. tostring(tier)
