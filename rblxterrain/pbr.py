@@ -104,33 +104,75 @@ def build_pbr_paint_grid(primary_material_ids, secondary_material_ids,
         name: item.get("pbr", {})
         for name, item in zip(names, materials)
     }
-    rows = len(primary_material_ids)
-    if rows < 1 or len(secondary_material_ids) != rows or len(blend_weights) != rows:
-        raise ValueError("PBR material ID and blend grids must have matching rows")
-    result = []
-    for y in range(rows):
-        width = len(primary_material_ids[y])
-        if (width < 1 or len(secondary_material_ids[y]) != width
-                or len(blend_weights[y]) != width):
-            raise ValueError("PBR material ID and blend grids must be rectangular and match")
-        row = []
-        for x in range(width):
-            primary_id = int(primary_material_ids[y][x])
-            secondary_id = int(secondary_material_ids[y][x])
-            weight = float(blend_weights[y][x])
-            if not 0 <= primary_id < len(names) or not 0 <= secondary_id < len(names):
-                raise ValueError("PBR surface material ID is outside the active palette")
-            if not math.isfinite(weight) or not 0.0 <= weight <= 0.5:
-                raise ValueError("PBR surface blend weight must be finite and from 0 to 0.5")
-            first = _settings_for(names[primary_id], overrides)
-            second = _settings_for(names[secondary_id], overrides)
-            values = tuple(
-                first[key] * (1.0 - weight) + second[key] * weight
-                for key in ("roughness", "metalness", "normal_strength")
-            )
-            row.append(tuple(srgb_channel_to_linear(value) for value in values) + (1.0,))
-        result.append(row)
-    return result
+    # Resolve each palette entry once. Terrain authoring grids can contain
+    # hundreds of thousands of samples, so doing dictionary validation inside
+    # the vertex loop would make a simple attribute build disproportionately
+    # expensive.
+    table = [
+        tuple(
+            _settings_for(name, overrides)[key]
+            for key in ("roughness", "metalness", "normal_strength")
+        )
+        for name in names
+    ]
+    try:
+        import numpy as np
+        primary = np.asarray(primary_material_ids, dtype=np.intp)
+        secondary = np.asarray(secondary_material_ids, dtype=np.intp)
+        weights = np.asarray(blend_weights, dtype=np.float32)
+        if (
+            primary.ndim != 2 or primary.size < 1
+            or secondary.shape != primary.shape or weights.shape != primary.shape
+        ):
+            raise ValueError("PBR material ID and blend grids must be matching 2D arrays")
+        if (
+            np.any(primary < 0) or np.any(primary >= len(names))
+            or np.any(secondary < 0) or np.any(secondary >= len(names))
+        ):
+            raise ValueError("PBR surface material ID is outside the active palette")
+        if not np.isfinite(weights).all() or np.any(weights < 0.0) or np.any(weights > 0.5):
+            raise ValueError("PBR surface blend weight must be finite and from 0 to 0.5")
+        settings = np.asarray(table, dtype=np.float32)
+        values = (
+            settings[primary] * (1.0 - weights[:, :, None])
+            + settings[secondary] * weights[:, :, None]
+        )
+        values = np.clip(values, 0.0, 1.0)
+        encoded = np.where(
+            values <= 0.04045,
+            values / 12.92,
+            ((values + 0.055) / 1.055) ** 2.4,
+        )
+        result = np.ones((*primary.shape, 4), dtype=np.float32)
+        result[:, :, :3] = encoded
+        return result
+    except ImportError:
+        rows = len(primary_material_ids)
+        if rows < 1 or len(secondary_material_ids) != rows or len(blend_weights) != rows:
+            raise ValueError("PBR material ID and blend grids must have matching rows")
+        result = []
+        for y in range(rows):
+            width = len(primary_material_ids[y])
+            if (width < 1 or len(secondary_material_ids[y]) != width
+                    or len(blend_weights[y]) != width):
+                raise ValueError("PBR material ID and blend grids must be rectangular and match")
+            row = []
+            for x in range(width):
+                primary_id = int(primary_material_ids[y][x])
+                secondary_id = int(secondary_material_ids[y][x])
+                weight = float(blend_weights[y][x])
+                if not 0 <= primary_id < len(names) or not 0 <= secondary_id < len(names):
+                    raise ValueError("PBR surface material ID is outside the active palette")
+                if not math.isfinite(weight) or not 0.0 <= weight <= 0.5:
+                    raise ValueError("PBR surface blend weight must be finite and from 0 to 0.5")
+                values = tuple(
+                    table[primary_id][index] * (1.0 - weight)
+                    + table[secondary_id][index] * weight
+                    for index in range(3)
+                )
+                row.append(tuple(srgb_channel_to_linear(value) for value in values) + (1.0,))
+            result.append(row)
+        return result
 
 
 def bake_pbr_texture_maps(material_names, samples_x, samples_z, world_positions,
@@ -192,6 +234,8 @@ def bake_pbr_texture_maps(material_names, samples_x, samples_z, world_positions,
         name: _settings_for(name, overrides)
         for name in set(names + secondary_names)
     }
+    if paint_values is not None:
+        from .materials import linear_channel_to_srgb
 
     width, height = min(nx, limit), min(nz, limit)
     normal = bytearray(width * height * 4)
@@ -215,7 +259,6 @@ def bake_pbr_texture_maps(material_names, samples_x, samples_z, world_positions,
                     for key in ("roughness", "metalness", "normal_strength")
                 }
             else:
-                from .materials import linear_channel_to_srgb
                 painted = paint_values[source_index]
                 material = {
                     "roughness": linear_channel_to_srgb(painted[0]),
