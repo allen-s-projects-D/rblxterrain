@@ -40,6 +40,25 @@ class TerrainEngineTests(unittest.TestCase):
         self.assertGreater(len(updates), 1)
         self.assertEqual(updates[-1]["progress"], 1.0)
 
+
+    def test_spawned_process_generation_matches_synchronous_api(self):
+        from rblxterrain.workers import generate_heightfield_process_steps
+        cfg = TerrainConfig(resolution=17, seed=43)
+        steps = generate_heightfield_process_steps(cfg, poll_seconds=0.02)
+        updates = []
+        while True:
+            try:
+                updates.append(next(steps))
+            except StopIteration as completed:
+                isolated = completed.value
+                break
+        synchronous = generate_heightfield(cfg)
+        if hasattr(synchronous, "tolist"):
+            synchronous = synchronous.tolist()
+            isolated = isolated.tolist()
+        self.assertEqual(isolated, synchronous)
+        self.assertGreaterEqual(len(updates), 1)
+
     def test_hydraulic_erosion_iterator_matches_compatibility_wrapper(self):
         base = [[float(20 - x - y) for x in range(17)] for y in range(17)]
         synchronous = [row[:] for row in base]
