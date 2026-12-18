@@ -461,10 +461,33 @@ def blend_pbr_rgba8_layers(
                 vector = (0.0, 0.0, 1.0)
             else:
                 vector = tuple(component / magnitude for component in vector)
-            output[offset:offset + 3] = bytes(
+            encoded = [
                 int(round(max(0.0, min(1.0, component * 0.5 + 0.5)) * 255.0))
                 for component in vector
-            )
+            ]
+
+            def decoded_length_squared(rgb):
+                return sum((channel / 127.5 - 1.0) ** 2 for channel in rgb)
+
+            # Independent 8-bit rounding can move a normalized tangent vector
+            # noticeably off the unit sphere (especially around 45-degree
+            # diagonals). Search the six one-byte neighbors and choose the
+            # smallest decoded-length error, breaking ties by least byte change.
+            best = tuple(encoded)
+            best_score = (abs(decoded_length_squared(best) - 1.0), 0)
+            for channel in range(3):
+                for adjustment in (-1, 1):
+                    candidate = list(encoded)
+                    candidate[channel] = max(0, min(255, candidate[channel] + adjustment))
+                    candidate = tuple(candidate)
+                    score = (
+                        abs(decoded_length_squared(candidate) - 1.0),
+                        abs(adjustment),
+                    )
+                    if score < best_score:
+                        best = candidate
+                        best_score = score
+            output[offset:offset + 3] = bytes(best)
         output[offset + 3] = int(round(output_alpha * 255.0))
     return bytes(output)
 
