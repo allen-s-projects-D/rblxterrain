@@ -297,8 +297,9 @@ def encode_image_pixels_rgba(
         raise ValueError("Image channel mode must be RGBA, RGB or GRAY")
 
     def sample(x, y, channel):
-        # Blender stores pixel rows bottom-to-top; the export contract is top-down.
-        source_y = (height - 1.0) - y
+        # The caller supplies Blender's bottom-up source row after mapping
+        # the top-down destination row into the source pixel grid.
+        source_y = y
         x0, y0 = int(math.floor(x)), int(math.floor(source_y))
         x1, y1 = min(width - 1, x0 + 1), min(height - 1, y0 + 1)
         tx, ty = x - x0, source_y - y0
