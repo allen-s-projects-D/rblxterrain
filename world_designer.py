@@ -14,7 +14,9 @@ from .rblxterrain.regions import (
     BIOME_IDS, apply_region_layers, combine_biome_overrides, polygon_bounds,
     signed_distance_to_polygon, validate_polygon,
 )
-from .rblxterrain.biomes import build_biome_fields, paint_colors_from_material_grid
+from .rblxterrain.biomes import build_biome_fields
+from .rblxterrain.surfaces import paint_colors_from_surface_fields
+from .rblxterrain.geology import compute_surface_morphology
 from .rblxterrain.materials import load_palette
 from .blender_compat import create_point_color_attribute
 
@@ -1011,6 +1013,10 @@ def _rebuild_region_area(context, source, region_object=None, bounds_override=No
         combined_ids, combined_strengths = combine_biome_overrides(
             region_fields, manual_ids, manual_strengths
         )
+        morphology = compute_surface_morphology(
+            surface_grid, width / float(nx - 1), depth / float(ny - 1),
+            height_scale=float(source.get("rblxterrain_height_studs", settings.height)),
+        )
         biome_fields = build_biome_fields(
             surface_grid, slopes,
             seed=int(source.get("rblxterrain_seed", settings.seed)),
@@ -1021,11 +1027,29 @@ def _rebuild_region_area(context, source, region_object=None, bounds_override=No
             biome_override_strength_grid=combined_strengths,
             temperature_bias_grid=region_fields["temperature_bias"],
             moisture_bias_grid=region_fields["moisture_bias"],
+            slope_degrees_grid=morphology["slope_degrees"],
+            aspect_degrees_grid=morphology["aspect_degrees"],
+            curvature_index_grid=morphology["curvature_index"],
+            season=settings.surface_season,
+            geology_profile=settings.surface_geology_profile,
+            surface_variation_strength=settings.surface_variation_strength,
+            surface_blend_strength=settings.surface_blend_strength,
+            surface_water_proximity_studs=settings.surface_water_proximity_studs,
+            surface_topsoil_depth_studs=settings.topsoil_depth_studs,
+            height_range_studs=float(source.get("rblxterrain_height_studs", settings.height)),
         )
         _write_point_attribute(source.data, "RBLX_Slope", "FLOAT", slopes)
         _write_point_attribute(source.data, "RBLX_BiomeId", "FLOAT", biome_fields["biome_ids"])
         _write_point_attribute(source.data, "RBLX_Temperature", "FLOAT", biome_fields["temperature"])
         _write_point_attribute(source.data, "RBLX_Moisture", "FLOAT", biome_fields["moisture"])
+        _write_point_attribute(source.data, "RBLX_SurfacePrimaryMaterialId", "FLOAT", biome_fields["surface_primary_material_ids"])
+        _write_point_attribute(source.data, "RBLX_SurfaceSecondaryMaterialId", "FLOAT", biome_fields["surface_secondary_material_ids"])
+        _write_point_attribute(source.data, "RBLX_SurfaceBlend", "FLOAT", biome_fields["surface_blend"])
+        _write_point_attribute(source.data, "RBLX_VegetationCoverage", "FLOAT", biome_fields["vegetation_coverage"])
+        _write_point_attribute(source.data, "RBLX_SoilDepthStuds", "FLOAT", biome_fields["soil_depth_studs"])
+        _write_point_attribute(source.data, "RBLX_ErosionExposure", "FLOAT", biome_fields["erosion_exposure"])
+        _write_point_attribute(source.data, "RBLX_WaterProximity", "FLOAT", biome_fields["water_proximity"])
+        _write_point_attribute(source.data, "RBLX_GeologyId", "FLOAT", biome_fields["geology_id"])
         _write_point_attribute(source.data, "RBLX_BiomeOverride", "INT", combined_ids)
         _write_point_attribute(source.data, "RBLX_BiomeOverrideStrength", "FLOAT", combined_strengths)
 
@@ -1033,7 +1057,7 @@ def _rebuild_region_area(context, source, region_object=None, bounds_override=No
         # matches its previous automatic value. Hand-painted vertices survive.
         palette_path = bpy.path.abspath(settings.palette_file) if settings.palette_file else None
         palette = load_palette(palette_path)
-        automatic_paint = paint_colors_from_material_grid(biome_fields["materials"], palette)
+        automatic_paint = paint_colors_from_surface_fields(biome_fields, palette)
         flat_auto = [
             channel for row in automatic_paint for color in row for channel in color
         ]

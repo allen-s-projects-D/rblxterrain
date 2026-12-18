@@ -75,3 +75,7 @@ This is a surface-based static-world scatter workflow. Collision avoidance uses 
 The Terrain Presets & Asset Library can apply an **Environmental Asset Collection** preset. Its asset-key allowlist is written into the `Instances.json` generation metadata and limits candidate selection to those keys. Selection is applied before biome suitability, density, scale, collision and ecology filters, so a collection does not force unsuitable assets onto a biome or slope. Leave the scene's **Environmental Asset Keys** field empty to use the complete built-in biome mapping.
 
 A preset collection uses logical keys from `rblxterrain/environment.py`, not arbitrary Roblox asset IDs. The companion continues to resolve those keys against the replaceable Models/BaseParts in `ServerStorage/RBLXTerrainAssets`. A custom production model can replace a supported key without changing the preset JSON.
+
+## Surface vegetation and soil fields
+
+The surface-quality solver exposes a continuous vegetation-coverage estimate, local topsoil depth, erosion exposure and water-influence index as terrain point attributes. These values are driven by biome, moisture, slope, curvature, seasonal snow and soil retention. They are available to Blender workflows and mesh tooling as a material/ground-cover signal; they do not replace the separate environmental-instance scatter density and ecology simulation controls.

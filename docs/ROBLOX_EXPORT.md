@@ -123,3 +123,13 @@ A successful complete export writes:
 - Per-tile **Geology.json** (caves/chambers/overhangs/strata) and optional **Instances.json** (environment placement).
 
 The handoff manifest describes the order and files needed by the Studio companion. It does not bypass Studio's import permissions or turn multiple Terrain/mesh placement operations into one atomic Roblox Studio transaction. Native terrain, water meshes and environment instances remain distinct import actions in Studio so each can be validated and undone safely.
+
+## Surface materials and native voxel resolution
+
+Automatic surface composition is evaluated from the tile halo heightfield and morphology so neighboring tiles share climate, snow, slope, aspect, curvature and world-noise samples. The surface solver returns two material palette IDs and a continuous weight, plus soil, erosion, vegetation, water-influence and geology fields.
+
+The native Terrain colormap remains restricted to exact RGB entries from the active palette. The exporter therefore uses deterministic absolute-world-coordinate dithering between the primary and secondary material keys at the existing 4-stud material pixel spacing. It does not write blended or interpolated RGB colors into Colormap.png or Colormap.raw24. Hand-painted samples override this automatic result; unchanged automatic samples retain generated blend/dither behavior.
+
+The native terrain surface still inherits Roblox's 4 × 4 × 4 stud voxel grid. Smoother occupancy does not provide arbitrary geometric resolution. Use the custom mesh route for high-control cliffs, overhangs, layered outcrops, detailed debris fans and other features that need geometry beyond the voxel grid.
+
+Expanded Terrain must be enabled in Studio before using additional terrain material slots or MaterialVariants. Custom slots remain limited to the add-on's validated slot range (23–63) and are configured only when the target slots are available. Verify the package's exact palette snapshot and the Studio companion's material compatibility report before applying a tile.

@@ -55,8 +55,9 @@ def estimate_generation_memory(samples_x, samples_z, numpy_available=True):
     samples = nx * nz
     cells = (nx - 1) * (nz - 1)
     # Numeric scratch covers active layers, morphology, physical snow/firn/ice
-    # state and conservative glacier-flow flux buffers.
-    numeric_bytes = 160 if numpy_available else 320
+    # state, glacier-flow buffers and the two-material surface solver's
+    # climate, geology, soil, vegetation and blend intermediates.
+    numeric_bytes = 256 if numpy_available else 640
     heightfield_bytes = samples * (4 if numpy_available else 32)
     numeric_scratch_bytes = samples * numeric_bytes
     # Blender mesh vertices, quads, attributes, paint and Python construction lists.

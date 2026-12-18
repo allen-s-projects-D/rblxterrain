@@ -233,13 +233,20 @@ _SECTIONS = (
         "title": "Materials, Biomes & Strata",
         "icon": "BRUSH_DATA",
         "keywords": ("material", "paint", "palette", "surface", "strata", "soil", "rock"),
-        "properties": ("topsoil_depth_studs", "subsoil_depth_studs", "paint_material"),
+        "properties": (
+            "topsoil_depth_studs", "subsoil_depth_studs", "surface_season",
+            "surface_geology_profile", "surface_variation_strength",
+            "surface_blend_strength", "surface_water_proximity_studs",
+            "paint_material",
+        ),
         "actions": (
             ("rblx_terrain.set_paint_brush", "Set Material Paint Brush", "BRUSH_DATA",
              ("material", "paint", "vertex color", "palette")),
         ),
         "notes": (
-            "Paint in Vertex Paint Mode. Export maps paint to the selected Roblox palette.",
+            "Automatic surfaces blend two palette materials from elevation, slope, aspect, curvature, moisture, geology, soil, erosion, vegetation and season.",
+            "Blender mesh exports use continuous color and PBR blends. Native Terrain uses deterministic dithering between exact Roblox palette colors.",
+            "Paint in Vertex Paint Mode to override automatic surface composition at selected vertices.",
         ),
     },
     {

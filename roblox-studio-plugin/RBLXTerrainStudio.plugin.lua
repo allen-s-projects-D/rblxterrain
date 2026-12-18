@@ -142,8 +142,8 @@ local environmentButton = makeButton("3. Place environment instances", 8)
 environmentButton.Active = false
 local generateAssetsButton = makeButton("4. Generate procedural environment assets", 9)
 local meshHelpLabel = makeLabel(
-    "Mesh route: create Blender chunks, export MeshPackage.json and every referenced .meshbin and .rgba file, then select them here. Studio plugins can normally generate these meshes in edit mode; Team Create or in-experience use may require Allow Mesh & Image APIs.",
-    92,
+    "Mesh route: export MeshPackage.json and every referenced .meshbin/.rgba file, then select them here. Published experiences must enable Mesh / Image APIs in Experience Settings > Security (or Creator Dashboard > Configure > Settings). The experience owner must own or have access to the referenced assets.",
+    116,
     10
 )
 local selectMeshButton = makeButton("5. Select mesh chunk package files", 11)
@@ -159,8 +159,8 @@ local assetCreatorIdInput = makeInput("Creator ID (blank = logged-in user)", "",
 local publishMeshButton = makeButton("7. Publish/update persistent mesh assets", 20)
 publishMeshButton.Active = false
 local meshAssetHelpLabel = makeLabel(
-    "Publishing uploads mesh and image assets to Roblox. It is a separate explicit action and requires the locally loaded plugin to have asset-creation permission for the selected creator.",
-    64,
+    "Publishing is separate from runtime Mesh / Image API access. Local plugins need File > Studio Settings > Advanced > Allow Local Plugins To Create Assets. Creator Store plugins need the one-time permission in Plugins > Manage Plugins. The selected user/group must own the assets or grant upload/edit access.",
+    116,
     21
 )
 local statusLabel = makeLabel("No tile loaded.", 64, 22)
@@ -1946,7 +1946,7 @@ local function createEditableImageFromTexture(texture, retain)
     local size = Vector2.new(texture.width, texture.height)
     local editableImage = AssetService:CreateEditableImage({Size = size})
     if not editableImage then
-        error("Studio could not allocate an EditableImage; reduce the number or resolution of texture atlases.")
+        error("Studio could not allocate an EditableImage. Check Studio EditableImage availability and reduce the number or resolution of texture atlases.")
     end
     local ok, err = pcall(function()
         editableImage:WritePixelsBuffer(Vector2.zero, size, buffer.fromstring(texture.bytes))
@@ -1966,7 +1966,7 @@ local function createEditableMeshFromBinary(bytes)
     local ok, result = pcall(function()
         editableMesh = AssetService:CreateEditableMesh()
         if not editableMesh then
-            error("Studio could not allocate an EditableMesh. Increase the collision voxel size or reduce chunk density.")
+            error("Studio could not allocate an EditableMesh. Check Studio EditableMesh availability and increase the collision voxel size or reduce chunk density.")
         end
         local data = buffer.fromstring(bytes)
         local binaryVersion = buffer.readu32(data, 8)
@@ -2086,7 +2086,7 @@ local function createMeshPartFromBinary(bytes, collisionFidelity, renderFidelity
         pcall(function() editableMesh:Destroy() end)
     end
     if not ok then
-        error("Editable terrain MeshPart creation failed. Check Studio mesh API availability and memory. Details: " .. tostring(result))
+        error("Editable terrain MeshPart creation failed. Check Studio mesh API availability and memory. For published experiences, enable Mesh / Image APIs in Experience Settings > Security and ensure the experience owner can access the assets. Details: " .. tostring(result))
     end
     return result
 end
@@ -2194,6 +2194,7 @@ local function publishMeshPackage(data)
 
     local successResult = Enum.CreateAssetResult.Success
     local published, updated = 0, 0
+
     local function stopIfCancelled()
         if not cancelRequested then return false end
         setStatus(string.format(
@@ -2202,84 +2203,119 @@ local function publishMeshPackage(data)
         ))
         return true
     end
-    local function publishOne(bytes, key, assetName)
-        local editableMesh = createEditableMeshFromBinary(bytes)
+
+    local function publishFailure(action, key, failure)
+        local code = type(failure) == "table" and tostring(failure.Code or "") or ""
+        local reason = type(failure) == "table" and tostring(failure.Reason or "") or ""
+        if code == "NotAllowed" and reason == "Prompted" then
+            return action .. " for " .. key ..
+                " requested Studio asset-upload permission. Allow the permission prompt, then click Publish/update again."
+        elseif code == "NotAllowed" then
+            return action .. " for " .. key ..
+                " was denied. For a local plugin, enable File > Studio Settings > Advanced > Allow Local Plugins To Create Assets. For a Creator Store plugin, enable Asset Creation in Plugins > Manage Plugins."
+        elseif code == "PermissionDenied" then
+            return action .. " for " .. key ..
+                " was denied because the selected user/group cannot create or edit this asset. Check the creator ID, group role and existing asset ownership."
+        elseif code == "RateLimited" then
+            local retryAfter = type(failure) == "table" and tonumber(failure.RetryAfter) or nil
+            return action .. " for " .. key ..
+                " was rate-limited" .. (retryAfter and ("; retry after " .. tostring(retryAfter) .. " seconds") or "") .. "."
+        end
+        return action .. " failed for " .. key .. ": " .. tostring(failure) ..
+            ". Check Studio asset-creation permission, the selected creator's rights and Roblox asset moderation."
+    end
+
+    local function publishEditableAsset(object, assetType, key, assetName, description)
         local existingId = meshAssetRegistryId(data, key)
         local existingNumericId = existingId and tonumber(existingId) or nil
         if existingId and (
-            not meshIsFinite(existingNumericId) or existingNumericId <= 0 or existingNumericId % 1 ~= 0
+            not meshIsFinite(existingNumericId) or existingNumericId <= 0
+            or existingNumericId % 1 ~= 0
         ) then
-            pcall(function() editableMesh:Destroy() end)
-            error("Persistent mesh asset registry contains an invalid ID for " .. key .. "; the value was not overwritten.")
+            error("Persistent asset registry contains an invalid ID for " .. key .. "; the value was not overwritten.")
         end
-        local requestParameters = {
-            Name = string.sub(assetName, 1, 50),
-            Description = "Generated by RBLX Terrain Studio for " .. data.manifest.source_name,
-            CreatorType = creatorType,
-        }
-        if creatorId then requestParameters.CreatorId = creatorId end
-        local ok, result, value = pcall(function()
-            if existingId then
+
+        local assetId, version
+        if existingId then
+            -- Mesh/Image UpdateTarget versioning is not available yet. Keep the
+            -- supported version API for existing asset IDs, while new assets
+            -- use the Content-returning platform API.
+            local requestParameters = {CreatorType = creatorType}
+            if creatorId then requestParameters.CreatorId = creatorId end
+            local ok, result, value = pcall(function()
                 return AssetService:CreateAssetVersionAsync(
-                    editableMesh, Enum.AssetType.Mesh, existingNumericId, requestParameters
+                    object, assetType, existingNumericId, requestParameters
+                )
+            end)
+            if not ok then
+                error(publishFailure("Asset version update", key, result))
+            end
+            if result ~= successResult then
+                error("Roblox rejected the asset version update for " .. key ..
+                    ": " .. tostring(result) .. " / " .. tostring(value))
+            end
+            assetId = existingNumericId
+            version = tonumber(value)
+            updated += 1
+        else
+            local options = {
+                Name = string.sub(assetName, 1, 50),
+                Description = description,
+                CreatorType = creatorType,
+            }
+            if creatorId then options.CreatorId = creatorId end
+            local ok, content = pcall(function()
+                return AssetService:CreatePlatformContentAsync(object, assetType, options)
+            end)
+            if not ok then
+                error(publishFailure("Asset publish", key, content))
+            end
+            local uriOk, uri = pcall(function()
+                return content.Uri
+            end)
+            local idText, versionText
+            if uriOk and type(uri) == "string" then
+                idText, versionText = string.match(
+                    uri, "^rbxassetid://(%d+)&version=(%d+)$"
                 )
             end
-            return AssetService:CreateAssetAsync(editableMesh, Enum.AssetType.Mesh, requestParameters)
+            assetId = tonumber(idText)
+            version = tonumber(versionText)
+            if not assetId or not version then
+                error("Roblox published " .. key ..
+                    " but returned an unrecognized Content URI. The asset may exist; inspect Asset Manager before retrying.")
+            end
+            published += 1
+        end
+
+        storeMeshAssetRegistryId(data, key, assetId, version or 1)
+    end
+
+    local function publishOne(bytes, key, assetName)
+        local editableMesh = createEditableMeshFromBinary(bytes)
+        local ok, err = pcall(function()
+            publishEditableAsset(
+                editableMesh, Enum.AssetType.Mesh, key, assetName,
+                "Generated by RBLX Terrain Studio for " .. data.manifest.source_name
+            )
         end)
         pcall(function() editableMesh:Destroy() end)
         if not ok then
-            error("Roblox mesh asset publish failed for " .. key .. ": " .. tostring(result) ..
-                ". Check the locally loaded plugin's asset-creation permission and creator access.")
+            error(tostring(err))
         end
-        if result ~= successResult then
-            error("Roblox rejected mesh asset " .. key .. ": " .. tostring(result) .. " / " .. tostring(value))
-        end
-        local assetId = existingId or value
-        if not assetId then
-            error("Roblox reported a successful mesh publish without returning an asset ID for " .. key)
-        end
-        storeMeshAssetRegistryId(data, key, assetId, existingId and value or 1)
-        if existingId then updated += 1 else published += 1 end
     end
 
     local function publishImage(texture, key, assetName, description)
         local editableImage = createEditableImageFromTexture(texture, false)
-        local existingId = meshAssetRegistryId(data, key)
-        local existingNumericId = existingId and tonumber(existingId) or nil
-        if existingId and (
-            not meshIsFinite(existingNumericId) or existingNumericId <= 0 or existingNumericId % 1 ~= 0
-        ) then
-            editableImage:Destroy()
-            error("Persistent image asset registry contains an invalid ID for " .. key)
-        end
-        local requestParameters = {
-            Name = string.sub(assetName, 1, 50),
-            Description = description,
-            CreatorType = creatorType,
-        }
-        if creatorId then requestParameters.CreatorId = creatorId end
-        local ok, result, value = pcall(function()
-            if existingId then
-                return AssetService:CreateAssetVersionAsync(
-                    editableImage, Enum.AssetType.Image, existingNumericId, requestParameters
-                )
-            end
-            return AssetService:CreateAssetAsync(editableImage, Enum.AssetType.Image, requestParameters)
+        local ok, err = pcall(function()
+            publishEditableAsset(
+                editableImage, Enum.AssetType.Image, key, assetName, description
+            )
         end)
         pcall(function() editableImage:Destroy() end)
         if not ok then
-            error("PBR/color image publishing failed for " .. key .. ": " .. tostring(result) ..
-                ". Check the plugin's asset-creation permission and creator access.")
+            error(tostring(err))
         end
-        if result ~= successResult then
-            error("Roblox rejected image asset " .. key .. ": " .. tostring(result) .. " / " .. tostring(value))
-        end
-        local assetId = existingId or value
-        if not assetId then
-            error("Roblox reported a successful image upload without returning an asset ID for " .. key)
-        end
-        storeMeshAssetRegistryId(data, key, assetId, existingId and value or 1)
-        if existingId then updated += 1 else published += 1 end
     end
 
     for _, chunk in ipairs(data.manifest.chunks) do
