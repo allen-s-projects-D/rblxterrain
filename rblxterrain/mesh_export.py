@@ -426,6 +426,9 @@ def blend_pbr_rgba8_layers(
     if not math.isfinite(strength) or not 0.0 <= strength <= 1.0:
         raise ValueError("PBR layer opacity must be finite and from 0 to 1")
 
+    def decoded_length_squared(rgb):
+        return sum((channel / 127.5 - 1.0) ** 2 for channel in rgb)
+
     output = bytearray(expected)
     for pixel in range(width * height):
         offset = pixel * 4
@@ -465,9 +468,6 @@ def blend_pbr_rgba8_layers(
                 int(round(max(0.0, min(1.0, component * 0.5 + 0.5)) * 255.0))
                 for component in vector
             ]
-
-            def decoded_length_squared(rgb):
-                return sum((channel / 127.5 - 1.0) ** 2 for channel in rgb)
 
             # Independent 8-bit rounding can move a normalized tangent vector
             # noticeably off the unit sphere (especially around 45-degree
