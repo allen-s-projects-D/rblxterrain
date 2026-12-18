@@ -890,6 +890,17 @@ def read_geospatial_dem_sources(
                 "band_offset": band_offset,
             })
 
+        if not target_vertical_crs:
+            known_verticals = {value for value in source_vertical_values if value}
+            if len(known_verticals) > 1 or (
+                known_verticals and any(value is None for value in source_vertical_values)
+            ):
+                raise ValueError(
+                    "DEM sources use different or incomplete vertical datum metadata. "
+                    "Set a Target Vertical CRS and provide Source Vertical CRS for sources "
+                    "without an embedded vertical component."
+                )
+
         if target_crs:
             try:
                 destination_crs = CRS.from_user_input(target_crs)
