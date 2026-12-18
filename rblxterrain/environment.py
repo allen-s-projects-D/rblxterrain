@@ -1287,6 +1287,7 @@ def build_environment_manifest(
                 "seed_dispersal_probability": seed_dispersal_probability,
                 "seed_dispersal_distance_studs": seed_dispersal_distance_studs,
                 "seed_dispersal_generations_requested": seed_dispersal_generations,
+                "max_seedlings_per_tile": max_seedlings_per_tile,
                 "seed_dispersal_generations_generated": sum(
                     1 for count in seedling_generation_counts if count > 0
                 ),
