@@ -488,7 +488,8 @@ def _generate_grid_blender_steps(task, grid, parameters, interval):
                             % (process.returncode, "\n".join(output_tail[-20:]))
                         )
                     yield {
-                        "stage": str(task), "progress": last_progress,
+                        "stage": "erosion" if task == "hydraulic_erosion" else "thermal",
+                        "progress": last_progress,
                         "message": "Isolated %s worker running (%.0f s)" % (
                             task, time.monotonic() - started_at
                         ),
