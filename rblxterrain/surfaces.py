@@ -348,6 +348,11 @@ def build_surface_material_fields(
             second_ids[between] = names.index(name)
         total = np.maximum(best + np.maximum(second, 0.0), 1e-8)
         blend = np.clip(np.maximum(second, 0.0) / total * blend_strength, 0.0, 0.5).astype(np.float32)
+        # Water is a voxel occupancy/material state, not a decorative soil
+        # blend. Keep submerged samples on the exact Water key in both routes.
+        water_mask = heights <= water_level
+        second_ids[water_mask] = best_ids[water_mask]
+        blend[water_mask] = 0.0
         export_ids = np.where((0.5 + 0.5 * noise) < blend, second_ids, best_ids).astype(np.int16)
         return {
             "surface_primary_material_ids": best_ids,
@@ -438,6 +443,9 @@ def build_surface_material_fields(
                 first = ordered[0]
                 second_item = ordered[1] if len(ordered) > 1 else first
                 blend = _clamp(max(0.0, second_item[0]) / max(1e-8, first[0] + max(0.0, second_item[0])) * blend_strength, 0.0, 0.5)
+                if height <= water_level:
+                    second_item = first
+                    blend = 0.0
                 p_row.append(first[1])
                 s_row.append(second_item[1])
                 b_row.append(blend)

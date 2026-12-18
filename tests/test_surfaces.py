@@ -93,6 +93,20 @@ class SurfaceCompositionTests(unittest.TestCase):
                 self.assertTrue(all(0.0 <= float(channel) <= 1.0 for channel in color))
                 self.assertAlmostEqual(float(color[3]), 1.0, places=5)
 
+    def test_submerged_samples_are_locked_to_water_material(self):
+        fields, palette = _build_fields(_grid(4, 4, -0.08))
+        names = [entry["name"] for entry in palette["materials"]]
+        self.assertIn("Water", names)
+        water_id = names.index("Water")
+        for row in fields["surface_primary_material_ids"]:
+            self.assertTrue(all(int(value) == water_id for value in row))
+        for row in fields["surface_secondary_material_ids"]:
+            self.assertTrue(all(int(value) == water_id for value in row))
+        for row in fields["surface_blend"]:
+            self.assertTrue(all(float(value) == 0.0 for value in row))
+        for row in fields["surface_export_material_ids"]:
+            self.assertTrue(all(int(value) == water_id for value in row))
+
     def test_water_distance_controls_proximity(self):
         heights = _grid(4, 4, 0.25)
         near = _build_fields(heights, water_distance=_grid(4, 4, 4.0))[0]
