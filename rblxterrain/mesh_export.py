@@ -340,6 +340,63 @@ def encode_image_pixels_rgba(
     return bytes(output), out_width, out_height
 
 
+def _srgb_to_linear(value):
+    value = max(0.0, min(1.0, float(value)))
+    if value <= 0.04045:
+        return value / 12.92
+    return ((value + 0.055) / 1.055) ** 2.4
+
+
+def blend_albedo_rgba8_layers(
+    base_rgba, overlay_rgba, width, height, *,
+    mask_rgba=None, opacity=1.0,
+):
+    """Composite one authored overlay over an sRGB RGBA8 base atlas.
+
+    Optional mask red-channel values control per-pixel overlay coverage.
+    Alpha compositing and RGB blending occur in linear light to avoid dark
+    seams and incorrect midpoint colors.
+    """
+    width, height = int(width), int(height)
+    if width < 1 or height < 1:
+        raise ValueError("Albedo layer dimensions must be positive")
+    expected_bytes = width * height * 4
+    base = bytes(base_rgba)
+    overlay = bytes(overlay_rgba)
+    mask = bytes(mask_rgba) if mask_rgba is not None else None
+    if len(base) != expected_bytes or len(overlay) != expected_bytes:
+        raise ValueError("Albedo layers must have matching RGBA8 dimensions")
+    if mask is not None and len(mask) != expected_bytes:
+        raise ValueError("Albedo mask must match the layer RGBA8 dimensions")
+    strength = float(opacity)
+    if not math.isfinite(strength) or not 0.0 <= strength <= 1.0:
+        raise ValueError("Albedo layer opacity must be finite and from 0 to 1")
+
+    output = bytearray(expected_bytes)
+    for pixel in range(width * height):
+        offset = pixel * 4
+        base_alpha = base[offset + 3] / 255.0
+        mask_weight = mask[offset] / 255.0 if mask is not None else 1.0
+        overlay_alpha = overlay[offset + 3] / 255.0 * mask_weight * strength
+        output_alpha = overlay_alpha + base_alpha * (1.0 - overlay_alpha)
+        if output_alpha <= 1e-12:
+            output[offset:offset + 4] = b"\x00\x00\x00\x00"
+            continue
+        for channel in range(3):
+            base_linear = _srgb_to_linear(base[offset + channel] / 255.0)
+            overlay_linear = _srgb_to_linear(overlay[offset + channel] / 255.0)
+            premultiplied = (
+                overlay_linear * overlay_alpha
+                + base_linear * base_alpha * (1.0 - overlay_alpha)
+            )
+            linear_value = premultiplied / output_alpha
+            output[offset + channel] = int(round(
+                _linear_to_srgb(linear_value) * 255.0
+            ))
+        output[offset + 3] = int(round(output_alpha * 255.0))
+    return bytes(output)
+
+
 def write_image_texture_rgba(
     path, pixels, source_width, source_height, *,
     output_size=None, max_dimension=TEXTURE_MAX_DIMENSION,
