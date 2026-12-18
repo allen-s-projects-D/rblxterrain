@@ -1153,6 +1153,7 @@ def build_environment_manifest(
         surviving_source_ids = _ecological_survivor_ids(
             emitted, collision_enabled, collision_margin, ecology_years,
             seasonal_climate_variability, fire_return_interval_years,
+            defer_collision_to_studio,
         )
         seedling_parents = [
             item for item in emitted
