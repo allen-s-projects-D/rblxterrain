@@ -108,7 +108,7 @@ These are Blender inspection tools. The stepped preview is not native voxel Terr
 
 ### Mesh output
 
-Regular terrain meshes split into bounded chunks and export actual Roblox MeshPart payloads. Version-3 packages include High/Medium/Low render tiers with local camera-distance switching and hysteresis, asset-backed on-demand tier loading, individually watertight signed-distance collision volumes, manually authored cave/chamber descriptors, normalized UVs, per-chunk RGBA color atlases and aligned tangent-space normal, roughness and metalness maps. Custom palettes can define PBR roughness, metalness and micro-normal strength. The Studio companion can explicitly publish each LOD and collision mesh as persistent Roblox Mesh assets and store their IDs in the place. Version-1 packages remain importable. See docs/MESH_EXPORT.md.
+Regular terrain meshes split into bounded chunks and export actual Roblox MeshPart payloads. Version-3 packages include High/Medium/Low render tiers with local camera-distance switching and hysteresis, asset-backed on-demand tier loading, individually watertight signed-distance collision volumes, manually authored cave/chamber descriptors, normalized UVs, per-chunk RGBA color atlases and aligned tangent-space normal, roughness and metalness maps. Custom palettes can define PBR roughness, metalness and micro-normal strength. The Studio companion can explicitly publish each LOD and collision mesh as persistent Roblox Mesh assets and store their IDs in the place. Version-1 packages remain importable. The `RBLX_PBRPaint` vertex-color layer lets artists independently paint roughness, metalness and normal strength while retaining palette-derived defaults. See docs/MESH_EXPORT.md.
 
 ## Installation
 
