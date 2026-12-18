@@ -27,7 +27,7 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 
 ### Reference-driven terrain and geological analysis
 
-Use **Reference Elevation → Import Reference DEM** to import SRTM HGT, ESRI ASCII Grid, GeoTIFF or Cloud Optimized GeoTIFF data. Select multiple files to reproject them into a common projected CRS and mosaic their coverage with NoData handling. Sources without an embedded CRS require an explicit Source CRS; Target CRS can be left blank for shared-projection reuse or automatic local UTM/polar stereographic selection. The image stores source checksums, CRS, projected bounds, coverage mask and unit conversions. Vertical datum transformations are not performed.
+Use **Reference Elevation → Import Reference DEM** to import SRTM HGT, ESRI ASCII Grid, GeoTIFF or Cloud Optimized GeoTIFF data. Select multiple files to reproject them into a common projected CRS and mosaic their coverage with NoData handling. Sources without an embedded CRS require an explicit Source CRS; Target CRS can be left blank for shared-projection reuse or automatic local UTM/polar stereographic selection. The image stores source checksums, CRS, projected bounds, coverage mask and unit conversions. GeoTIFF/COG band scale and offset metadata are applied automatically; vertical datum transformations are not performed, so sources using different vertical datums must be normalized to a common datum before import.
 
 GeoTIFF/COG, reprojection and mosaicking require optional `rasterio`/GDAL support in Blender's Python. Install with `python -m pip install -r requirements-geospatial.txt` using Blender's bundled interpreter. See [docs/SETTINGS.md](docs/SETTINGS.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
