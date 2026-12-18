@@ -319,6 +319,11 @@ def _run_grid_task_steps(task, grid, parameters):
 
 def _generate_grid_worker(task, grid, parameters, sender):
     try:
+        sender.send(("progress", {
+            "stage": "erosion" if task == "hydraulic_erosion" else "thermal",
+            "progress": 0.0,
+            "message": "Starting isolated %s terrain stage" % task,
+        }))
         steps = _run_grid_task_steps(task, grid, parameters)
         while True:
             try:
@@ -346,6 +351,7 @@ def _generate_grid_spawn_steps(task, grid, parameters, interval):
         daemon=True,
     )
     started = False
+    last_progress = 0.0
     try:
         process.start()
         started = True
@@ -362,9 +368,13 @@ def _generate_grid_spawn_steps(task, grid, parameters, interval):
                         % process.exitcode
                     ) from exc
                 if message_type == "progress":
+                    last_progress = max(
+                        last_progress,
+                        max(0.0, min(1.0, float(payload.get("progress", 0.0)))),
+                    )
                     yield {
                         "stage": str(payload.get("stage", task)),
-                        "progress": max(0.0, min(1.0, float(payload.get("progress", 0.0)))),
+                        "progress": last_progress,
                         "message": str(payload.get("message", "Processing terrain grid")),
                     }
                     continue
@@ -389,9 +399,9 @@ def _generate_grid_spawn_steps(task, grid, parameters, interval):
                 )
             elapsed = time.monotonic() - started_at
             yield {
-                "stage": str(task),
-                "progress": 0.0,
-                "message": "Starting isolated %s worker (%.0f s)" % (task, elapsed),
+                "stage": "erosion" if task == "hydraulic_erosion" else "thermal",
+                "progress": last_progress,
+                "message": "Isolated %s worker running (%.0f s)" % (task, elapsed),
             }
     finally:
         if started and process.is_alive():
