@@ -395,10 +395,13 @@ def sample_reference_to_target(
         import numpy as np
         source = np.asarray(normalized_values, dtype=np.float64)
         mask = np.asarray(valid_mask, dtype=np.float64)
-        if not np.isfinite(source).all() or not np.isfinite(mask).all():
-            raise ValueError("Reference image contains non-finite samples")
+        if not np.isfinite(mask).all():
+            raise ValueError("Reference validity mask contains non-finite samples")
         if np.any(mask < 0.0) or np.any(mask > 1.0):
             raise ValueError("Reference validity values must be between zero and one")
+        valid_source = mask > 0.0
+        if not np.isfinite(source[valid_source]).all():
+            raise ValueError("Reference image contains a non-finite valid elevation sample")
         world_x = tox - tw * 0.5 + np.linspace(0.0, 1.0, columns) * tw
         world_z = toz - td * 0.5 + np.linspace(0.0, 1.0, rows) * td
         xx, zz = np.meshgrid(world_x, world_z)
