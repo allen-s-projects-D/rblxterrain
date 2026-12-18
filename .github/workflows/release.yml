@@ -108,7 +108,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Expected a semantic version tag such as v0.13.1; received: $RELEASE_TAG" >&2
+            echo "Expected a semantic version tag such as v1.2.3; received: $RELEASE_TAG" >&2
             exit 1
           fi
           MANIFEST_VERSION="$(sed -nE 's/^version = "([^"]+)"/\1/p' blender_manifest.toml | head -n 1)"
