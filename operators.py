@@ -4218,6 +4218,20 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
             total_mesh_payload_bytes = 0
             total_texture_payload_bytes = 0
             manual_cave_segments, manual_cave_chambers = _collect_manual_cave_descriptors(context.scene)
+            authored_image_pixels = {
+                "albedo": _read_blender_image_pixels(
+                    s.mesh_albedo_image, "Authored albedo image"
+                ),
+                "normal": _read_blender_image_pixels(
+                    s.mesh_normal_image, "Authored normal image"
+                ),
+                "roughness": _read_blender_image_pixels(
+                    s.mesh_roughness_image, "Authored roughness image"
+                ),
+                "metalness": _read_blender_image_pixels(
+                    s.mesh_metalness_image, "Authored metalness image"
+                ),
+            }
             expected_index = 0
             for chunk in chunks:
                 index = int(chunk.get("rblxterrain_chunk_index", -1))
@@ -4312,9 +4326,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 texture_path = os.path.join(self.directory, texture_filename)
                 target_texture_width = min(nx, 256)
                 target_texture_height = min(nz, 256)
-                authored_albedo = _read_blender_image_pixels(
-                    s.mesh_albedo_image, "Authored albedo image"
-                )
+                authored_albedo = authored_image_pixels["albedo"]
                 if authored_albedo is not None:
                     pixels, image_width, image_height = authored_albedo
                     texture_stats = write_image_texture_rgba(
@@ -4381,21 +4393,17 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     blend_weights=pbr_blend_weights,
                     pbr_paint_colors=pbr_paint_values,
                 )
-                authored_pbr_images = {
-                    "normal": (s.mesh_normal_image, "RGB"),
-                    "roughness": (s.mesh_roughness_image, "GRAY"),
-                    "metalness": (s.mesh_metalness_image, "GRAY"),
+                authored_pbr_modes = {
+                    "normal": "RGB",
+                    "roughness": "GRAY",
+                    "metalness": "GRAY",
                 }
                 pbr_records = {}
                 for map_name, (map_payload, map_width, map_height) in pbr_maps.items():
-                    authored_image, authored_mode = authored_pbr_images[map_name]
+                    authored_image = authored_image_pixels[map_name]
+                    authored_mode = authored_pbr_modes[map_name]
                     if authored_image is not None:
-                        pixels, image_width, image_height = _read_blender_image_pixels(
-                            authored_image, "Authored %s image" % map_name
-                        )
-                        map_payload, map_width, map_height, authored_stats = (
-                            None, texture_stats["width"], texture_stats["height"], None
-                        )
+                        pixels, image_width, image_height = authored_image
                         authored_stats = write_image_texture_rgba(
                             os.path.join(
                                 self.directory,
