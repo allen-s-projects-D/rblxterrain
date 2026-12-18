@@ -2000,11 +2000,13 @@ local function setGroupPhysics(group, enabled)
     if group:IsA("BasePart") then
         group.CanCollide = enabled
         group.CanTouch = enabled
+        group.CanQuery = enabled
     end
     for _, descendant in ipairs(group:GetDescendants()) do
         if descendant:IsA("BasePart") then
             descendant.CanCollide = enabled
             descendant.CanTouch = enabled
+            descendant.CanQuery = enabled
         end
     end
 end
@@ -2722,6 +2724,7 @@ local function publishEnvironmentLodAssets()
                         Name = string.sub("RBLX Terrain " .. template.Name .. " LOD" .. tostring(tier), 1, 50),
                         Description = "RBLX Terrain Studio authored environment LOD tier " .. tostring(tier),
                         CreatorType = creatorType,
+                        IsPackage = false,
                     }
                     if creatorId then options.CreatorId = creatorId end
                     local ok, content = pcall(function()
@@ -2861,6 +2864,26 @@ local function placeEnvironmentInstances(data)
     local largeCollisionBoxes = {}
     local acceptedCollisionBoxes = {}
     local rejectedByThreeDimensionalCollision = 0
+    -- Include placements from already imported neighboring tile folders so
+    -- the per-tile Studio pass also catches overlaps across tile boundaries.
+    if useThreeDimensionalCollision then
+        for _, existingTile in ipairs(environmentRoot:GetChildren()) do
+            if existingTile ~= tileFolder
+                and existingTile:IsA("Folder")
+                and existingTile:GetAttribute("RBLXTerrainGenerated") == true then
+                for _, existingPlacement in ipairs(existingTile:GetDescendants()) do
+                    if existingPlacement:IsA("Model")
+                        and existingPlacement:GetAttribute("RBLXTerrainGenerated") == true
+                        and existingPlacement:GetAttribute("RBLXTerrainAssetKey") ~= nil then
+                        insertEnvironmentCollisionBoxes(
+                            buildEnvironmentCollisionBoxes(existingPlacement),
+                            collisionBuckets, largeCollisionBoxes, acceptedCollisionBoxes
+                        )
+                    end
+                end
+            end
+        end
+    end
     for index, placement in ipairs(manifest.instances) do
         if cancelRequested then
             importCancelled = true
