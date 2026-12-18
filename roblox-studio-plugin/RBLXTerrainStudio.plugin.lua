@@ -3260,9 +3260,10 @@ local function placeMeshPackage(data)
             if lazyAssetLod and data.textures[chunk.id] and not textureAssetId then
                 lazyAssetLod = false
             end
-            if lazyAssetLod and pbrTextures and not pbrAssetIds then
-                lazyAssetLod = false
-            end
+            -- PBR images are optional enhancements, not a prerequisite for
+            -- asset-backed geometry LOD. The client applies SurfaceAppearance
+            -- only when all three maps are registered; otherwise it keeps the
+            -- published albedo atlas and still loads exactly one render tier.
         end
         if isDynamicPackage then
             tiers = lazyAssetLod and {0} or {0, 1, 2}
