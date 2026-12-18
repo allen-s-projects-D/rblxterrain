@@ -518,7 +518,6 @@ _PROPERTY_ALIASES = {
     "mesh_collision_voxel_size": ("collision resolution",),
     "mesh_collision_fidelity": ("collision fidelity",),
     "mesh_collision_precision": ("tunable collision precision",),
-    "mesh_collision_precision": ("tunable collision precision",),
     "mesh_render_fidelity": ("render fidelity",),
     "mesh_cast_shadows": ("mesh shadows",),
 }
@@ -564,7 +563,7 @@ _PROPERTY_ENABLE_RULES = {
     "mesh_collision_voxel_size": ("mesh_collision_enabled",),
     "mesh_collision_bottom_depth": ("mesh_collision_enabled",),
     "mesh_collision_fidelity": ("mesh_collision_enabled",),
-    "mesh_collision_precision": ("mesh_collision_enabled",),
+    "mesh_collision_precision": ("mesh_collision_enabled", ("mesh_collision_fidelity", "TUNABLE")),
     "deform_smooth_factor": (("deform_mode", "SMOOTH"),),
 }
 
