@@ -2296,6 +2296,17 @@ local function setBurning(model, burning)
     end
 end
 
+local function findEnvironmentTileFolder(instance)
+    local current = instance
+    while current and current ~= Workspace do
+        if current:IsA("Folder") and current:GetAttribute("RBLXTerrainManifestVersion") ~= nil then
+            return current
+        end
+        current = current.Parent
+    end
+    return nil
+end
+
 local function taggedModelFromPart(part)
     local current = part
     while current and current ~= Workspace do
@@ -2356,7 +2367,7 @@ local function tryCreateSeedling(parentModel, now)
     local probability = clamp(tonumber(parentModel:GetAttribute("RBLXTerrainSeedDispersalProbability")) or 0.32, 0, 1)
     if modelRandom(parentModel):NextNumber() >= probability * 0.00002 then return end
 
-    local tile = parentModel:FindFirstAncestorWhichIsA("Folder")
+    local tile = findEnvironmentTileFolder(parentModel)
     if not tile then return end
     local count = tileSeedlingCounts[tile]
     if count == nil then
@@ -2546,8 +2557,15 @@ end
 while true do
     local now = os.clock()
     local dryness = clamp(tonumber(Workspace:GetAttribute("RBLXTerrainClimateDryness")) or 0, 0, 1)
-    for _, model in ipairs(CollectionService:GetTagged(TAG)) do
-        updateModel(model, now, dryness)
+    local tagged = CollectionService:GetTagged(TAG)
+    for firstIndex = 1, #tagged, 64 do
+        local lastIndex = math.min(#tagged, firstIndex + 63)
+        for index = firstIndex, lastIndex do
+            updateModel(tagged[index], now, dryness)
+        end
+        if lastIndex < #tagged then
+            task.wait()
+        end
     end
     local active = {}
     for _, model in ipairs(liveFires) do
