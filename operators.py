@@ -4480,30 +4480,46 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
             manual_cave_segments, manual_cave_chambers = _collect_manual_cave_descriptors(context.scene)
             authored_image_pixels = {
                 "albedo": _read_blender_image_pixels(
-                    s.mesh_albedo_image, "Authored albedo image"
-                ),
-                "albedo_layer2": _read_blender_image_pixels(
-                    s.mesh_albedo_layer2_image, "Albedo overlay 2 image"
-                ),
-                "albedo_layer2_mask": _read_blender_image_pixels(
-                    s.mesh_albedo_layer2_mask, "Albedo overlay 2 mask"
-                ),
-                "albedo_layer3": _read_blender_image_pixels(
-                    s.mesh_albedo_layer3_image, "Albedo overlay 3 image"
-                ),
-                "albedo_layer3_mask": _read_blender_image_pixels(
-                    s.mesh_albedo_layer3_mask, "Albedo overlay 3 mask"
+                    s.mesh_albedo_image, "Authored albedo image",
+                    color_space="LINEAR", channel_mode="RGBA",
                 ),
                 "normal": _read_blender_image_pixels(
-                    s.mesh_normal_image, "Authored normal image"
+                    s.mesh_normal_image, "Authored normal image",
+                    color_space="DATA", channel_mode="RGB",
                 ),
                 "roughness": _read_blender_image_pixels(
-                    s.mesh_roughness_image, "Authored roughness image"
+                    s.mesh_roughness_image, "Authored roughness image",
+                    color_space="DATA", channel_mode="GRAY",
                 ),
                 "metalness": _read_blender_image_pixels(
-                    s.mesh_metalness_image, "Authored metalness image"
+                    s.mesh_metalness_image, "Authored metalness image",
+                    color_space="DATA", channel_mode="GRAY",
                 ),
             }
+            for layer_index in range(2, 9):
+                image = getattr(s, "mesh_albedo_layer%d_image" % layer_index)
+                mask = getattr(s, "mesh_albedo_layer%d_mask" % layer_index)
+                authored_image_pixels["albedo_layer%d" % layer_index] = _read_blender_image_pixels(
+                    image, "Albedo overlay %d image" % layer_index,
+                    color_space="LINEAR", channel_mode="RGBA",
+                )
+                authored_image_pixels["albedo_layer%d_mask" % layer_index] = _read_blender_image_pixels(
+                    mask, "Albedo overlay %d mask" % layer_index,
+                    color_space="DATA", channel_mode="GRAY",
+                )
+            for map_name in ("normal", "roughness", "metalness"):
+                overlay = getattr(s, "mesh_%s_overlay_image" % map_name)
+                mask = getattr(s, "mesh_%s_overlay_mask" % map_name)
+                channel_mode = "RGB" if map_name == "normal" else "GRAY"
+                authored_image_pixels[map_name + "_overlay"] = _read_blender_image_pixels(
+                    overlay, "Authored %s overlay" % map_name,
+                    color_space="DATA", channel_mode=channel_mode,
+                )
+                authored_image_pixels[map_name + "_overlay_mask"] = _read_blender_image_pixels(
+                    mask, "Authored %s overlay mask" % map_name,
+                    color_space="DATA", channel_mode="GRAY",
+                )
+            udim_layout = _shared_udim_layout(authored_image_pixels.values())
             expected_index = 0
             for chunk in chunks:
                 index = int(chunk.get("rblxterrain_chunk_index", -1))
