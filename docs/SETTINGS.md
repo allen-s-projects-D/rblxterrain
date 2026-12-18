@@ -119,10 +119,12 @@ For the MeshPart route, click **Use PBR Paint Layer** to activate `RBLX_PBRPaint
 | Vegetation Scatter Spacing | 28 studs | World-anchored ground-cover candidate cell size. |
 | Minimum / Maximum Instance Scale | 0.78 / 1.28 | Seeded uniform scale range for each placement. |
 | Maximum Instances per Tile | 12,000 | Deterministic hard limit from 1 to 50,000 placements per tile. |
-| Avoid Environment Collisions | On | Removes nearby candidates whose estimated circular footprints overlap. |
-| Collision Clearance | 1 stud | Extra gap between estimated asset footprints. |
+| Avoid Environment Collisions | On | Enables collision filtering during environment placement. |
+| Use Studio 3D Model-Bounds Collision | On | Defers filtering to Studio and tests actual oriented bounds of all LOD0 BaseParts in 3D. Disable to use the deterministic offline X/Z footprint approximation. |
+| Collision Clearance | 1 stud | Extra gap between estimated footprints or Studio 3D part bounds. |
 | Simulate Ecological Growth | On | Applies age-cohort growth, competition, canopy shade, health and deterministic mortality. |
 | Ecological Age | 30 years | Maximum age-cohort range for this deterministic snapshot (0–300 years). |
+| Enable Live Runtime Ecology | Off | Installs a managed server-side controller during Studio placement. It updates plant growth/health and drought stress, runs bounded fire spread and bounded tree seed dispersal. Requires ServerScriptService script-source permissions and the place climate attributes described in ENVIRONMENT.md. |
 | Use Roblox Model LOD | On | Sets Model SLIM and MeshPart automatic render fidelity in the Studio companion. |
 
 Density controls are multipliers on a jittered candidate lattice rather than a percent of land area. Low-frequency noise clusters the candidates. Biome rules choose asset families; water and unsuitable slopes are excluded. The exporter evaluates an 80-stud world halo so neighboring tile partitions see the same interaction neighborhood. A saturated per-tile output budget can still make final selection depend on tile partition.
@@ -225,9 +227,9 @@ Generated meshes carry `RBLX_Elevation`, `RBLX_BaseElevation`, `RBLX_Slope`, `RB
 
 ## Mesh export and optimization
 
-The active UV map is copied from the source into every chunk. Face-corner UV seams are preserved by splitting render vertices during export, including on all LOD tiers. UVs must be finite and within 0..1; combine UDIM tiles into one image before exporting.
+The active UV map is copied from the source into every chunk. Face-corner UV seams are preserved by splitting render vertices during export, including on all LOD tiers. Ordinary image UVs must be finite and within 0..1. File-backed UDIM maps can use coordinates outside 0..1; the exporter packs their tiles into a bounded atlas and remaps the UVs.
 
-Assign an optional **Authored Albedo Image** as the base layer, then add up to two **Albedo Overlay** images. Each overlay can use a grayscale **Mask** (white reveals, black hides) and an independent **Opacity** control. These layers are composited in linear light before being written to the chunk atlas. You can also assign **Authored Tangent Normal**, **Roughness** and **Metalness** images. Albedo is encoded from Blender linear color to sRGB. PBR and mask images are data textures and should use Non-Color; normal maps must use Roblox OpenGL tangent-space convention; roughness and metalness read the red channel. All images are resampled to the same chunk atlas dimensions. Missing inputs use generated paint/palette maps. **Use Free Albedo Brush** paints arbitrary RGB into the mesh albedo layer; native Terrain still maps its output to the exact Roblox material palette.
+Assign an optional **Authored Albedo Image** as the base layer, then add **Albedo Overlay 2–8** images (seven overlays maximum). Each overlay can use a grayscale **Mask** (white reveals, black hides) and an independent **Opacity** control. These layers are composited in linear light before being written to the chunk atlas. You can also assign **Authored Tangent Normal**, **Roughness** and **Metalness** images; each PBR map accepts an additional masked overlay and opacity. Normal overlays blend as vectors and are renormalized; roughness/metalness overlay the red-channel scalar values. PBR and mask images are data textures and should use Non-Color; normal maps must use Roblox OpenGL tangent-space convention. All images are resampled to the same chunk atlas dimensions. Missing inputs use generated paint/palette maps. For UDIM, save all source tiles as external files with a <UDIM> filename token and use the same tile-number set for every assigned image and mask. Each tile is resized to fit a single atlas of at most 256 pixels per side. **Use Free Albedo Brush** paints arbitrary RGB into the mesh albedo layer; native Terrain still maps its output to the exact Roblox material palette.
 
 | Setting | Default | Meaning |
 |---|---:|---|
