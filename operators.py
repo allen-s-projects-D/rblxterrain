@@ -4607,58 +4607,70 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     "samples_z": nz,
                     "lods": {},
                 }
-                # Every map uses one bounded atlas. The base layer is either
-                # authored or the vertex-color bake; up to two optional masked
-                # overlays are composited in linear light before the file is written.
+                # All maps are encoded into one bounded atlas. When any source is
+                # UDIM, all maps share the same packed tile layout and UV remap.
                 texture_filename = "%s_Chunk_%04d_Texture.rgba" % (safe_prefix, index)
                 texture_path = os.path.join(self.directory, texture_filename)
-                target_texture_width = min(nx, 256)
-                target_texture_height = min(nz, 256)
+                if udim_layout is not None:
+                    cell_size = min(
+                        udim_layout["cell_size"],
+                        max(1, 256 // max(udim_layout["columns"], udim_layout["rows"])),
+                    )
+                    target_texture_width = udim_layout["columns"] * cell_size
+                    target_texture_height = udim_layout["rows"] * cell_size
+                else:
+                    cell_size = None
+                    target_texture_width = min(nx, 256)
+                    target_texture_height = min(nz, 256)
+
                 authored_albedo = authored_image_pixels["albedo"]
                 if authored_albedo is not None:
-                    pixels, image_width, image_height = authored_albedo
-                    texture_payload, texture_width, texture_height = encode_image_pixels_rgba(
-                        pixels, image_width, image_height,
-                        output_size=(target_texture_width, target_texture_height),
-                        color_space="LINEAR", channel_mode="RGBA",
+                    texture_payload = _encode_blender_image_source(
+                        authored_albedo,
+                        (target_texture_width, target_texture_height),
+                        "LINEAR", "RGBA",
                     )
+                    texture_width, texture_height = target_texture_width, target_texture_height
                 else:
-                    texture_payload, texture_width, texture_height = encode_texture_rgba(
+                    generated_payload, generated_width, generated_height = encode_texture_rgba(
                         colors, nx, nz
                     )
-                albedo_layers = (
-                    (
-                        authored_image_pixels["albedo_layer2"],
-                        authored_image_pixels["albedo_layer2_mask"],
-                        float(s.mesh_albedo_layer2_opacity),
-                        "Albedo overlay 2",
-                    ),
-                    (
-                        authored_image_pixels["albedo_layer3"],
-                        authored_image_pixels["albedo_layer3_mask"],
-                        float(s.mesh_albedo_layer3_opacity),
-                        "Albedo overlay 3",
-                    ),
-                )
-                for layer_image, mask_image, opacity, layer_label in albedo_layers:
+                    if udim_layout is None:
+                        texture_payload = resize_rgba8_image(
+                            generated_payload, generated_width, generated_height,
+                            (target_texture_width, target_texture_height),
+                        )
+                    else:
+                        cell_payload = resize_rgba8_image(
+                            generated_payload, generated_width, generated_height,
+                            (cell_size, cell_size),
+                        )
+                        texture_payload, _, _ = pack_udim_tiles_rgba8(
+                            {tile: cell_payload for tile in udim_layout["tiles"]},
+                            udim_layout["columns"], udim_layout["rows"], cell_size,
+                        )
+                    texture_width, texture_height = target_texture_width, target_texture_height
+
+                for layer_index in range(2, 9):
+                    layer_image = authored_image_pixels["albedo_layer%d" % layer_index]
+                    mask_image = authored_image_pixels["albedo_layer%d_mask" % layer_index]
+                    opacity = float(getattr(s, "mesh_albedo_layer%d_opacity" % layer_index))
+                    layer_label = "Albedo overlay %d" % layer_index
                     if mask_image is not None and layer_image is None:
                         raise ValueError("%s has a mask but no overlay image" % layer_label)
                     if layer_image is None:
                         continue
-                    pixels, image_width, image_height = layer_image
-                    overlay_payload, _, _ = encode_image_pixels_rgba(
-                        pixels, image_width, image_height,
-                        output_size=(texture_width, texture_height),
-                        color_space="LINEAR", channel_mode="RGBA",
+                    overlay_payload = _encode_blender_image_source(
+                        layer_image, (texture_width, texture_height),
+                        "LINEAR", "RGBA",
                     )
-                    mask_payload = None
-                    if mask_image is not None:
-                        mask_pixels, mask_width, mask_height = mask_image
-                        mask_payload, _, _ = encode_image_pixels_rgba(
-                            mask_pixels, mask_width, mask_height,
-                            output_size=(texture_width, texture_height),
-                            color_space="DATA", channel_mode="GRAY",
+                    mask_payload = (
+                        _encode_blender_image_source(
+                            mask_image, (texture_width, texture_height),
+                            "DATA", "GRAY",
                         )
+                        if mask_image is not None else None
+                    )
                     texture_payload = blend_albedo_rgba8_layers(
                         texture_payload, overlay_payload,
                         texture_width, texture_height,
