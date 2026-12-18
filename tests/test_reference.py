@@ -169,7 +169,8 @@ class GeospatialRasterImportTests(unittest.TestCase):
         except ImportError:
             raise unittest.SkipTest("Optional rasterio dependency is not installed")
 
-    def _write_tiff(self, path, values, transform, crs="EPSG:32615"):
+    def _write_tiff(self, path, values, transform, crs="EPSG:32615",
+                    scale=1.0, offset=0.0):
         import numpy as np
         import rasterio
         from rasterio.transform import from_origin
@@ -180,6 +181,8 @@ class GeospatialRasterImportTests(unittest.TestCase):
             nodata=-9999.0,
         ) as target:
             target.write(data, 1)
+            target.scales = (float(scale),)
+            target.offsets = (float(offset),)
 
     def test_adjacent_geotiffs_are_reprojected_and_mosaicked(self):
         from rasterio.transform import from_origin
@@ -204,6 +207,37 @@ class GeospatialRasterImportTests(unittest.TestCase):
         self.assertEqual(result["columns"], 5)
         self.assertEqual(result["values"][1][2], 6.0)
         self.assertEqual(result["metadata"]["mosaic_overlap_rule"], "first source wins in input order")
+
+    def test_each_geotiff_band_scale_and_offset_is_applied_before_mosaicking(self):
+        from rasterio.transform import from_origin
+        with tempfile.TemporaryDirectory() as directory:
+            first = os.path.join(directory, "west_scaled.tif")
+            second = os.path.join(directory, "east_scaled.tif")
+            self._write_tiff(
+                first, [[1, 2, 3], [4, 5, 6], [7, 8, 9]],
+                from_origin(500000, 4500030, 10, 10),
+                scale=2.0, offset=10.0,
+            )
+            self._write_tiff(
+                second, [[100, 101, 102], [103, 104, 105], [106, 107, 108]],
+                from_origin(500020, 4500030, 10, 10),
+                scale=0.5, offset=-5.0,
+            )
+            result = read_geospatial_dem_sources(
+                [first, second], horizontal_units_to_studs=1.0,
+                vertical_units_to_studs=3.0, max_dimension=32,
+            )
+        # The overlap column keeps the first source, after its own band
+        # conversion. Pixels unique to the second source use its conversion.
+        self.assertAlmostEqual(result["values"][1][2], 66.0)
+        self.assertAlmostEqual(result["values"][1][3], 144.0)
+        self.assertAlmostEqual(result["minimum_elevation"], 36.0)
+        self.assertAlmostEqual(result["maximum_elevation"], 174.0)
+        sources = result["metadata"]["sources"]
+        self.assertEqual(sources[0]["band_scale"], 2.0)
+        self.assertEqual(sources[0]["band_offset"], 10.0)
+        self.assertEqual(sources[1]["band_scale"], 0.5)
+        self.assertEqual(sources[1]["band_offset"], -5.0)
 
     def test_geotiff_can_be_reprojected_from_geographic_crs(self):
         from rasterio.transform import from_origin
