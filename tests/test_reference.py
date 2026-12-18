@@ -239,6 +239,63 @@ class GeospatialRasterImportTests(unittest.TestCase):
         self.assertEqual(sources[1]["band_scale"], 0.5)
         self.assertEqual(sources[1]["band_offset"], -5.0)
 
+    def test_vertical_datum_transform_accepts_explicit_source_and_target_crs(self):
+        from rasterio.transform import from_origin
+        with tempfile.TemporaryDirectory() as directory:
+            source = os.path.join(directory, "vertical_datum.tif")
+            self._write_tiff(
+                source, [[100.0, 101.0, 102.0], [103.0, 104.0, 105.0],
+                         [106.0, 107.0, 108.0]],
+                from_origin(500000, 4500030, 10, 10),
+            )
+            result = read_geospatial_dem_sources(
+                [source],
+                source_vertical_crs="EPSG:5703",
+                target_vertical_crs="EPSG:5703",
+                horizontal_units_to_studs=1.0,
+                vertical_units_to_studs=1.0,
+                max_dimension=32,
+            )
+        self.assertAlmostEqual(result["values"][1][1], 104.0, places=4)
+        self.assertEqual(result["metadata"]["source_vertical_crs"], "EPSG:5703")
+        self.assertEqual(result["metadata"]["target_vertical_crs"], "EPSG:5703")
+        operation = result["metadata"]["vertical_datum_operations"][0]
+        self.assertEqual(operation["source_vertical_crs"], "EPSG:5703")
+        self.assertEqual(operation["target_vertical_crs"], "EPSG:5703")
+        self.assertTrue(operation["operation"])
+
+    def test_target_vertical_datum_requires_source_vertical_definition(self):
+        from rasterio.transform import from_origin
+        with tempfile.TemporaryDirectory() as directory:
+            source = os.path.join(directory, "missing_vertical_crs.tif")
+            self._write_tiff(
+                source, [[1, 2, 3], [4, 5, 6], [7, 8, 9]],
+                from_origin(500000, 4500030, 10, 10),
+            )
+            with self.assertRaisesRegex(ValueError, "Set Source Vertical CRS explicitly"):
+                read_geospatial_dem_sources(
+                    [source], target_vertical_crs="EPSG:5703",
+                    horizontal_units_to_studs=1.0,
+                    vertical_units_to_studs=1.0,
+                )
+
+    def test_vertical_datum_conversion_rejects_non_vertical_crs_inputs(self):
+        from rasterio.transform import from_origin
+        with tempfile.TemporaryDirectory() as directory:
+            source = os.path.join(directory, "invalid_vertical_crs.tif")
+            self._write_tiff(
+                source, [[1, 2, 3], [4, 5, 6], [7, 8, 9]],
+                from_origin(500000, 4500030, 10, 10),
+            )
+            with self.assertRaisesRegex(ValueError, "Source Vertical CRS must identify a vertical datum"):
+                read_geospatial_dem_sources(
+                    [source],
+                    source_vertical_crs="EPSG:4326",
+                    target_vertical_crs="EPSG:5703",
+                    horizontal_units_to_studs=1.0,
+                    vertical_units_to_studs=1.0,
+                )
+
     def test_geotiff_can_be_reprojected_from_geographic_crs(self):
         from rasterio.transform import from_origin
         with tempfile.TemporaryDirectory() as directory:
