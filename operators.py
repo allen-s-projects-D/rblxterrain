@@ -23,7 +23,7 @@ from .rblxterrain.export_validation import (
 )
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
 from .rblxterrain.mesh_export import (
-    grid_lod_indices, write_mesh_binary, write_texture_rgba,
+    grid_lod_indices, write_mesh_binary, encode_texture_rgba,
     write_image_texture_rgba, encode_image_pixels_rgba,
     blend_albedo_rgba8_layers,
     MAX_MESH_PACKAGE_BYTES, MAX_MESH_PACKAGE_TEXTURE_BYTES,
@@ -4246,6 +4246,18 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 "albedo": _read_blender_image_pixels(
                     s.mesh_albedo_image, "Authored albedo image"
                 ),
+                "albedo_layer2": _read_blender_image_pixels(
+                    s.mesh_albedo_layer2_image, "Albedo overlay 2 image"
+                ),
+                "albedo_layer2_mask": _read_blender_image_pixels(
+                    s.mesh_albedo_layer2_mask, "Albedo overlay 2 mask"
+                ),
+                "albedo_layer3": _read_blender_image_pixels(
+                    s.mesh_albedo_layer3_image, "Albedo overlay 3 image"
+                ),
+                "albedo_layer3_mask": _read_blender_image_pixels(
+                    s.mesh_albedo_layer3_mask, "Albedo overlay 3 mask"
+                ),
                 "normal": _read_blender_image_pixels(
                     s.mesh_normal_image, "Authored normal image"
                 ),
@@ -4343,9 +4355,9 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     "samples_z": nz,
                     "lods": {},
                 }
-                # Every map uses the same bounded atlas dimensions. An authored
-                # albedo image overrides the vertex-color bake; otherwise the
-                # existing paint field remains the default.
+                # Every map uses one bounded atlas. The base layer is either
+                # authored or the vertex-color bake; up to two optional masked
+                # overlays are composited in linear light before the file is written.
                 texture_filename = "%s_Chunk_%04d_Texture.rgba" % (safe_prefix, index)
                 texture_path = os.path.join(self.directory, texture_filename)
                 target_texture_width = min(nx, 256)
@@ -4353,15 +4365,60 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                 authored_albedo = authored_image_pixels["albedo"]
                 if authored_albedo is not None:
                     pixels, image_width, image_height = authored_albedo
-                    texture_stats = write_image_texture_rgba(
-                        texture_path, pixels, image_width, image_height,
+                    texture_payload, texture_width, texture_height = encode_image_pixels_rgba(
+                        pixels, image_width, image_height,
                         output_size=(target_texture_width, target_texture_height),
                         color_space="LINEAR", channel_mode="RGBA",
                     )
                 else:
-                    texture_stats = write_texture_rgba(
-                        texture_path, colors, nx, nz
+                    texture_payload, texture_width, texture_height = encode_texture_rgba(
+                        colors, nx, nz
                     )
+                albedo_layers = (
+                    (
+                        authored_image_pixels["albedo_layer2"],
+                        authored_image_pixels["albedo_layer2_mask"],
+                        float(s.mesh_albedo_layer2_opacity),
+                        "Albedo overlay 2",
+                    ),
+                    (
+                        authored_image_pixels["albedo_layer3"],
+                        authored_image_pixels["albedo_layer3_mask"],
+                        float(s.mesh_albedo_layer3_opacity),
+                        "Albedo overlay 3",
+                    ),
+                )
+                for layer_image, mask_image, opacity, layer_label in albedo_layers:
+                    if mask_image is not None and layer_image is None:
+                        raise ValueError("%s has a mask but no overlay image" % layer_label)
+                    if layer_image is None:
+                        continue
+                    pixels, image_width, image_height = layer_image
+                    overlay_payload, _, _ = encode_image_pixels_rgba(
+                        pixels, image_width, image_height,
+                        output_size=(texture_width, texture_height),
+                        color_space="LINEAR", channel_mode="RGBA",
+                    )
+                    mask_payload = None
+                    if mask_image is not None:
+                        mask_pixels, mask_width, mask_height = mask_image
+                        mask_payload, _, _ = encode_image_pixels_rgba(
+                            mask_pixels, mask_width, mask_height,
+                            output_size=(texture_width, texture_height),
+                            color_space="DATA", channel_mode="GRAY",
+                        )
+                    texture_payload = blend_albedo_rgba8_layers(
+                        texture_payload, overlay_payload,
+                        texture_width, texture_height,
+                        mask_rgba=mask_payload, opacity=opacity,
+                    )
+                with open(texture_path, "wb") as texture_stream:
+                    texture_stream.write(texture_payload)
+                texture_stats = {
+                    "bytes": len(texture_payload),
+                    "width": texture_width,
+                    "height": texture_height,
+                }
                 total_texture_payload_bytes += int(texture_stats["bytes"])
                 validate_mesh_package_budgets(
                     total_mesh_payload_bytes, total_texture_payload_bytes
