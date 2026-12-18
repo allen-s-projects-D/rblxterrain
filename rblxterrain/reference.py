@@ -870,7 +870,7 @@ def read_geospatial_dem_sources(
                 source_band_offsets.append(band_offset)
                 source_vertical_values.append(
                     embedded_vertical.to_string() if embedded_vertical is not None
-                    else ("ELLIPSOIDAL" if parsed_source_crs.is_3d else None)
+                    else ("ELLIPSOIDAL" if _has_vertical_axis(parsed_source_crs) else None)
                 )
                 vertical_operations.append(None)
             source_crs_values.append(horizontal_rasterio_crs)
