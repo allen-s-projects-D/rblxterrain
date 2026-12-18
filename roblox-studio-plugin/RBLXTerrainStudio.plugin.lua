@@ -1995,22 +1995,27 @@ local CollectionService = game:GetService("CollectionService")
 local TAG = "RBLXTerrainEnvironmentLODGroup"
 local states = {}
 
-local function setGroupPhysics(group, enabled)
-    if not group or enabled then return end
-    -- Preserve every authored LOD0 BasePart flag. Only inactive tiers are
-    -- forced non-collidable/non-touchable/non-queryable.
-    if group:IsA("BasePart") then
-        group.CanCollide = false
-        group.CanTouch = false
-        group.CanQuery = false
-    end
+local function forEachPart(group, callback)
+    if not group then return end
+    if group:IsA("BasePart") then callback(group) end
     for _, descendant in ipairs(group:GetDescendants()) do
-        if descendant:IsA("BasePart") then
-            descendant.CanCollide = false
-            descendant.CanTouch = false
-            descendant.CanQuery = false
-        end
+        if descendant:IsA("BasePart") then callback(descendant) end
     end
+end
+
+local function setGroupPhysics(group, enabled)
+    if enabled then return end
+    forEachPart(group, function(part)
+        part.CanCollide = false
+        part.CanTouch = false
+        part.CanQuery = false
+    end)
+end
+
+local function setGroupLocalTransparency(group, transparency)
+    forEachPart(group, function(part)
+        part.LocalTransparencyModifier = transparency
+    end)
 end
 
 local function loadedGroup(model)
@@ -2024,10 +2029,17 @@ local function loadedGroup(model)
 end
 
 local function loadTier(state, tier, requestId)
+    local function finish()
+        if requestId == state.requestId then
+            state.loading = false
+        end
+    end
     local function fail(message)
-        state.failedTier = tier
-        state.retryAfter = os.clock() + 10
-        state.loading = false
+        if requestId == state.requestId then
+            state.failedTier = tier
+            state.retryAfter = os.clock() + 10
+            state.loading = false
+        end
         warn(message)
     end
     local assetId = state.assetIds[tier]
@@ -2040,13 +2052,13 @@ local function loadTier(state, tier, requestId)
     end)
     if not ok then
         fail("RBLX Terrain could not load environment LOD asset " .. tostring(assetId) ..
-            ". The active tier is retained. Check asset ownership, third-party asset permission and sandbox capabilities. " ..
+            ". The active tier and collision proxy are retained. Check asset ownership, third-party asset permission and sandbox capabilities. " ..
             tostring(assetModel))
         return
     end
     if state.cancelled or requestId ~= state.requestId or not state.model.Parent then
         if assetModel then assetModel:Destroy() end
-        state.loading = false
+        finish()
         return
     end
     if not assetModel or not assetModel:IsA("Model") then
@@ -2071,26 +2083,55 @@ local function loadTier(state, tier, requestId)
         return
     end
     nextGroup.Name = "RBLXTerrainLOD" .. tostring(tier)
-    setGroupPhysics(nextGroup, tier == 0)
+    -- Render LODs are never authoritative colliders. Collision stays in the
+    -- dedicated RBLXTerrainCollision group or in the hidden LOD0 fallback.
+    setGroupPhysics(nextGroup, false)
     nextGroup.Parent = state.model
     assetModel:Destroy()
     if state.cancelled or requestId ~= state.requestId or not state.model.Parent then
         nextGroup:Destroy()
-        state.loading = false
+        finish()
         return
     end
+
     local oldGroup = state.group
     state.group = nextGroup
     state.tier = tier
     state.failedTier = nil
     state.retryAfter = nil
-    if oldGroup and oldGroup.Parent then oldGroup:Destroy() end
-    state.loading = false
+    setGroupLocalTransparency(state.collisionProxy, 1)
+    if oldGroup and oldGroup ~= state.collisionProxy and oldGroup.Parent then
+        oldGroup:Destroy()
+    end
+    if state.initialLod0 ~= state.collisionProxy
+        and state.initialLod0 ~= nextGroup
+        and state.initialLod0.Parent then
+        state.initialLod0:Destroy()
+    end
+    finish()
 end
 
 local function requestTier(state, tier)
-    if tier == state.tier then return end
     state.desiredTier = tier
+    if tier == state.tier then return end
+
+    -- When LOD0 itself is the collision proxy, reuse it instead of loading a
+    -- duplicate LOD0 asset. A stale in-flight load is invalidated safely.
+    if tier == 0 and state.collisionProxy == state.initialLod0 then
+        state.requestId += 1
+        state.loading = false
+        state.failedTier = nil
+        state.retryAfter = nil
+        local oldGroup = state.group
+        state.group = state.collisionProxy
+        state.tier = 0
+        setGroupLocalTransparency(state.collisionProxy, 0)
+        if oldGroup and oldGroup ~= state.collisionProxy and oldGroup.Parent then
+            oldGroup:Destroy()
+        end
+        return
+    end
+
     if state.failedTier == tier and os.clock() < (state.retryAfter or 0) then
         return
     end
@@ -2101,7 +2142,7 @@ local function requestTier(state, tier)
     task.spawn(function()
         loadTier(state, tier, requestId)
         if state.cancelled then return end
-        if not state.loading and state.desiredTier ~= tier then
+        if not state.loading and state.desiredTier ~= state.tier then
             requestTier(state, state.desiredTier)
         end
     end)
@@ -2122,15 +2163,22 @@ local function attach(model)
     end
     local offset = model:GetAttribute("RBLXTerrainEnvironmentLODCenterOffset")
     if typeof(offset) ~= "Vector3" then offset = Vector3.zero end
+    local dedicatedCollision = model:FindFirstChild("RBLXTerrainCollision")
+    local collisionProxy = dedicatedCollision or group
+    if dedicatedCollision then
+        setGroupPhysics(group, false)
+        setGroupLocalTransparency(collisionProxy, 1)
+    end
     states[model] = {
         model = model,
         group = group,
         tier = tier,
         desiredTier = tier,
+        initialLod0 = group,
+        collisionProxy = collisionProxy,
         assetIds = assetIds,
         center = model:GetPivot():PointToWorldSpace(offset),
         radius = math.max(0, tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODBoundsRadius")) or 0),
-        scale = math.max(0.01, tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODScale")) or 1),
         medium = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODMedium")) or 320,
         low = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODLow")) or 900,
         hysteresis = tonumber(model:GetAttribute("RBLXTerrainEnvironmentLODHysteresis")) or 40,
@@ -2140,7 +2188,6 @@ local function attach(model)
         retryAfter = 0,
         cancelled = false,
     }
-    setGroupPhysics(group, tier == 0)
 end
 
 local function detach(model)
@@ -2556,8 +2603,13 @@ local ENVIRONMENT_COLLISION_MAX_CELLS_PER_PART = 256
 local function collectEnvironmentCollisionParts(instance)
     local root = instance
     if instance:IsA("Model") then
+        local collision = instance:FindFirstChild("RBLXTerrainCollision")
         local lod0 = instance:FindFirstChild("RBLXTerrainLOD0")
-        if lod0 then root = lod0 end
+        if collision then
+            root = collision
+        elseif lod0 then
+            root = lod0
+        end
     end
     local parts = {}
     if root:IsA("BasePart") and root:GetAttribute("RBLXTerrainCollisionIgnore") ~= true then
