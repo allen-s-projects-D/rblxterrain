@@ -4520,6 +4520,18 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     color_space="DATA", channel_mode="GRAY",
                 )
             udim_layout = _shared_udim_layout(authored_image_pixels.values())
+            if udim_layout is not None:
+                mismatched_images = [
+                    name for name, image_source in authored_image_pixels.items()
+                    if image_source is not None
+                    and not (isinstance(image_source, dict) and image_source.get("udim") is True)
+                ]
+                if mismatched_images:
+                    raise ValueError(
+                        "When any authored map uses UDIM, every assigned albedo, mask and PBR image must use the same UDIM tiles. "
+                        "These assigned images are not tiled: %s"
+                        % ", ".join(sorted(mismatched_images))
+                    )
             expected_index = 0
             for chunk in chunks:
                 index = int(chunk.get("rblxterrain_chunk_index", -1))
@@ -4828,6 +4840,10 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     ) = _mesh_lod_vertices_with_custom_uv(
                         chunk.data, lod, local_positions, render_vertex_colors,
                         nx, nz,
+                        uv_transform=(
+                            (lambda uv: _map_udim_uv_to_atlas(uv, udim_layout))
+                            if udim_layout is not None else None
+                        ),
                     )
                     if len(selected_triangles) > MAX_MESH_TRIANGLES:
                         raise ValueError("%s LOD%d exceeds the %d-triangle limit" % (
