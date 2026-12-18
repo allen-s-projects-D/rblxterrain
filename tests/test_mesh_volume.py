@@ -106,5 +106,40 @@ class MeshVolumeTests(unittest.TestCase):
             )
 
 
+
+    def test_authored_closed_mesh_is_accepted_and_open_mesh_is_rejected(self):
+        from rblxterrain.mesh_volume import validate_closed_triangle_mesh
+        vertices = [
+            (-1.0, -1.0, -1.0), (1.0, -1.0, -1.0),
+            (1.0, 1.0, -1.0), (-1.0, 1.0, -1.0),
+            (-1.0, -1.0, 1.0), (1.0, -1.0, 1.0),
+            (1.0, 1.0, 1.0), (-1.0, 1.0, 1.0),
+        ]
+        triangles = [
+            (0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7),
+            (0, 1, 5), (0, 5, 4), (1, 2, 6), (1, 6, 5),
+            (2, 3, 7), (2, 7, 6), (3, 0, 4), (3, 4, 7),
+        ]
+        result = validate_closed_triangle_mesh(vertices, triangles)
+        self.assertTrue(result["watertight"])
+        self.assertTrue(result["consistently_oriented"])
+        self.assertEqual(result["triangle_count"], 12)
+        with self.assertRaisesRegex(ValueError, "watertight"):
+            validate_closed_triangle_mesh(vertices, triangles[:-2])
+
+    def test_authored_collision_mesh_rejects_degenerate_and_non_finite_faces(self):
+        from rblxterrain.mesh_volume import validate_closed_triangle_mesh
+        with self.assertRaisesRegex(ValueError, "degenerate"):
+            validate_closed_triangle_mesh(
+                [(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 1, 0)],
+                [(0, 1, 2)],
+            )
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            validate_closed_triangle_mesh(
+                [(0, 0, 0), (1, 0, 0), (0, float("nan"), 0), (0, 0, 1)],
+                [(0, 1, 2)],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
