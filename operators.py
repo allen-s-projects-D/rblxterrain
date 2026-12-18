@@ -3746,6 +3746,28 @@ def _chunk_copy_active_uv_layer(source_mesh, target_mesh, samples_x,
     return target_layer
 
 
+def _read_blender_image_pixels(image, label):
+    """Read an image datablock into a detached RGBA float buffer for export."""
+    if image is None:
+        return None
+    width, height = (int(image.size[0]), int(image.size[1]))
+    if width < 1 or height < 1:
+        raise ValueError("%s has no loaded pixels" % label)
+    if getattr(image, "source", "FILE") == "TILED" and len(image.tiles) > 1:
+        raise ValueError(
+            "%s uses a multi-tile UDIM image. Pack the intended tiles into one 0..1 image before export."
+            % label
+        )
+    values = array("f", [0.0]) * (width * height * 4)
+    try:
+        image.pixels.foreach_get(values)
+    except (RuntimeError, TypeError, AttributeError) as exc:
+        raise ValueError("%s could not be read as a single RGBA image: %s" % (label, exc))
+    if not all(math.isfinite(float(value)) for value in values):
+        raise ValueError("%s contains non-finite pixel values" % label)
+    return values, width, height
+
+
 def _mesh_lod_vertices_with_custom_uv(mesh, lod, local_positions, vertex_colors,
                                       samples_x, samples_z):
     """Build per-corner UV mesh data, splitting vertices at artist UV seams.
@@ -4093,12 +4115,27 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     "samples_z": nz,
                     "lods": {},
                 }
-                # UVs share one normalized chunk atlas across all render LODs.
-                # The RGBA sidecar is baked from the material-paint field.
+                # Every map uses the same bounded atlas dimensions. An authored
+                # albedo image overrides the vertex-color bake; otherwise the
+                # existing paint field remains the default.
                 texture_filename = "%s_Chunk_%04d_Texture.rgba" % (safe_prefix, index)
-                texture_stats = write_texture_rgba(
-                    os.path.join(self.directory, texture_filename), colors, nx, nz
+                texture_path = os.path.join(self.directory, texture_filename)
+                target_texture_width = min(nx, 256)
+                target_texture_height = min(nz, 256)
+                authored_albedo = _read_blender_image_pixels(
+                    s.mesh_albedo_image, "Authored albedo image"
                 )
+                if authored_albedo is not None:
+                    pixels, image_width, image_height = authored_albedo
+                    texture_stats = write_image_texture_rgba(
+                        texture_path, pixels, image_width, image_height,
+                        output_size=(target_texture_width, target_texture_height),
+                        color_space="LINEAR", channel_mode="RGBA",
+                    )
+                else:
+                    texture_stats = write_texture_rgba(
+                        texture_path, colors, nx, nz
+                    )
                 total_texture_payload_bytes += int(texture_stats["bytes"])
                 validate_mesh_package_budgets(
                     total_mesh_payload_bytes, total_texture_payload_bytes
@@ -4154,14 +4191,45 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     blend_weights=pbr_blend_weights,
                     pbr_paint_colors=pbr_paint_values,
                 )
+                authored_pbr_images = {
+                    "normal": (s.mesh_normal_image, "RGB"),
+                    "roughness": (s.mesh_roughness_image, "GRAY"),
+                    "metalness": (s.mesh_metalness_image, "GRAY"),
+                }
                 pbr_records = {}
                 for map_name, (map_payload, map_width, map_height) in pbr_maps.items():
-                    map_filename = "%s_Chunk_%04d_%s.rgba" % (
-                        safe_prefix, index, map_name.title()
-                    )
-                    with open(os.path.join(self.directory, map_filename), "wb") as map_stream:
-                        map_stream.write(map_payload)
-                    total_texture_payload_bytes += len(map_payload)
+                    authored_image, authored_mode = authored_pbr_images[map_name]
+                    if authored_image is not None:
+                        pixels, image_width, image_height = _read_blender_image_pixels(
+                            authored_image, "Authored %s image" % map_name
+                        )
+                        map_payload, map_width, map_height, authored_stats = (
+                            None, texture_stats["width"], texture_stats["height"], None
+                        )
+                        authored_stats = write_image_texture_rgba(
+                            os.path.join(
+                                self.directory,
+                                "%s_Chunk_%04d_%s.rgba" % (
+                                    safe_prefix, index, map_name.title()
+                                ),
+                            ),
+                            pixels, image_width, image_height,
+                            output_size=(texture_stats["width"], texture_stats["height"]),
+                            color_space="DATA", channel_mode=authored_mode,
+                        )
+                        map_width, map_height = authored_stats["width"], authored_stats["height"]
+                        map_filename = "%s_Chunk_%04d_%s.rgba" % (
+                            safe_prefix, index, map_name.title()
+                        )
+                        map_size = authored_stats["bytes"]
+                    else:
+                        map_filename = "%s_Chunk_%04d_%s.rgba" % (
+                            safe_prefix, index, map_name.title()
+                        )
+                        with open(os.path.join(self.directory, map_filename), "wb") as map_stream:
+                            map_stream.write(map_payload)
+                        map_size = len(map_payload)
+                    total_texture_payload_bytes += map_size
                     validate_mesh_package_budgets(
                         total_mesh_payload_bytes, total_texture_payload_bytes
                     )
@@ -4169,7 +4237,7 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                         "file": map_filename,
                         "width": map_width,
                         "height": map_height,
-                        "bytes": len(map_payload),
+                        "bytes": map_size,
                         "format": "RGBA8",
                         "origin": "top-left",
                     }
@@ -4177,10 +4245,6 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     "normal_encoding": "Roblox tangent-space RGB; neutral=(127,127,255)",
                     "maps": pbr_records,
                 }
-                uv_grid = [
-                    (x / float(nx - 1), 1.0 - z / float(nz - 1))
-                    for z in range(nz) for x in range(nx)
-                ]
                 render_vertex_colors = [(255, 255, 255)] * len(colors)
                 lod_specs = ((0, 1, "High"), (1, 2, "Medium"), (2, 4, "Low"))
                 selected_tiers = lod_specs if s.mesh_lod_enabled else lod_specs[:1]
