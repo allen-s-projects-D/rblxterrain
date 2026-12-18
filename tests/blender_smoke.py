@@ -722,6 +722,14 @@ try:
     changed_signature_array = signature_array.copy()
     changed_signature_array[0, 0, 0] += 1.0
     assert signature != operator_module._stable_json_digest(changed_signature_array)
+    material_names = np.asarray(
+        [["Grass", "Rock"], ["Sand", "Mud"]], dtype=object
+    )
+    material_signature = operator_module._stable_json_digest(material_names)
+    assert material_signature == operator_module._stable_json_digest(material_names.copy())
+    changed_material_names = material_names.copy()
+    changed_material_names[0, 0] = "Snow"
+    assert material_signature != operator_module._stable_json_digest(changed_material_names)
     captured = operator_module._capture_sculpt_delta_grid(obj, 33, 33)
     assert abs(float(captured[0][0]) - 12.5) < 1e-4
 

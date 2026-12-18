@@ -140,14 +140,26 @@ def _stable_json_default(value):
     """Represent NumPy values deterministically without expanding full arrays."""
     module = type(value).__module__.split(".", 1)[0]
     if module == "numpy" and hasattr(value, "dtype") and hasattr(value, "shape"):
-        if getattr(value.dtype, "hasobject", False):
-            raise TypeError("Object-dtype NumPy arrays cannot be used in export signatures")
-        contiguous = value if value.flags.c_contiguous else value.copy(order="C")
-        byte_view = memoryview(contiguous).cast("B")
         payload_digest = hashlib.sha256()
-        block_size = 1024 * 1024
-        for offset in range(0, len(byte_view), block_size):
-            payload_digest.update(byte_view[offset:offset + block_size])
+        if getattr(value.dtype, "hasobject", False):
+            # Material-name grids use NumPy object dtype. Hash the values as
+            # length-prefixed canonical JSON, never the process-local pointer
+            # bytes stored in an object array.
+            for item in value.flat:
+                if type(item).__module__.split(".", 1)[0] == "numpy" and callable(getattr(item, "item", None)):
+                    item = item.item()
+                encoded = json.dumps(
+                    item, sort_keys=True, separators=(",", ":"),
+                    ensure_ascii=True, allow_nan=False,
+                ).encode("utf-8")
+                payload_digest.update(len(encoded).to_bytes(8, "big"))
+                payload_digest.update(encoded)
+        else:
+            contiguous = value if value.flags.c_contiguous else value.copy(order="C")
+            byte_view = memoryview(contiguous).cast("B")
+            block_size = 1024 * 1024
+            for offset in range(0, len(byte_view), block_size):
+                payload_digest.update(byte_view[offset:offset + block_size])
         return {
             "__ndarray__": True,
             "dtype": value.dtype.str,
