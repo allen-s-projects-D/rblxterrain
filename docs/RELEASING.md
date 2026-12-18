@@ -12,7 +12,7 @@ The repository publishes GitHub Releases from semantic-version tags. A release t
    ```bash
    git switch main
    git pull --ff-only origin main
-   VERSION="$(sed -nE 's/^version = "([^"]+)"/\\1/p' blender_manifest.toml | head -n 1)"
+   VERSION="$(grep -m1 '^version = ' blender_manifest.toml | cut -d '"' -f 2)"
    test -n "$VERSION"
    TAG="v$VERSION"
    git tag -a "$TAG" -m "RBLX Terrain Studio $VERSION"
