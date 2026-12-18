@@ -245,7 +245,7 @@ _SECTIONS = (
         "actions": (
             ("rblx_terrain.set_paint_brush", "Set Material Paint Brush", "BRUSH_DATA",
              ("material", "paint", "vertex color", "palette")),
-            ("rblx_terrain.set_pbr_paint_brush", "Use PBR Paint Layer", "SHADING_TEXTURE",
+            ("rblx_terrain.set_pbr_paint_brush", "Use PBR Paint Layer", "BRUSH_DATA",
              ("pbr", "roughness", "metalness", "normal strength", "material properties", "vertex paint")),
         ),
         "notes": (
