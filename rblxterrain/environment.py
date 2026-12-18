@@ -851,7 +851,7 @@ def build_environment_manifest(
     debris_spacing_studs=None, riverbank_spacing_studs=None, ice_spacing_studs=None,
     minimum_scale=0.78, maximum_scale=1.28, max_instances_per_tile=12000,
     water_below=0.015, collision_enabled=True, collision_margin_studs=1.0,
-    ecology_enabled=True, ecology_years=30, lod_enabled=True,
+    ecology_enabled=True, runtime_ecology_enabled=False, ecology_years=30, lod_enabled=True,
     interaction_buffer_studs=ENVIRONMENT_INTERACTION_BUFFER_STUDS,
     soil_fertility=0.68, seasonal_climate_variability=0.35,
     fire_return_interval_years=60, seed_dispersal_enabled=True,
@@ -883,6 +883,8 @@ def build_environment_manifest(
         raise ValueError("Environment interaction buffer must be from 0 to 64 studs")
     if not 0 <= collision_margin <= 8:
         raise ValueError("Collision margin must be from 0 to 8 studs")
+    if runtime_ecology_enabled and not ecology_enabled:
+        raise ValueError("Runtime ecology requires the environmental ecology system to be enabled")
     sample_width = _finite(sample_width_studs if sample_width_studs is not None else width, "Sample width")
     sample_depth = _finite(sample_depth_studs if sample_depth_studs is not None else depth, "Sample depth")
     required_margin = buffer_studs + 4.0
@@ -1263,6 +1265,15 @@ def build_environment_manifest(
                           "rejected_candidates": collision_rejected},
             "ecology": {
                 "enabled": bool(ecology_enabled),
+                "runtime_enabled": bool(runtime_ecology_enabled and ecology_enabled),
+                "runtime_model": (
+                    "server-authoritative growth, drought stress, fire propagation and bounded seed dispersal"
+                    if runtime_ecology_enabled and ecology_enabled else "offline snapshot only"
+                ),
+                "runtime_climate_attributes": {
+                    "dryness": "Workspace.RBLXTerrainClimateDryness (0-1)",
+                    "fire_pressure": "Workspace.RBLXTerrainFirePressure (0-1)",
+                },
                 "simulation_years": ecology_years if ecology_enabled else 0,
                 "model": "seeded age cohorts, nutrient/moisture stress, seasonal drought, seeded ignition with up to four spatial fire-spread waves, competition, canopy shade and local seed dispersal",
                 "soil_fertility": soil_fertility,
