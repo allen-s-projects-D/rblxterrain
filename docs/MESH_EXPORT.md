@@ -80,6 +80,10 @@ The closed collision surface is spatially partitioned at signed-field planes. Ea
 
 This is a volume derived from a single-valued heightfield plus generated or manually authored cave/chamber/overhang descriptors, not a reconstruction of arbitrary freeform underground topology. A custom mesh edited into a cave or overhang that has no corresponding descriptor will not automatically become a carved collision feature. Roblox still approximates MeshPart collision according to the selected fidelity; PreciseConvexDecomposition is not an exact triangle-for-triangle physics surface. The volume improves closed boundaries and cave passage geometry, but cannot guarantee exact collision for every concave shape.
 
+### Authored freeform collision meshes
+
+For underground caves, arches, tunnels or irregular overhang solids, create a separate Blender mesh object for each authored collision volume and set its custom Boolean property `rblxterrain_collision_source` to true (for example, in the Blender Python Console: `bpy.context.object["rblxterrain_collision_source"] = True`). The exporter transforms that mesh into Roblox coordinates and adds it as an independent collision MeshPart alongside the generated terrain volume. The source must be finite, consistently wound, closed and watertight; open boundaries, duplicate/non-manifold edges and degenerate triangles are rejected. The object must fit entirely inside one terrain mesh chunk in X/Z; split it into separate closed volumes before export if it crosses a chunk boundary. Each source is limited to 30,000 vertices, 19,998 triangles and the chunk's 128-piece collision limit. The validator does not detect self-intersections, so inspect complex volumes in Blender and test collision in Studio. Leave the render terrain mesh unchanged; this feature adds collision geometry rather than attempting to infer a cave from arbitrary edits to the heightfield.
+
 ## Persistent Roblox mesh assets
 
 The Studio companion separates asset publishing from placement:
