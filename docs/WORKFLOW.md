@@ -213,3 +213,22 @@ To create reusable inventory assets, select the same package and click Publish/u
 5. When shaping or eroding connected terrain tiles, inspect any shared-edge warning. Regenerate neighboring tiles with matching world settings or repair the boundary before production handoff.
 
 Adaptive authoring resolution does not change Roblox export sampling: heightmap export remains one pixel per 4 × 4-stud Terrain voxel. See [PERFORMANCE.md](PERFORMANCE.md) for how progress, caches, memory guards, local region updates and seam diagnostics work.
+
+## Geological generation additions
+
+The generation workflow can now include an imported reference DEM in the Base Landmass stage and can apply talus/scree redistribution after thermal relaxation. The preview/authoring terrain also retains slope, aspect, curvature, snow-retention and perennial-ice suitability attributes for subsequent material, environmental and visualization work.
+
+The current direct reference formats are SRTM HGT and ESRI ASCII Grid. The importer requires an explicit world-space center and unit conversion; it does not reproject or automatically mosaic geospatial sources. See [ARCHITECTURE.md](ARCHITECTURE.md), [LAYERS.md](LAYERS.md) and [SETTINGS.md](SETTINGS.md) for the algorithm and control details.
+
+
+
+## Reference-driven terrain generation
+
+1. Set the target world width/depth, world center and vertical range.
+2. Use **Reference Elevation → Import Reference DEM** to load an SRTM `.hgt` or ESRI ASCII Grid `.asc` source.
+3. Set the DEM world center and horizontal/vertical unit conversion. For metre-based data, the default conversion is approximately 3.571 studs per metre.
+4. Set **Reference Blend**, **Reference Relief Scale** and **Reference Elevation Offset**. A blend of 1.0 fully follows valid DEM samples; lower values retain more of the generated base landmass.
+5. Keep subsequent mountain, regional, hydraulic, river and thermal layers enabled to add or refine forms above the reference geography.
+6. Generate the terrain and inspect slope, aspect, curvature, snow and material attributes before final sculpt and Roblox export.
+
+The importer packs the raster into the current .blend file. It requires manual world placement because it does not reproject coordinate systems or infer map projections. Import adjacent raster tiles separately and manage their placement manually; automatic DEM mosaicking and direct GeoTIFF/COG import are not currently supported.

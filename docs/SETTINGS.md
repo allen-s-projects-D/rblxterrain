@@ -275,3 +275,27 @@ Noise lattice hashes and drainage analysis fields use bounded process-local cach
 Region export policies are resolved at tile/object granularity. If multiple regions overlap, the highest priority wins; ties are resolved by region name. Polygon bounding boxes are used conservatively for tile/object overlap. Export-only settings do not affect the generated terrain field signature.
 
 The export estimate reports uncompressed payload and peak active-tile working-memory estimates; PNG compression and water mesh geometry remain variable. The final report includes actual water binary payload sizes after those meshes have been written.
+
+## Geological surface analysis and reference elevation
+
+| Setting | Meaning |
+|---|---|
+| Enable Talus & Scree | Runs conservative downslope material redistribution after thermal relaxation in the Thermal Erosion layer. |
+| Scree Passes | Number of deterministic redistribution passes. Zero disables the operation. |
+| Talus Angle (degrees) | Physical angle of repose used to identify slopes that can shed material. |
+| Scree Transport Strength | Fractional transport strength per pass; the algorithm conserves heightfield material volume within the world boundary and leaves the outer sample ring unchanged for tile continuity. |
+| Reference Elevation | Packed Blender image containing a normalized DEM and its NoData mask. Created with **Import Reference DEM**. |
+| Reference Blend | Mix weight from procedural base landmass to imported elevation, multiplied by each sample's reference coverage. |
+| Reference Relief Scale | Scales elevation variation around the source midpoint before it is blended. |
+| Reference Elevation Offset | Raises or lowers the reference field in world studs relative to Sea Level Y. |
+| Horizontal Units to Studs | Unit conversion used to position the DEM's source footprint in world coordinates. The default is metres to Roblox studs (approximately 1 / 0.28). |
+| Vertical Units to Studs | Converts source height values before normalization. |
+| Other HGT Cell Spacing | Fallback sample spacing for HGT dimensions other than the standard 1201- or 3601-sample tiles. |
+| World Center X / Z | Center of the imported DEM footprint in the Blender world coordinate plane. |
+
+The first importer supports signed 16-bit SRTM \`.hgt\` and ESRI ASCII Grid \`.asc\`. Standard SRTM HGT dimensions use their conventional 90 m or 30 m spacing; the fallback spacing applies to other square HGT files. ESRI Grid's horizontal \`cellsize\` and elevation values use the import dialog's conversion factors. NoData samples are masked and do not affect the source elevation range. Large files are downsampled while preserving their extent. The center must be placed explicitly; projection metadata is not transformed and adjacent DEM tiles are not automatically mosaicked.
+
+The source is blended into Base Landmass before later terrain layers, allowing procedural mountains, erosion, valleys and regional shaping to modify the reference. Reference images remain packed in the .blend project. Direct GeoTIFF/COG, arbitrary raster georeferencing and automatic multi-tile DEM mosaic support remain future work.
+
+Generated meshes retain these analysis attributes: \`RBLX_SlopeDegrees\`, \`RBLX_AspectDegrees\`, \`RBLX_CurvatureIndex\`, \`RBLX_SnowCover\` and \`RBLX_GlacierIce\`. Curvature also contributes to ridge-rock and hollow-mud material selection. The snow and ice fields are relative suitability estimates based on temperature, moisture, aspect, curvature and slope; they do not simulate seasonal accumulation or glacier flow. The standard Snow palette material is used for visible snow/ice suitability; the continuous fields remain available for other authoring and export systems.
+

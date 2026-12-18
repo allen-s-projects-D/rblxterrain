@@ -81,6 +81,27 @@ _SECTIONS = (
         ),
     },
     {
+        "id": "reference_elevation",
+        "title": "Reference Elevation",
+        "icon": "IMAGE_DATA",
+        "keywords": (
+            "reference terrain", "dem", "heightmap reference", "real world elevation",
+            "srtm", "hgt", "ascii grid", "asc", "georeferenced terrain",
+        ),
+        "properties": (
+            "reference_image", "reference_blend_strength",
+            "reference_height_scale", "reference_elevation_offset_studs",
+        ),
+        "actions": (
+            ("rblx_terrain.import_reference_dem", "Import Reference DEM", "IMAGE_DATA",
+             ("dem", "reference heightmap", "srtm", "hgt", "ascii grid", "asc", "real world terrain")),
+        ),
+        "notes": (
+            "Import SRTM HGT or ESRI ASCII Grid data. The source extent is centered at the chosen world coordinates and can be blended with procedural landforms.",
+            "For ESRI grids, set the horizontal and vertical unit conversion in the import dialog. GeoTIFF is not yet supported directly.",
+        ),
+    },
+    {
         "id": "landmass_climate",
         "title": "Landmass & Climate",
         "icon": "IMAGE_DATA",
@@ -150,6 +171,8 @@ _SECTIONS = (
             "erosion_deposition", "erosion_inertia", "erosion_evaporation",
             "erosion_min_slope", "river_strength", "river_threshold",
             "thermal_iterations", "thermal_talus", "thermal_strength",
+            "scree_enabled", "scree_iterations", "scree_talus_angle_degrees",
+            "scree_strength",
         ),
         "actions": (
             ("rblx_terrain.connected_erosion", "Run Connected Erosion", "MOD_FLUID",
@@ -383,6 +406,14 @@ _PROPERTY_ALIASES = {
     "river_strength": ("river carving", "drainage carving"),
     "river_threshold": ("drainage accumulation threshold",),
     "thermal_iterations": ("thermal passes", "talus"),
+    "scree_enabled": ("talus", "scree", "rockfall", "debris slope"),
+    "scree_iterations": ("scree passes", "talus transport passes"),
+    "scree_talus_angle_degrees": ("angle of repose", "talus angle", "scree angle"),
+    "scree_strength": ("talus transport strength", "scree amount"),
+    "reference_image": ("reference dem", "heightmap", "elevation image", "terrain reference"),
+    "reference_blend_strength": ("dem blend", "reference influence", "heightmap strength"),
+    "reference_height_scale": ("dem vertical relief", "reference relief scale"),
+    "reference_elevation_offset_studs": ("dem elevation offset", "reference height offset"),
     "topsoil_depth_studs": ("topsoil", "soil depth"),
     "subsoil_depth_studs": ("subsoil", "soil depth"),
     "paint_material": ("material paint", "vertex paint", "palette"),

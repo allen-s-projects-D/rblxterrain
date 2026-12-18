@@ -229,6 +229,14 @@ try:
     assert obj.data.attributes.get("RBLX_Elevation") is not None
     assert obj.data.attributes.get("RBLX_BaseElevation") is not None
     assert obj.data.attributes.get("RBLX_Slope") is not None
+    for attribute_name in (
+        "RBLX_SlopeDegrees", "RBLX_AspectDegrees", "RBLX_CurvatureIndex",
+        "RBLX_SnowCover", "RBLX_GlacierIce",
+    ):
+        attribute = obj.data.attributes.get(attribute_name)
+        assert attribute is not None and attribute.data_type == "FLOAT"
+        assert len(attribute.data) == len(obj.data.vertices)
+        assert all(math.isfinite(item.value) for item in attribute.data)
     for attribute_name in ("RBLX_BiomeId", "RBLX_Temperature", "RBLX_Moisture"):
         attribute = obj.data.attributes.get(attribute_name)
         assert attribute is not None and attribute.data_type == "FLOAT"
@@ -236,6 +244,65 @@ try:
         assert all(math.isfinite(item.value) for item in attribute.data)
     paint = obj.data.attributes.get("RBLX_MaterialPaint")
     assert paint is not None and paint.data_type == "FLOAT_COLOR"
+
+    # Import a tiny reference DEM, blend it before procedural shaping, and
+    # confirm its content and placement participate in deterministic generation.
+    reference_mountain_index = next(
+        index for index, layer in enumerate(settings.layers)
+        if layer.kind == "CONTINENTAL_MOUNTAINS"
+    )
+    with tempfile.TemporaryDirectory() as reference_directory:
+        reference_path = Path(reference_directory) / "reference.asc"
+        reference_path.write_text(
+            "ncols 3\n"
+            "nrows 3\n"
+            "xllcorner 0\n"
+            "yllcorner 0\n"
+            "cellsize 64\n"
+            "NODATA_value -9999\n"
+            "0 50 100\n"
+            "25 50 75\n"
+            "0 50 100\n",
+            encoding="utf-8",
+        )
+        result = bpy.ops.rblx_terrain.import_reference_dem(
+            filepath=str(reference_path),
+            horizontal_units_to_studs=1.0,
+            vertical_units_to_studs=1.0,
+            center_x=128.0,
+            center_z=-256.0,
+        )
+        assert "FINISHED" in result, result
+    reference_image = settings.reference_image
+    assert reference_image is not None
+    assert reference_image.get("rblxterrain_reference_format") == "ESRI ASCII Grid"
+    assert reference_image.get("rblxterrain_reference_width_studs") == 128.0
+    assert reference_image.get("rblxterrain_reference_depth_studs") == 128.0
+    assert reference_image.get("rblxterrain_reference_sha256")
+    assert len(reference_image.pixels) == 3 * 3 * 4
+    settings.reference_blend_strength = 1.0
+    settings.reference_height_scale = 1.0
+    settings.reference_elevation_offset_studs = 0.0
+    settings.layers[reference_mountain_index].enabled = False
+    settings.scree_enabled = False
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    obj = bpy.data.objects.get(settings.output_name)
+    center_index = 16 * 33 + 16
+    world_base = obj.data.attributes.get("RBLX_WorldBaseElevation")
+    reference_center_elevation = world_base.data[center_index].value
+    assert abs(reference_center_elevation - 450.0) < 1e-2, reference_center_elevation
+    reference_signature = obj.get("rblxterrain_field_signature")
+    assert reference_signature
+    settings.reference_image = None
+    settings.reference_blend_strength = 0.0
+    settings.scree_enabled = True
+    settings.layers[reference_mountain_index].enabled = True
+    bpy.data.images.remove(reference_image, do_unlink=True)
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    obj = bpy.data.objects.get(settings.output_name)
+    assert obj.get("rblxterrain_field_signature") != reference_signature
 
     # The RAM preflight and decimated preview are additive authoring tools.
     result = bpy.ops.rblx_terrain.estimate_generation()

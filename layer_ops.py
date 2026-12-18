@@ -57,7 +57,10 @@ VERSIONED_SCENE_PROPERTIES = (
     "erosion_min_slope", "erosion_capacity", "erosion_deposition",
     "river_strength", "river_threshold", "thermal_iterations",
     "thermal_talus", "thermal_strength", "biome_temperature_offset",
-    "biome_moisture_offset",
+    "biome_moisture_offset", "scree_enabled", "scree_iterations",
+    "scree_talus_angle_degrees", "scree_strength",
+    "reference_blend_strength", "reference_height_scale",
+    "reference_elevation_offset_studs",
 )
 VERSION_TEXT_PREFIX = "RBLX_TerrainLayerVersion_"
 VERSION_SCHEMA = 1

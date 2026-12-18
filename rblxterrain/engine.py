@@ -42,6 +42,17 @@ class TerrainConfig:
     thermal_iterations: int = 0
     thermal_talus: float = 0.035
     thermal_strength: float = 0.18
+    scree_iterations: int = 2
+    scree_talus_angle_degrees: float = 34.0
+    scree_strength: float = 0.12
+    reference_signature: str = ""
+    reference_origin_x_studs: float = 0.0
+    reference_origin_z_studs: float = 0.0
+    reference_width_studs: float = 0.0
+    reference_depth_studs: float = 0.0
+    reference_blend_strength: float = 0.0
+    reference_height_scale: float = 1.0
+    reference_elevation_offset_studs: float = 0.0
     sea_level: float = 0.0
     edge_falloff: float = 0.10
     biome: str = "TEMPERATE"

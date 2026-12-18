@@ -14,6 +14,9 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - Region profiles for alpine mountains, elevated highlands, river basins, grassland plains, wetlands, coastal lowlands and volcanic terrain.
 - Climate profiles for Temperate, Alpine, Arid, Tropical and Volcanic terrain.
 - Advected hydraulic droplets with inertia, water evaporation and sediment-capacity deposition; priority-flood depression routing with multiple-flow-direction drainage and conservative thermal relaxation.
+- Physical-unit talus/scree redistribution follows the Thermal Erosion layer, using sample spacing and a configurable angle of repose to move material downslope without losing heightfield volume.
+- SRTM HGT and ESRI ASCII Grid DEMs can be imported as packed Blender reference elevation images, positioned in world space and blended into the base landmass before subsequent procedural shaping.
+- Surface morphology computes physical slope, downhill aspect, signed curvature, convexity and concavity; these guide climate, moisture, snow-retention and perennial-ice suitability.
 - World-coordinate climate fields classify Grassland, Temperate Forest, Wetland, Desert, Tropical Forest, Alpine, Tundra, Volcanic and Coastal biomes from temperature, moisture, elevation and slope.
 - Biome-driven surface materials and per-biome topsoil, subsoil, fractured-rock and bedrock strata.
 - Deterministic connected cave networks with chambers and cliff-shelf overhang descriptors; the Studio companion writes them as 3D voxel occupancy.
@@ -21,9 +24,15 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 - Roblox-native vegetation LOD settings and a Studio companion generator for 17 replaceable parametric reference Models; custom developer assets can replace them without changing placement manifests.
 - NumPy-accelerated rectangular heightfield generation when NumPy is available; a pure-Python fallback is retained for portability.
 
+### Reference-driven terrain and geological analysis
+
+Use **Reference Elevation → Import Reference DEM** to import signed SRTM HGT or ESRI ASCII Grid data. The operator preserves source coverage/NoData information, supports independent horizontal and vertical unit conversion, and records a world-space source footprint and checksum. Blend and relief controls combine the DEM with the procedural base before mountain, region, river and erosion layers are evaluated. The imported image is packed into the project. Current limits: explicit world-space placement (no reprojection), no automatic adjoining-tile mosaic and no direct GeoTIFF/COG import. See [docs/SETTINGS.md](docs/SETTINGS.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+Generated meshes retain slope degrees, downhill compass aspect, curvature index, snow retention and ice-suitability fields as point attributes. The material classifier uses aspect and curvature to vary climate and snow placement. These are deterministic authoring heuristics, not calibrated weather, snowpack or glacier-flow simulations.
+
 ### Non-destructive editing
 
-- Generated meshes include elevation, base elevation, slope, biome ID, temperature, moisture and material-paint attributes.
+- Generated meshes include elevation, base elevation, normalized and physical slope, aspect, curvature, snow/ice suitability, biome ID, temperature, moisture and material-paint attributes.
 - Sculpt offsets are stored relative to the unsculpted procedural base and reapplied on regeneration.
 - An editable procedural layer stack separates base landmass, continental mountains, hydraulic erosion, river valleys, lake basins, regional elevation, thermal erosion and biome distribution. Layers support enable/disable, reordering, duplication, opacity/blending, World Designer region masks and saved project-local versions. Manual sculpt offsets remain a separate overlay. See [docs/LAYERS.md](docs/LAYERS.md).
 - The World Designer adds editable polygon, Bezier and freehand region boundaries with independent terrain profiles, climate, biome, elevation offsets, transition distances, noise settings, priority blending and ordered-stack regeneration. See [docs/WORLD_DESIGNER.md](docs/WORLD_DESIGNER.md).

@@ -91,3 +91,14 @@ blender --background --factory-startup --python tests/blender_smoke.py
 ~~~
 
 The Blender smoke test exercises enable/disable, duplicate, reorder, remove, save/restore, sculpt preservation and lake water visibility. Studio companion compilation/package checks are unchanged; actual rendering and terrain import still require the existing manual Studio acceptance tests.
+
+## Geological surface refinement and reference elevation
+
+The **Thermal Erosion** layer can apply the global talus/scree stage after its existing thermal relaxation pass. **Enable Talus & Scree** controls the stage; **Scree Passes**, **Talus Angle** and **Scree Transport Strength** control the number and amount of downslope redistribution. The angle is evaluated using actual world-space sample spacing and vertical range, not normalized image-space slope. The stage operates on a temporary candidate field before the generation transaction commits. Its outer sample ring is intentionally fixed to preserve matching tile edges; redistribution occurs in the interior.
+
+Reference terrain is introduced at the **Base Landmass** stage. Use **Reference Elevation → Import Reference DEM** to read an SRTM \`.hgt\` or ESRI ASCII Grid \`.asc\` file. Place its center in world X/Z coordinates, set horizontal/vertical source-unit conversion, then choose the reference blend, relief scale and elevation offset. The DEM's source bounds are retained, so the same reference can be sampled consistently when regenerating adjacent world tiles that share the same world-coordinate envelope. The imported image is packed into the .blend project.
+
+The reference is blended before the remaining procedural layers. Mountain, regional, hydraulic, river and thermal layers can therefore reshape the imported geography. A blend strength of zero disables the reference without deleting its image or placement metadata. Source checksum, world placement and blend parameters participate in the field signature.
+
+Compatible regeneration continues to preserve the separate manual sculpt delta, vertex material paint and biome overrides. Reference elevation is a procedural base input, not a destructive sculpt operation.
+

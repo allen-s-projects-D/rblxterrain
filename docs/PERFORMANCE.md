@@ -72,3 +72,10 @@ blender --background --factory-startup --python tests/blender_smoke.py
 ```
 
 The Blender compatibility workflow runs both on Blender 4.5 LTS, 5.2 and 5.3.
+
+
+## Geological analysis and reference input
+
+The generator computes physical slope/aspect and curvature fields once per generated authoring mesh, then reuses those fields for biome, moisture and snow/ice classification. The working-memory estimate includes additional surface-analysis and talus arrays. The talus stage leaves the outer sample ring unchanged so its transport cannot independently perturb tile border samples.
+
+SRTM HGT and ESRI ASCII Grid files are downsampled to a maximum 2,048 samples on the longer axis before being stored as a packed Blender image. The source footprint remains based on the original raster dimensions and cell spacing, not the downsampled pixel count. DEM sampling is bilinear and validity-mask aware; locations outside the source footprint or inside NoData-only neighborhoods do not alter the procedural base. Use the coarsest reference resolution that still describes the landforms relevant to the current world scale.

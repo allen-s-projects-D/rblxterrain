@@ -66,6 +66,9 @@ class BiomeOverrideTests(unittest.TestCase):
             seed=42, world_span=1024.0, width_studs=512.0, depth_studs=512.0,
             biome_override_grid=overrides,
             biome_override_strength_grid=strengths,
+            slope_degrees_grid=[[72.0 for _ in range(3)] for _ in range(3)],
+            aspect_degrees_grid=[[270.0 for _ in range(3)] for _ in range(3)],
+            curvature_index_grid=[[-0.1 for _ in range(3)] for _ in range(3)],
         )
         fast = build_biome_fields(heights, slopes, **args)
         original_import = builtins.__import__
@@ -81,6 +84,46 @@ class BiomeOverrideTests(unittest.TestCase):
         self.assertEqual(scalar["biome_ids"], fast_ids)
         self.assertEqual(scalar["materials"], fast["materials"].tolist())
         self.assertTrue(all(value == "Rock" for row in scalar["materials"] for value in row))
+
+
+    def test_morphology_changes_temperature_moisture_and_snow_retention(self):
+        heights = [[0.62 for _ in range(5)] for _ in range(5)]
+        slopes = [[0.20 for _ in range(5)] for _ in range(5)]
+        slope_degrees = [[24.0 for _ in range(5)] for _ in range(5)]
+        aspect = [[180.0 for _ in range(5)] for _ in range(5)]
+        aspect[2][2] = 0.0  # North-facing aspect is cooler.
+        curvature = [[-0.65 for _ in range(5)] for _ in range(5)]
+        curvature[2][2] = 0.85  # A concave hollow retains water and snow.
+        fields = build_biome_fields(
+            heights, slopes, seed=42, world_span=1024.0,
+            width_studs=512.0, depth_studs=512.0,
+            climate_profile="ALPINE",
+            temperature_offset=0.5,
+            slope_degrees_grid=slope_degrees,
+            aspect_degrees_grid=aspect,
+            curvature_index_grid=curvature,
+        )
+        temperature = fields["temperature"]
+        moisture = fields["moisture"]
+        snow = fields["snow_cover"]
+        ice = fields["glacier_ice"]
+        for field in (temperature, moisture, snow, ice):
+            if hasattr(field, "tolist"):
+                field = field.tolist()
+            self.assertEqual(len(field), 5)
+            self.assertTrue(all(
+                __import__("math").isfinite(float(value))
+                for row in field for value in row
+            ))
+        self.assertLess(float(temperature[2][2]), float(temperature[2][1]))
+        self.assertGreater(float(moisture[2][2]), float(moisture[2][1]))
+        self.assertGreater(float(snow[2][2]), float(snow[2][1]))
+        self.assertGreaterEqual(float(ice[2][2]), 0.0)
+        materials = fields["materials"]
+        if hasattr(materials, "tolist"):
+            materials = materials.tolist()
+        self.assertEqual(materials[2][2], "Mud")
+        self.assertEqual(materials[2][1], "Rock")
 
     def test_invalid_ids_are_rejected(self):
         with self.assertRaises(ValueError):

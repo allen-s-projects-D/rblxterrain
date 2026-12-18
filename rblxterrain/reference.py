@@ -1,0 +1,483 @@
+# SPDX-License-Identifier: MIT
+"""Reference elevation import and world-coordinate resampling helpers.
+
+The first supported interchange formats are SRTM HGT and ESRI ASCII Grid.
+Rows returned by the readers are north-to-south; the Blender image adapter
+stores them bottom-to-top so image pixel coordinates match world +Z.
+"""
+import math
+import os
+import re
+import struct
+
+
+def _validate_grid(values, mask, label):
+    rows = len(values)
+    columns = len(values[0]) if rows else 0
+    if rows < 2 or columns < 2 or any(len(row) != columns for row in values):
+        raise ValueError("%s must be a rectangular grid of at least 2 x 2" % label)
+    if mask is not None and (
+        len(mask) != rows or any(len(row) != columns for row in mask)
+    ):
+        raise ValueError("%s validity mask does not match its elevations" % label)
+    try:
+        import numpy as np
+        array = np.asarray(values, dtype=np.float64)
+        if array.shape != (rows, columns):
+            raise ValueError("%s must be a rectangular elevation grid" % label)
+        if mask is None:
+            if not np.isfinite(array).all():
+                raise ValueError("%s contains non-finite elevations" % label)
+            valid = array
+        else:
+            mask_array = np.asarray(mask, dtype=np.float64)
+            if (
+                mask_array.shape != (rows, columns)
+                or not np.isfinite(mask_array).all()
+                or np.any(mask_array < 0.0) or np.any(mask_array > 1.0)
+            ):
+                raise ValueError("%s contains an invalid validity mask" % label)
+            valid_mask = mask_array > 0.0
+            if not valid_mask.any():
+                raise ValueError("%s has no valid elevation samples" % label)
+            if not np.isfinite(array[valid_mask]).all():
+                raise ValueError("%s contains a non-finite valid elevation" % label)
+            valid = array[valid_mask]
+        return rows, columns, float(valid.min()), float(valid.max())
+    except ImportError:
+        minimum = float("inf")
+        maximum = float("-inf")
+        valid_count = 0
+        for y, row in enumerate(values):
+            for x, value in enumerate(row):
+                valid = mask is None or float(mask[y][x]) > 0.0
+                if mask is not None:
+                    coverage = float(mask[y][x])
+                    if not math.isfinite(coverage) or not 0.0 <= coverage <= 1.0:
+                        raise ValueError("%s contains an invalid validity mask" % label)
+                if valid:
+                    numeric = float(value)
+                    if not math.isfinite(numeric):
+                        raise ValueError("%s contains a non-finite valid elevation" % label)
+                    minimum = min(minimum, numeric)
+                    maximum = max(maximum, numeric)
+                    valid_count += 1
+        if not valid_count:
+            raise ValueError("%s has no valid elevation samples" % label)
+        return rows, columns, minimum, maximum
+
+
+def _sample_masked(values, mask, x, y):
+    rows, columns = len(values), len(values[0])
+    if x < 0.0 or y < 0.0 or x > columns - 1 or y > rows - 1:
+        return 0.0, 0.0
+    x0, y0 = int(math.floor(x)), int(math.floor(y))
+    x1, y1 = min(columns - 1, x0 + 1), min(rows - 1, y0 + 1)
+    tx, ty = x - x0, y - y0
+    weighted, coverage = 0.0, 0.0
+    for ix, iy, weight in (
+        (x0, y0, (1.0 - tx) * (1.0 - ty)),
+        (x1, y0, tx * (1.0 - ty)),
+        (x0, y1, (1.0 - tx) * ty),
+        (x1, y1, tx * ty),
+    ):
+        valid = 1.0 if mask is None else max(0.0, min(1.0, float(mask[iy][ix])))
+        contribution = weight * valid
+        if contribution > 0.0:
+            weighted += float(values[iy][ix]) * contribution
+            coverage += contribution
+    return (weighted / coverage, coverage) if coverage > 1e-12 else (0.0, 0.0)
+
+
+def downsample_reference_grid(values, valid_mask=None, max_dimension=2048):
+    """Downsample a DEM while preserving its full extent and valid-data mask."""
+    rows, columns, _minimum, _maximum = _validate_grid(
+        values, valid_mask, "Reference elevation"
+    )
+    limit = int(max_dimension)
+    if limit < 3:
+        raise ValueError("Reference image maximum dimension must be at least 3")
+    if max(rows, columns) <= limit:
+        copied_values = [
+            [float(value) for value in row]
+            for row in values
+        ]
+        copied_mask = (
+            [[1.0] * columns for _ in range(rows)]
+            if valid_mask is None else [
+                [float(value) for value in row]
+                for row in valid_mask
+            ]
+        )
+        return copied_values, copied_mask
+    scale = (max(rows, columns) - 1.0) / (limit - 1.0)
+    out_rows = max(3, int(math.ceil((rows - 1) / scale)) + 1)
+    out_columns = max(3, int(math.ceil((columns - 1) / scale)) + 1)
+    try:
+        import numpy as np
+        source = np.asarray(values, dtype=np.float64)
+        mask = (
+            np.ones((rows, columns), dtype=np.float64)
+            if valid_mask is None else np.asarray(valid_mask, dtype=np.float64)
+        )
+        x = np.linspace(0.0, columns - 1.0, out_columns, dtype=np.float64)
+        y = np.linspace(0.0, rows - 1.0, out_rows, dtype=np.float64)
+        xx, yy = np.meshgrid(x, y)
+        x0 = np.floor(xx).astype(np.int64)
+        y0 = np.floor(yy).astype(np.int64)
+        x1 = np.minimum(columns - 1, x0 + 1)
+        y1 = np.minimum(rows - 1, y0 + 1)
+        tx, ty = xx - x0, yy - y0
+        weighted = np.zeros((out_rows, out_columns), dtype=np.float64)
+        coverage = np.zeros_like(weighted)
+        for ix, iy, weight in (
+            (x0, y0, (1.0 - tx) * (1.0 - ty)),
+            (x1, y0, tx * (1.0 - ty)),
+            (x0, y1, (1.0 - tx) * ty),
+            (x1, y1, tx * ty),
+        ):
+            contribution = weight * mask[iy, ix]
+            weighted += source[iy, ix] * contribution
+            coverage += contribution
+        sampled = np.divide(
+            weighted, coverage, out=np.zeros_like(weighted), where=coverage > 1e-12
+        )
+        return sampled.astype(np.float32), np.clip(coverage, 0.0, 1.0).astype(np.float32)
+    except ImportError:
+        sampled, sampled_mask = [], []
+        for y in range(out_rows):
+            source_y = y * (rows - 1) / float(out_rows - 1)
+            value_row, mask_row = [], []
+            for x in range(out_columns):
+                source_x = x * (columns - 1) / float(out_columns - 1)
+                value, coverage = _sample_masked(values, valid_mask, source_x, source_y)
+                value_row.append(value)
+                mask_row.append(coverage)
+            sampled.append(value_row)
+            sampled_mask.append(mask_row)
+        return sampled, sampled_mask
+
+
+def read_srtm_hgt(
+    filepath,
+    *,
+    vertical_units_to_studs=1.0,
+    horizontal_units_to_studs=(1.0 / 0.28),
+    default_cell_spacing_m=30.0,
+    max_dimension=2048,
+):
+    """Read a big-endian signed 16-bit square SRTM HGT file.
+
+    Standard 1201-sample tiles default to 90 m spacing and 3601-sample tiles
+    to 30 m spacing. Other square dimensions use the caller-supplied spacing.
+    HGT values are metres above sea level and -32768 is treated as NoData.
+    """
+    vertical_scale = float(vertical_units_to_studs)
+    fallback_spacing = float(default_cell_spacing_m)
+    if not math.isfinite(vertical_scale) or vertical_scale <= 0.0:
+        raise ValueError("DEM vertical unit scale must be finite and positive")
+    horizontal_scale = float(horizontal_units_to_studs)
+    if not math.isfinite(horizontal_scale) or horizontal_scale <= 0.0:
+        raise ValueError("DEM horizontal unit scale must be finite and positive")
+    if not math.isfinite(fallback_spacing) or fallback_spacing <= 0.0:
+        raise ValueError("SRTM fallback cell spacing must be finite and positive")
+    with open(filepath, "rb") as stream:
+        raw = stream.read()
+    if len(raw) < 18 or len(raw) % 2:
+        raise ValueError("SRTM HGT file has an invalid or truncated byte length")
+    sample_count = len(raw) // 2
+    side = math.isqrt(sample_count)
+    if side * side != sample_count or side < 3:
+        raise ValueError("SRTM HGT file must contain a square grid of signed 16-bit samples")
+    if side == 1201:
+        spacing_m = 90.0
+    elif side == 3601:
+        spacing_m = 30.0
+    else:
+        spacing_m = fallback_spacing
+
+    values, mask = [], []
+    row_bytes = side * 2
+    for y in range(side):
+        samples = struct.unpack_from(">%dh" % side, raw, y * row_bytes)
+        value_row, mask_row = [], []
+        for sample in samples:
+            valid = sample != -32768
+            value_row.append(float(sample) * vertical_scale if valid else 0.0)
+            mask_row.append(1.0 if valid else 0.0)
+        values.append(value_row)
+        mask.append(mask_row)
+    original_rows, original_columns = side, side
+    values, mask = downsample_reference_grid(values, mask, max_dimension)
+    _rows, _columns, minimum, maximum = _validate_grid(values, mask, "SRTM HGT")
+    name = os.path.basename(filepath)
+    tile = re.match(r"^([NS])(\d{2})([EW])(\d{3})\.HGT$", name, re.IGNORECASE)
+    tile_name = None
+    if tile:
+        tile_name = "%s%s%s%s" % (
+            tile.group(1).upper(), tile.group(2),
+            tile.group(3).upper(), tile.group(4),
+        )
+    horizontal_spacing_studs = spacing_m * horizontal_scale
+    return {
+        "values": values,
+        "valid_mask": mask,
+        "minimum_elevation": minimum,
+        "maximum_elevation": maximum,
+        "rows": len(values),
+        "columns": len(values[0]),
+        "original_rows": original_rows,
+        "original_columns": original_columns,
+        "cell_spacing_studs": horizontal_spacing_studs,
+        "source_format": "SRTM HGT",
+        "source_tile": tile_name,
+        "metadata": {"cell_spacing_metres": spacing_m},
+    }
+
+
+def read_esri_ascii_grid(
+    filepath,
+    *,
+    horizontal_units_to_studs=1.0,
+    vertical_units_to_studs=1.0,
+    max_dimension=2048,
+):
+    """Read an ESRI ASCII Grid DEM with optional NoData values."""
+    horizontal_scale = float(horizontal_units_to_studs)
+    vertical_scale = float(vertical_units_to_studs)
+    if (
+        not math.isfinite(horizontal_scale) or horizontal_scale <= 0.0
+        or not math.isfinite(vertical_scale) or vertical_scale <= 0.0
+    ):
+        raise ValueError("DEM horizontal and vertical unit scales must be finite and positive")
+
+    required = {"ncols", "nrows", "cellsize"}
+    header = {}
+    data_lines = []
+    with open(filepath, "r", encoding="utf-8-sig") as stream:
+        for line in stream:
+            tokens = line.strip().split()
+            if not tokens:
+                continue
+            key = tokens[0].casefold()
+            if key in {
+                "ncols", "nrows", "xllcorner", "yllcorner",
+                "xllcenter", "yllcenter", "cellsize", "nodata_value",
+            } and len(tokens) >= 2:
+                if key in header:
+                    raise ValueError("ESRI ASCII Grid contains a duplicate %s header" % key)
+                try:
+                    header[key] = float(tokens[1])
+                except ValueError:
+                    raise ValueError("ESRI ASCII Grid has an invalid %s header value" % key)
+            else:
+                data_lines.append(line)
+                break
+        if not required.issubset(header):
+            raise ValueError("ESRI ASCII Grid is missing ncols, nrows or cellsize")
+        if not (("xllcorner" in header or "xllcenter" in header)
+                and ("yllcorner" in header or "yllcenter" in header)):
+            raise ValueError("ESRI ASCII Grid needs lower-left X and Y coordinates")
+        ncols, nrows = int(header["ncols"]), int(header["nrows"])
+        if (
+            ncols < 3 or nrows < 3
+            or header["ncols"] != ncols or header["nrows"] != nrows
+            or ncols * nrows > 50000000
+        ):
+            raise ValueError("ESRI ASCII Grid dimensions are invalid or exceed the 50-million-cell import limit")
+        cellsize = float(header["cellsize"])
+        if not math.isfinite(cellsize) or cellsize <= 0.0:
+            raise ValueError("ESRI ASCII Grid cellsize must be finite and positive")
+        nodata = float(header.get("nodata_value", -9999.0))
+        for key in ("xllcorner", "xllcenter", "yllcorner", "yllcenter"):
+            if key in header and not math.isfinite(header[key]):
+                raise ValueError("ESRI ASCII Grid has a non-finite %s header value" % key)
+        if not math.isfinite(nodata):
+            raise ValueError("ESRI ASCII Grid NoData value must be finite")
+        tokens = data_lines
+        for line in stream:
+            tokens.append(line)
+        numbers = []
+        for line in tokens:
+            for token in line.split():
+                try:
+                    numbers.append(float(token))
+                except ValueError:
+                    raise ValueError("ESRI ASCII Grid contains a non-numeric elevation sample")
+                if len(numbers) > ncols * nrows:
+                    raise ValueError("ESRI ASCII Grid contains more samples than its header declares")
+        if len(numbers) != ncols * nrows:
+            raise ValueError(
+                "ESRI ASCII Grid sample count mismatch: expected %d, found %d"
+                % (ncols * nrows, len(numbers))
+            )
+
+    values, mask = [], []
+    for y in range(nrows):
+        value_row, mask_row = [], []
+        for x in range(ncols):
+            value = numbers[y * ncols + x]
+            valid = math.isfinite(value) and value != nodata
+            value_row.append(value * vertical_scale if valid else 0.0)
+            mask_row.append(1.0 if valid else 0.0)
+        values.append(value_row)
+        mask.append(mask_row)
+    original_rows, original_columns = nrows, ncols
+    values, mask = downsample_reference_grid(values, mask, max_dimension)
+    _rows, _columns, minimum, maximum = _validate_grid(values, mask, "ESRI ASCII Grid")
+    return {
+        "values": values,
+        "valid_mask": mask,
+        "minimum_elevation": minimum,
+        "maximum_elevation": maximum,
+        "rows": len(values),
+        "columns": len(values[0]),
+        "original_rows": original_rows,
+        "original_columns": original_columns,
+        "cell_spacing_studs": cellsize * horizontal_scale,
+        "source_format": "ESRI ASCII Grid",
+        "source_tile": None,
+        "metadata": {
+            "cellsize": cellsize,
+            "xllcorner": header.get("xllcorner"),
+            "yllcorner": header.get("yllcorner"),
+            "xllcenter": header.get("xllcenter"),
+            "yllcenter": header.get("yllcenter"),
+            "nodata_value": nodata,
+        },
+    }
+
+
+def sample_reference_to_target(
+    normalized_values,
+    valid_mask,
+    *,
+    source_origin_x,
+    source_origin_z,
+    source_width_studs,
+    source_depth_studs,
+    target_rows,
+    target_columns,
+    target_origin_x,
+    target_origin_z,
+    target_width_studs,
+    target_depth_studs,
+    height_scale=1.0,
+    offset_normalized=0.0,
+):
+    """Resample a south-to-north normalized reference image onto a world grid.
+
+    The returned coverage is zero outside the DEM or across NoData areas and
+    smoothly fades partially covered bilinear neighborhoods.
+    """
+    src_rows, src_columns, _minimum, _maximum = _validate_grid(
+        normalized_values, valid_mask, "Reference image"
+    )
+    rows, columns = int(target_rows), int(target_columns)
+    ox, oz = float(source_origin_x), float(source_origin_z)
+    sw, sd = float(source_width_studs), float(source_depth_studs)
+    tox, toz = float(target_origin_x), float(target_origin_z)
+    tw, td = float(target_width_studs), float(target_depth_studs)
+    scale, offset = float(height_scale), float(offset_normalized)
+    values_to_check = (ox, oz, sw, sd, tox, toz, tw, td, scale, offset)
+    if not all(math.isfinite(value) for value in values_to_check):
+        raise ValueError("Reference placement and scale values must be finite")
+    if min(sw, sd, tw, td) <= 0.0 or scale <= 0.0:
+        raise ValueError("Reference and target extents and height scale must be positive")
+    if rows < 2 or columns < 2:
+        raise ValueError("Reference target grid must be at least 2 x 2")
+
+    try:
+        import numpy as np
+        source = np.asarray(normalized_values, dtype=np.float64)
+        mask = np.asarray(valid_mask, dtype=np.float64)
+        if not np.isfinite(source).all() or not np.isfinite(mask).all():
+            raise ValueError("Reference image contains non-finite samples")
+        if np.any(mask < 0.0) or np.any(mask > 1.0):
+            raise ValueError("Reference validity values must be between zero and one")
+        world_x = tox - tw * 0.5 + np.linspace(0.0, 1.0, columns) * tw
+        world_z = toz - td * 0.5 + np.linspace(0.0, 1.0, rows) * td
+        xx, zz = np.meshgrid(world_x, world_z)
+        px = (xx - (ox - sw * 0.5)) / sw * (src_columns - 1)
+        py = (zz - (oz - sd * 0.5)) / sd * (src_rows - 1)
+        inside = (px >= 0.0) & (px <= src_columns - 1) & (py >= 0.0) & (py <= src_rows - 1)
+        x0 = np.clip(np.floor(px).astype(np.int64), 0, src_columns - 1)
+        y0 = np.clip(np.floor(py).astype(np.int64), 0, src_rows - 1)
+        x1 = np.minimum(src_columns - 1, x0 + 1)
+        y1 = np.minimum(src_rows - 1, y0 + 1)
+        tx = np.clip(px - x0, 0.0, 1.0)
+        ty = np.clip(py - y0, 0.0, 1.0)
+        weighted = np.zeros((rows, columns), dtype=np.float64)
+        coverage = np.zeros((rows, columns), dtype=np.float64)
+        for ix, iy, weight in (
+            (x0, y0, (1.0 - tx) * (1.0 - ty)),
+            (x1, y0, tx * (1.0 - ty)),
+            (x0, y1, (1.0 - tx) * ty),
+            (x1, y1, tx * ty),
+        ):
+            contribution = weight * mask[iy, ix] * inside
+            weighted += source[iy, ix] * contribution
+            coverage += contribution
+        sampled = np.divide(
+            weighted, coverage, out=np.zeros_like(weighted), where=coverage > 1e-12
+        )
+        sampled = (sampled - 0.5) * scale + 0.5 + offset
+        sampled = np.where(coverage > 1e-12, sampled, 0.0)
+        return sampled.astype(np.float32), np.clip(coverage, 0.0, 1.0).astype(np.float32)
+    except ImportError:
+        sampled, coverage = [], []
+        for y in range(rows):
+            world_z = toz - td * 0.5 + y * td / float(rows - 1)
+            row, mask_row = [], []
+            for x in range(columns):
+                world_x = tox - tw * 0.5 + x * tw / float(columns - 1)
+                px = (world_x - (ox - sw * 0.5)) / sw * (src_columns - 1)
+                py = (world_z - (oz - sd * 0.5)) / sd * (src_rows - 1)
+                value, valid = _sample_masked(normalized_values, valid_mask, px, py)
+                row.append((value - 0.5) * scale + 0.5 + offset if valid > 0.0 else 0.0)
+                mask_row.append(max(0.0, min(1.0, valid)))
+            sampled.append(row)
+            coverage.append(mask_row)
+        return sampled, coverage
+
+
+def blend_reference_heightfield(base_grid, reference_grid, coverage_grid, strength=1.0):
+    """Blend a sampled reference field into the procedural heightfield."""
+    rows, columns, _minimum, _maximum = _validate_grid(base_grid, None, "Procedural heightfield")
+    if (
+        len(reference_grid) != rows or len(coverage_grid) != rows
+        or any(len(row) != columns for row in reference_grid)
+        or any(len(row) != columns for row in coverage_grid)
+    ):
+        raise ValueError("Reference elevation and coverage must match the procedural grid")
+    amount = float(strength)
+    if not math.isfinite(amount) or not 0.0 <= amount <= 1.0:
+        raise ValueError("Reference blend strength must be between zero and one")
+    _validate_grid(reference_grid, None, "Reference elevation blend")
+    _validate_grid(coverage_grid, None, "Reference coverage")
+    try:
+        import numpy as np
+        base = np.asarray(base_grid, dtype=np.float64)
+        reference = np.asarray(reference_grid, dtype=np.float64)
+        coverage = np.asarray(coverage_grid, dtype=np.float64)
+        if np.any(coverage < 0.0) or np.any(coverage > 1.0):
+            raise ValueError("Reference coverage must be between zero and one")
+        result = base + (reference - base) * (np.clip(coverage, 0.0, 1.0) * amount)
+        if isinstance(base_grid, np.ndarray):
+            return result.astype(base_grid.dtype, copy=False)
+        return result.tolist()
+    except ImportError:
+        result = []
+        for y in range(rows):
+            row = []
+            for x in range(columns):
+                coverage = float(coverage_grid[y][x])
+                if not 0.0 <= coverage <= 1.0:
+                    raise ValueError("Reference coverage must be between zero and one")
+                weight = amount * coverage
+                row.append(
+                    float(base_grid[y][x])
+                    + (float(reference_grid[y][x]) - float(base_grid[y][x])) * weight
+                )
+            result.append(row)
+        return result
