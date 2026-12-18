@@ -880,7 +880,25 @@ try:
     assert abs(source_after_landform - east_after_landform) < 1e-5
     assert abs(source_after_landform - source_before_landform) > 0.5
 
-    # Guide-owned layers survive chunk creation and subsequent regeneration.
+    # Authored face-corner UV seams survive chunking and regeneration.
+    source_uv = source.data.uv_layers.new(name="SmokeAuthoredUV")
+    for polygon in source.data.polygons:
+        for loop_index in polygon.loop_indices:
+            vertex_index = source.data.loops[loop_index].vertex_index
+            row, column = divmod(vertex_index, 33)
+            source_uv.data[loop_index].uv = (
+                column / 32.0, 1.0 - row / 32.0
+            )
+    seam_polygon = source.data.polygons[5]
+    seam_loop = seam_polygon.loop_indices[0]
+    source_uv.data[seam_loop].uv = (0.875, 0.125)
+    original_uv_grid, original_uv_name = operator_module._capture_grid_uv_face_data(
+        source, 33, 33
+    )
+    assert original_uv_name == "SmokeAuthoredUV"
+    assert original_uv_grid["faces"][5][0] == (0.875, 0.125)
+
+    # Guide-owned layers and authored UV seams survive chunk creation and regeneration.
     bpy.ops.object.select_all(action="DESELECT")
     source.select_set(True)
     bpy.context.view_layer.objects.active = source
@@ -893,9 +911,19 @@ try:
         for chunk in chunk_collection.objects
         if chunk.type == "MESH"
     )
+    chunk_uv_grid, chunk_uv_name = operator_module._capture_grid_uv_face_data(
+        source, 33, 33
+    )
+    assert chunk_uv_name == original_uv_name
+    assert chunk_uv_grid["faces"] == original_uv_grid["faces"]
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
     assert source.data.attributes.get(landform_attribute) is not None
+    restored_uv_grid, restored_uv_name = operator_module._capture_grid_uv_face_data(
+        source, 33, 33
+    )
+    assert restored_uv_name == original_uv_name
+    assert restored_uv_grid["faces"] == original_uv_grid["faces"]
     assert abs(source.data.vertices[source_probe].co.z - source_after_landform) < 1e-5
     source.select_set(True)
     east.select_set(True)
