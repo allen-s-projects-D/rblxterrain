@@ -359,7 +359,7 @@ local function prepareMeshPackage(files, fileAliases)
             TUNABLE = true,
         }
         local fidelity = string.upper(string.gsub(tostring(manifest.collision.fidelity), "[^%w]", ""))
-        local precision = tonumber(manifest.collision.precision)
+        local precision = tonumber(manifest.collision.precision) or 0.78
         if not stride or stride % 1 ~= 0 or stride < 2 or stride > 8 or not allowedFidelity[fidelity] then
             error("MeshPackage.json has invalid collision stride or fidelity settings")
         end
@@ -3430,7 +3430,7 @@ local function placeMeshPackage(data)
                 )
                 collisionPart.Name = string.format("CollisionProxy_%03d", stableIndex)
                 if requestedCollision == "TUNABLE" then
-                    local precision = tonumber(manifest.collision.precision)
+                    local precision = tonumber(manifest.collision.precision) or 0.78 or 0.78
                     local precisionOk, precisionFailure = pcall(function()
                         collisionPart.CollisionPrecision = precision
                     end)
