@@ -3040,7 +3040,10 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
         context.window_manager.fileselect_add(self)
         return {"RUNNING_MODAL"}
     def execute(self, context):
-        if context.window is None:
+        # Background Blender has no event loop to advance a modal operator.
+        # Do not infer background mode from context.window: background builds
+        # can still expose a window object.
+        if bpy.app.background or context.window is None:
             steps = self._export_steps(context)
             while True:
                 try:

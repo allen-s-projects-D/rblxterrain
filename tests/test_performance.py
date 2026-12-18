@@ -152,6 +152,7 @@ class LargeWorldIntegrationContractTests(unittest.TestCase):
         self.assertIn("ExportCheckpoint.json", operators)
         self.assertIn("def export_roblox_tiles_steps(", exporter)
         self.assertIn("RBLX Terrain Export Checkpoint", exporter)
+        self.assertIn("if bpy.app.background or context.window is None:", operators)
 
     def test_environment_placements_are_grouped_into_atomic_stream_sectors(self):
         root = Path(__file__).resolve().parents[1]
