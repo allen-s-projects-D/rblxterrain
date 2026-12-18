@@ -4,10 +4,11 @@ import hashlib
 import json
 import math
 import os
+from array import array
 from dataclasses import replace
 
 import bpy
-from bpy.props import IntProperty, FloatProperty, EnumProperty, StringProperty, BoolProperty, CollectionProperty
+from bpy.props import IntProperty, FloatProperty, EnumProperty, StringProperty, BoolProperty, CollectionProperty, PointerProperty
 from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion, apply_river_carving
 from .rblxterrain.engine import (
     apply_continental_mountains, generate_heightfield_steps,
@@ -37,6 +38,12 @@ from .rblxterrain.performance import resolve_resolution, estimate_generation_mem
 from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid, resample_delta_grid
 from .rblxterrain.materials import load_palette, classify_material_name, palette_color_linear, paint_color_grid_to_material_names
 from .rblxterrain.biomes import build_biome_fields, paint_colors_from_material_grid, BIOME_IDS
+from .rblxterrain.geology import compute_surface_morphology, iter_scree_transport, simulate_snow_glacier
+from .rblxterrain.debris import build_scree_fan_features
+from .rblxterrain.reference import (
+    read_srtm_hgt, read_esri_ascii_grid, sample_reference_to_target,
+    blend_reference_heightfield, read_geospatial_dem_sources,
+)
 from .rblxterrain.regions import apply_region_layers, combine_biome_overrides
 from .world_designer import collect_world_region_specs, collect_world_export_specs, stamp_region_bounds
 
@@ -168,6 +175,39 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     tile_size_studs: IntProperty(name="Maximum Export Tile (studs)", default=8192, min=8, max=16384)
     palette_file: StringProperty(name="Material Palette JSON", subtype="FILE_PATH", default="")
     package_directory: StringProperty(name="Roblox Package Directory", subtype="DIR_PATH", default="//RBLX_Terrain_Package")
+    reference_image: PointerProperty(
+        name="Reference Elevation",
+        description="Packed grayscale elevation/mask image imported from an SRTM HGT or ESRI ASCII Grid DEM",
+        type=bpy.types.Image,
+    )
+    reference_blend_strength: FloatProperty(
+        name="Reference Blend", description="How strongly the DEM replaces procedural base elevation",
+        default=0.85, min=0.0, max=1.0,
+    )
+    reference_height_scale: FloatProperty(
+        name="Reference Relief Scale", description="Vertical relief multiplier applied around the DEM midpoint",
+        default=1.0, min=0.1, max=4.0,
+    )
+    reference_elevation_offset_studs: FloatProperty(
+        name="Reference Elevation Offset (studs)", description="Raise or lower the imported DEM relative to sea level",
+        default=0.0, min=-16384.0, max=16384.0,
+    )
+    cryosphere_enabled: BoolProperty(name="Simulate Snowpack & Glacier Ice", default=False)
+    cryosphere_years: IntProperty(name="Simulation Years", default=12, min=1, max=100)
+    cryosphere_annual_precipitation_m: FloatProperty(name="Annual Precipitation (m)", default=1.4, min=0.0, max=20.0)
+    cryosphere_temperature_min_c: FloatProperty(name="Climate Minimum (°C)", default=-25.0, min=-80.0, max=10.0)
+    cryosphere_temperature_max_c: FloatProperty(name="Climate Maximum (°C)", default=25.0, min=0.0, max=60.0)
+    cryosphere_seasonal_amplitude_c: FloatProperty(name="Seasonal Temperature Swing (°C)", default=9.0, min=0.0, max=30.0)
+    cryosphere_degree_day_factor_mm_c_day: FloatProperty(name="Snow Melt Factor (mm/°C/day)", default=3.0, min=0.0, max=20.0)
+    cryosphere_firn_storage_mwe: FloatProperty(name="Firn Compaction Threshold (m SWE)", default=2.5, min=0.1, max=20.0)
+    cryosphere_ice_flow_scale: FloatProperty(name="Glacier Flow Scale", default=1.0, min=0.0, max=10.0)
+    scree_fan_min_source_slope_degrees: FloatProperty(name="Fan Source Slope (degrees)", default=42.0, min=10.0, max=88.0)
+    scree_fan_max_count: IntProperty(name="Maximum Debris Fans", default=96, min=1, max=512)
+    scree_fan_length_studs: FloatProperty(name="Fan Length (studs)", default=256.0, min=16.0, max=4096.0)
+    scree_fan_width_studs: FloatProperty(name="Fan Width (studs)", default=192.0, min=8.0, max=4096.0)
+    scree_fan_deposit_depth_studs: FloatProperty(name="Maximum Deposit Depth (studs)", default=3.0, min=0.1, max=64.0)
+    scree_fan_coarse_grain_mm: FloatProperty(name="Apex Grain Size (mm)", default=128.0, min=1.0, max=2048.0)
+    scree_fan_fine_grain_mm: FloatProperty(name="Toe Grain Size (mm)", default=0.25, min=0.01, max=128.0)
     export_tiles: CollectionProperty(name="Export Tile Selection", type=RBLX_PG_ExportTile)
     export_preview_ready: BoolProperty(name="Export Preview Ready", default=False)
     export_preview_signature: StringProperty(name="Export Preview Signature", default="")
@@ -394,6 +434,13 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     thermal_iterations: IntProperty(name="Thermal Passes", default=0, min=0, max=100)
     thermal_talus: FloatProperty(name="Talus Threshold", default=0.035, min=0, max=0.5)
     thermal_strength: FloatProperty(name="Thermal Strength", default=0.18, min=0, max=1)
+    scree_enabled: BoolProperty(
+        name="Enable Talus & Scree", description="Redistribute material downslope where local slope exceeds the physical talus angle",
+        default=False,
+    )
+    scree_iterations: IntProperty(name="Scree Passes", default=2, min=0, max=12)
+    scree_talus_angle_degrees: FloatProperty(name="Talus Angle (degrees)", default=34.0, min=10.0, max=60.0)
+    scree_strength: FloatProperty(name="Scree Transport Strength", default=0.12, min=0.0, max=0.5)
     river_strength: FloatProperty(name="River Carving", default=0.025, min=0, max=0.2)
     river_threshold: FloatProperty(name="Drainage Accumulation Threshold", default=0.002, min=0.0001, max=0.1)
     edge_falloff: FloatProperty(name="Edge Falloff", default=0.10, min=0.01, max=0.8)
@@ -462,12 +509,469 @@ def _config(s):
         biome=s.biome, biome_temperature_offset=s.biome_temperature_offset,
         biome_moisture_offset=s.biome_moisture_offset,
         erosion_inertia=s.erosion_inertia, erosion_evaporation=s.erosion_evaporation,
-        erosion_min_slope=s.erosion_min_slope)
+        erosion_min_slope=s.erosion_min_slope,
+        scree_iterations=s.scree_iterations if s.scree_enabled else 0,
+        scree_talus_angle_degrees=s.scree_talus_angle_degrees,
+        scree_strength=s.scree_strength,
+        reference_signature=(
+            str(s.reference_image.get("rblxterrain_reference_sha256", ""))
+            if s.reference_image is not None else ""
+        ),
+        reference_origin_x_studs=(
+            float(s.reference_image.get("rblxterrain_reference_origin_x_studs", 0.0))
+            if s.reference_image is not None else 0.0
+        ),
+        reference_origin_z_studs=(
+            float(s.reference_image.get("rblxterrain_reference_origin_z_studs", 0.0))
+            if s.reference_image is not None else 0.0
+        ),
+        reference_width_studs=(
+            float(s.reference_image.get("rblxterrain_reference_width_studs", 0.0))
+            if s.reference_image is not None else 0.0
+        ),
+        reference_depth_studs=(
+            float(s.reference_image.get("rblxterrain_reference_depth_studs", 0.0))
+            if s.reference_image is not None else 0.0
+        ),
+        reference_min_elevation_studs=(
+            float(s.reference_image.get("rblxterrain_reference_min_elevation", 0.0))
+            if s.reference_image is not None else 0.0
+        ),
+        reference_max_elevation_studs=(
+            float(s.reference_image.get("rblxterrain_reference_max_elevation", 0.0))
+            if s.reference_image is not None else 0.0
+        ),
+        reference_blend_strength=(
+            s.reference_blend_strength if s.reference_image is not None else 0.0
+        ),
+        reference_height_scale=s.reference_height_scale,
+        reference_elevation_offset_studs=s.reference_elevation_offset_studs,
+        cryosphere_enabled=s.cryosphere_enabled,
+        cryosphere_years=s.cryosphere_years,
+        cryosphere_annual_precipitation_m=s.cryosphere_annual_precipitation_m,
+        cryosphere_temperature_min_c=s.cryosphere_temperature_min_c,
+        cryosphere_temperature_max_c=s.cryosphere_temperature_max_c,
+        cryosphere_seasonal_amplitude_c=s.cryosphere_seasonal_amplitude_c,
+        cryosphere_degree_day_factor_mm_c_day=s.cryosphere_degree_day_factor_mm_c_day,
+        cryosphere_firn_storage_mwe=s.cryosphere_firn_storage_mwe,
+        cryosphere_ice_flow_scale=s.cryosphere_ice_flow_scale
+    )
 
 
 def _palette_for_settings(settings):
     palette_path = bpy.path.abspath(settings.palette_file) if settings.palette_file else None
     return load_palette(palette_path)
+
+
+def _reference_image_fields(image):
+    """Read the imported Blender reference image as bottom-to-top value/mask grids."""
+    width, height = int(image.size[0]), int(image.size[1])
+    if width < 3 or height < 3:
+        raise ValueError("Reference elevation image must be at least 3 x 3")
+    pixels = array("f", [0.0]) * (width * height * 4)
+    image.pixels.foreach_get(pixels)
+    try:
+        import numpy as np
+        channels = np.asarray(pixels, dtype=np.float32).reshape((height, width, 4))
+        return channels[:, :, 0], channels[:, :, 1]
+    except ImportError:
+        values = [[0.0] * width for _ in range(height)]
+        masks = [[0.0] * width for _ in range(height)]
+        for y in range(height):
+            for x in range(width):
+                offset = (y * width + x) * 4
+                values[y][x] = float(pixels[offset])
+                masks[y][x] = float(pixels[offset + 1])
+        return values, masks
+
+
+def _blend_imported_reference(base_grid, settings, cfg):
+    """Fit the imported DEM to the current world envelope and blend its relief."""
+    image = getattr(settings, "reference_image", None)
+    strength = float(getattr(settings, "reference_blend_strength", 0.0))
+    if image is None or strength <= 0.0:
+        return base_grid
+    try:
+        source_origin_x = float(image["rblxterrain_reference_origin_x_studs"])
+        source_origin_z = float(image["rblxterrain_reference_origin_z_studs"])
+        source_width = float(image["rblxterrain_reference_width_studs"])
+        source_depth = float(image["rblxterrain_reference_depth_studs"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("Selected reference image has no valid RBLX Terrain DEM placement metadata: %s" % exc)
+    values, mask = _reference_image_fields(image)
+    rows = len(base_grid)
+    columns = len(base_grid[0]) if rows else 0
+    normalized_dem, coverage = sample_reference_to_target(
+        values, mask,
+        source_origin_x=source_origin_x,
+        source_origin_z=source_origin_z,
+        source_width_studs=source_width,
+        source_depth_studs=source_depth,
+        target_rows=rows,
+        target_columns=columns,
+        target_origin_x=cfg.origin_x,
+        target_origin_z=cfg.origin_y,
+        target_width_studs=cfg.width,
+        target_depth_studs=cfg.depth,
+    )
+    minimum_elevation = float(cfg.reference_min_elevation_studs)
+    maximum_elevation = float(cfg.reference_max_elevation_studs)
+    height_scale = float(settings.reference_height_scale)
+    elevation_offset = float(settings.reference_elevation_offset_studs)
+    sea_level = float(settings.sea_level_y)
+    vertical_range = float(cfg.height)
+    source_range = maximum_elevation - minimum_elevation
+    if not all(math.isfinite(value) for value in (
+        minimum_elevation, maximum_elevation, height_scale,
+        elevation_offset, sea_level, vertical_range, source_range,
+    )):
+        raise ValueError("Reference DEM elevation metadata contains non-finite values")
+    if source_range < 0.0 or height_scale <= 0.0 or vertical_range <= 0.0:
+        raise ValueError("Reference DEM elevation range, relief scale and world height must be valid")
+    midpoint = (minimum_elevation + maximum_elevation) * 0.5
+    try:
+        import numpy as np
+        normalized_dem = np.asarray(normalized_dem, dtype=np.float64)
+        reference = (
+            midpoint
+            + (normalized_dem - 0.5) * source_range * height_scale
+            + elevation_offset
+            - sea_level
+        ) / vertical_range
+    except ImportError:
+        reference = [
+            [
+                (
+                    midpoint
+                    + (float(value) - 0.5) * source_range * height_scale
+                    + elevation_offset - sea_level
+                ) / vertical_range
+                for value in row
+            ]
+            for row in normalized_dem
+        ]
+    return blend_reference_heightfield(base_grid, reference, coverage, strength)
+
+
+class RBLX_OT_import_reference_dem(bpy.types.Operator):
+    bl_idname = "rblx_terrain.import_reference_dem"
+    bl_label = "Import Reference DEM"
+    bl_description = "Import georeferenced HGT, ASCII Grid, GeoTIFF or COG elevation data; optionally reproject and mosaic multiple sources"
+    bl_options = {"REGISTER", "UNDO"}
+
+    filepath: StringProperty(subtype="FILE_PATH")
+    directory: StringProperty(subtype="DIR_PATH", options={"HIDDEN"})
+    files: CollectionProperty(name="Selected DEM Files", type=bpy.types.OperatorFileListElement, options={"HIDDEN"})
+    source_crs: StringProperty(name="Source CRS", description="CRS to assign when a raster has no embedded CRS, e.g. EPSG:32615", default="")
+    target_crs: StringProperty(name="Target CRS", description="Optional projected output CRS; leave blank to use the shared projected source CRS or choose local UTM automatically", default="")
+    filter_glob: StringProperty(default="*.hgt;*.HGT;*.asc;*.ASC;*.tif;*.TIF;*.tiff;*.TIFF", options={"HIDDEN"})
+    horizontal_units_to_studs: FloatProperty(
+        name="Horizontal Units to Studs",
+        description="Multiply source horizontal map units by this factor; use about 3.571 for metres",
+        default=1.0 / 0.28, min=0.0001, max=10000.0,
+    )
+    vertical_units_to_studs: FloatProperty(
+        name="Vertical Units to Studs",
+        description="Multiply source elevation units by this factor before normalization",
+        default=1.0 / 0.28, min=0.0001, max=10000.0,
+    )
+    srtm_cell_spacing_m: FloatProperty(
+        name="Other HGT Cell Spacing (m)",
+        description="Fallback spacing for non-standard HGT dimensions; standard 1201/3601 tiles are detected automatically",
+        default=30.0, min=0.1, max=10000.0,
+    )
+    center_x: FloatProperty(name="World Center X", default=0.0, min=-131072.0, max=131072.0)
+    center_z: FloatProperty(name="World Center Z", default=0.0, min=-131072.0, max=131072.0)
+
+    def invoke(self, context, event):
+        settings = context.scene.rblx_terrain
+        self.center_x = float(settings.origin_x)
+        self.center_z = float(settings.origin_y)
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(self, "horizontal_units_to_studs")
+        layout.prop(self, "vertical_units_to_studs")
+        layout.prop(self, "srtm_cell_spacing_m")
+        layout.prop(self, "source_crs")
+        layout.prop(self, "target_crs")
+        layout.prop(self, "center_x")
+        layout.prop(self, "center_z")
+
+    def execute(self, context):
+        path = bpy.path.abspath(self.filepath)
+        extension = os.path.splitext(path)[1].casefold()
+        try:
+            selected_paths = [
+                os.path.join(bpy.path.abspath(self.directory or os.path.dirname(path)), item.name)
+                for item in self.files
+            ]
+            source_paths = selected_paths or [path]
+            path = source_paths[0]
+            extension = os.path.splitext(path.split("?", 1)[0])[1].casefold()
+            use_geospatial_reader = (
+                len(source_paths) > 1
+                or bool(self.source_crs.strip())
+                or bool(self.target_crs.strip())
+                or any(
+                    os.path.splitext(item.split("?", 1)[0])[1].casefold() in (".tif", ".tiff")
+                    for item in source_paths
+                )
+            )
+            if use_geospatial_reader:
+                dem = read_geospatial_dem_sources(
+                    source_paths,
+                    source_crs=self.source_crs.strip() or None,
+                    target_crs=self.target_crs.strip() or None,
+                    horizontal_units_to_studs=self.horizontal_units_to_studs,
+                    vertical_units_to_studs=self.vertical_units_to_studs,
+                    max_dimension=2048,
+                )
+            elif extension == ".hgt":
+                dem = read_srtm_hgt(
+                    path,
+                    vertical_units_to_studs=self.vertical_units_to_studs,
+                    horizontal_units_to_studs=self.horizontal_units_to_studs,
+                    default_cell_spacing_m=self.srtm_cell_spacing_m,
+                    max_dimension=2048,
+                )
+            elif extension == ".asc":
+                dem = read_esri_ascii_grid(
+                    path,
+                    horizontal_units_to_studs=self.horizontal_units_to_studs,
+                    vertical_units_to_studs=self.vertical_units_to_studs,
+                    max_dimension=2048,
+                )
+            else:
+                raise ValueError("Choose HGT, ESRI ASCII Grid, GeoTIFF or Cloud Optimized GeoTIFF data")
+
+            rows, columns = int(dem["rows"]), int(dem["columns"])
+            minimum = float(dem["minimum_elevation"])
+            maximum = float(dem["maximum_elevation"])
+            elevation_range = max(1e-12, maximum - minimum)
+            image = bpy.data.images.new(
+                name="RBLX Reference DEM " + os.path.basename(path),
+                width=columns, height=rows, alpha=True, float_buffer=True,
+            )
+            try:
+                import numpy as np
+                values = np.asarray(dem["values"], dtype=np.float32)[::-1, :]
+                masks = np.asarray(dem["valid_mask"], dtype=np.float32)[::-1, :]
+                normalized = np.clip((values - minimum) / elevation_range, 0.0, 1.0)
+                rgba = np.ones((rows, columns, 4), dtype=np.float32)
+                rgba[:, :, 0] = normalized
+                rgba[:, :, 1] = masks
+                rgba[:, :, 2] = 0.0
+                image.pixels.foreach_set(rgba.reshape(-1))
+            except ImportError:
+                pixels = array("f", [0.0]) * (rows * columns * 4)
+                for y in range(rows):
+                    source_y = rows - 1 - y
+                    for x in range(columns):
+                        offset = (y * columns + x) * 4
+                        pixels[offset] = max(0.0, min(
+                            1.0, (float(dem["values"][source_y][x]) - minimum) / elevation_range
+                        ))
+                        pixels[offset + 1] = float(dem["valid_mask"][source_y][x])
+                        pixels[offset + 3] = 1.0
+                image.pixels.foreach_set(pixels)
+            image.update()
+            image.use_fake_user = True
+
+            digest = hashlib.sha256()
+            if use_geospatial_reader:
+                digest.update(json.dumps(
+                    dem.get("metadata", {}),
+                    sort_keys=True, separators=(",", ":"), allow_nan=False,
+                ).encode("utf-8"))
+                for source_path in source_paths:
+                    digest.update(str(source_path).encode("utf-8"))
+            else:
+                with open(path, "rb") as stream:
+                    for block in iter(lambda: stream.read(1024 * 1024), b""):
+                        digest.update(block)
+            image["rblxterrain_reference_sha256"] = digest.hexdigest()
+            image["rblxterrain_reference_source"] = ", ".join(
+                os.path.basename(item) for item in source_paths
+            )
+            image["rblxterrain_reference_source_count"] = len(source_paths)
+            image["rblxterrain_reference_source_files"] = json.dumps(
+                source_paths, sort_keys=True, allow_nan=False,
+            )
+            image["rblxterrain_reference_crs"] = str(
+                dem.get("metadata", {}).get("target_crs", "")
+            )
+            image["rblxterrain_reference_format"] = dem["source_format"]
+            image["rblxterrain_reference_origin_x_studs"] = float(self.center_x)
+            image["rblxterrain_reference_origin_z_studs"] = float(self.center_z)
+            image["rblxterrain_reference_cell_spacing_x_studs"] = float(
+                dem.get("cell_spacing_x_studs", dem["cell_spacing_studs"])
+            )
+            image["rblxterrain_reference_cell_spacing_y_studs"] = float(
+                dem.get("cell_spacing_y_studs", dem["cell_spacing_studs"])
+            )
+            image["rblxterrain_reference_width_studs"] = (
+                int(dem["original_columns"]) - 1
+            ) * image["rblxterrain_reference_cell_spacing_x_studs"]
+            image["rblxterrain_reference_depth_studs"] = (
+                int(dem["original_rows"]) - 1
+            ) * image["rblxterrain_reference_cell_spacing_y_studs"]
+            image["rblxterrain_reference_min_elevation"] = minimum
+            image["rblxterrain_reference_max_elevation"] = maximum
+            image["rblxterrain_reference_rows"] = rows
+            image["rblxterrain_reference_columns"] = columns
+            image["rblxterrain_reference_metadata"] = json.dumps(
+                dem.get("metadata", {}), sort_keys=True, allow_nan=False
+            )
+            try:
+                image.pack()
+            except RuntimeError:
+                # Generated images are already saved into the blend file.
+                pass
+            settings = context.scene.rblx_terrain
+            settings.reference_image = image
+            settings.reference_blend_strength = 0.85
+            self.report(
+                {"INFO"},
+                "Imported %s from %d source(s) (%d x %d samples); DEM spans %.0f x %.0f studs"
+                % (
+                    dem["source_format"], len(source_paths), columns, rows,
+                    image["rblxterrain_reference_width_studs"],
+                    image["rblxterrain_reference_depth_studs"],
+                ),
+            )
+            return {"FINISHED"}
+        except (OSError, ValueError, TypeError, RuntimeError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+
+
+class RBLX_OT_generate_scree_fans(bpy.types.Operator):
+    """Create separate editable fan objects and their sorted sediment fields."""
+
+    bl_idname = "rblx_terrain.generate_scree_fans"
+    bl_label = "Generate Editable Scree Fans"
+    bl_description = "Generate independent talus-fan meshes with coarse-to-fine grain-size sorting"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return context.object is not None and context.object.type == "MESH"
+
+    def execute(self, context):
+        terrain = context.object
+        settings = context.scene.rblx_terrain
+        mesh = terrain.data
+        nx = int(terrain.get("rblxterrain_resolution", 0))
+        nz = int(terrain.get("rblxterrain_resolution_z", nx))
+        if nx < 5 or nz < 5 or len(mesh.vertices) != nx * nz:
+            self.report({"ERROR"}, "Select an unchunked generated terrain mesh with a valid rectangular sample grid.")
+            return {"CANCELLED"}
+        width = float(terrain.get("rblxterrain_width_studs", settings.width))
+        depth = float(terrain.get("rblxterrain_depth_studs", settings.depth))
+        elevations = [
+            [float(mesh.vertices[y * nx + x].co.z) for x in range(nx)]
+            for y in range(nz)
+        ]
+
+        def read_attribute(name):
+            attribute = mesh.attributes.get(name)
+            if (
+                attribute is None or attribute.domain != "POINT"
+                or attribute.data_type != "FLOAT" or len(attribute.data) != nx * nz
+            ):
+                return None
+            values = array("f", [0.0]) * (nx * nz)
+            attribute.data.foreach_get("value", values)
+            return [
+                [float(values[y * nx + x]) for x in range(nx)]
+                for y in range(nz)
+            ]
+
+        slope = read_attribute("RBLX_SlopeDegrees")
+        aspect = read_attribute("RBLX_AspectDegrees")
+        if slope is None or aspect is None:
+            morphology = compute_surface_morphology(
+                elevations, width / (nx - 1), depth / (nz - 1)
+            )
+            slope = morphology["slope_degrees"]
+            aspect = morphology["aspect_degrees"]
+        try:
+            features = build_scree_fan_features(
+                elevations, slope, aspect, width_studs=width, depth_studs=depth,
+                minimum_source_slope_degrees=settings.scree_fan_min_source_slope_degrees,
+                maximum_fans=settings.scree_fan_max_count,
+                fan_length_studs=settings.scree_fan_length_studs,
+                fan_width_studs=settings.scree_fan_width_studs,
+                deposit_depth_studs=settings.scree_fan_deposit_depth_studs,
+                coarse_grain_mm=settings.scree_fan_coarse_grain_mm,
+                fine_grain_mm=settings.scree_fan_fine_grain_mm,
+            )
+        except (ValueError, TypeError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+        collection_name = terrain.name + "_ScreeFans"
+        previous = bpy.data.collections.get(collection_name)
+        if previous is not None:
+            for old_object in list(previous.objects):
+                bpy.data.objects.remove(old_object, do_unlink=True)
+            bpy.data.collections.remove(previous, do_unlink=True)
+        collection = bpy.data.collections.new(collection_name)
+        parent = terrain.users_collection[0] if terrain.users_collection else context.scene.collection
+        parent.children.link(collection)
+
+        for feature in features:
+            fan_mesh = bpy.data.meshes.new("ScreeFan_%03d_Mesh" % feature["index"])
+            fan_mesh.from_pydata(feature["vertices"], [], feature["faces"])
+            fan_mesh.update()
+            for polygon in fan_mesh.polygons:
+                polygon.use_smooth = True
+            grain_size = [float(value) for value in feature["grain_size_mm"]]
+            deposit = [float(value) for value in feature["deposit_thickness_studs"]]
+            distance = [float(value) for value in feature["fan_distance_ratio"]]
+            grain_class = [
+                3 if value >= 64.0 else 2 if value >= 16.0
+                else 1 if value >= 2.0 else 0
+                for value in grain_size
+            ]
+            for name, values in (
+                ("RBLX_GrainSizeMm", grain_size),
+                ("RBLX_DepositThicknessStuds", deposit),
+                ("RBLX_FanDistanceRatio", distance),
+            ):
+                attribute = fan_mesh.attributes.new(name=name, type="FLOAT", domain="POINT")
+                attribute.data.foreach_set("value", values)
+            class_attribute = fan_mesh.attributes.new(
+                name="RBLX_GrainClass", type="INT", domain="POINT"
+            )
+            class_attribute.data.foreach_set("value", grain_class)
+            fan_object = bpy.data.objects.new(
+                "Scree Fan %03d" % feature["index"], fan_mesh
+            )
+            collection.objects.link(fan_object)
+            fan_object.matrix_world = terrain.matrix_world.copy()
+            fan_object["rblxterrain_generated_scree_fan"] = True
+            fan_object["rblxterrain_source_sample_x"] = int(feature["source_sample"][0])
+            fan_object["rblxterrain_source_sample_z"] = int(feature["source_sample"][1])
+            fan_object["rblxterrain_source_slope_degrees"] = float(feature["source_slope_degrees"])
+            fan_object["rblxterrain_downhill_aspect_degrees"] = float(feature["downhill_aspect_degrees"])
+            fan_object["rblxterrain_grain_sorting"] = feature["grain_sorting"]
+            fan_object["rblxterrain_coarse_grain_mm"] = float(settings.scree_fan_coarse_grain_mm)
+            fan_object["rblxterrain_fine_grain_mm"] = float(settings.scree_fan_fine_grain_mm)
+
+        terrain["rblxterrain_scree_fan_collection"] = collection.name
+        terrain["rblxterrain_scree_fan_count"] = len(features)
+        self.report(
+            {"INFO"},
+            "Created %d independently editable scree fan mesh(es) in %s"
+            % (len(features), collection.name),
+        )
+        return {"FINISHED"}
+
 
 def _capture_vertex_paint_grid(source, samples_x, samples_z):
     """Read a master terrain or its chunk meshes into a complete RGBA paint grid."""
@@ -953,7 +1457,16 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
                 hills_amplitude=float(layer.get("hills_amplitude", base_config.hills_amplitude)),
                 detail_amplitude=float(layer.get("detail_amplitude", base_config.detail_amplitude)),
             )
-        return generate_heightfield_steps(base_config)
+        def base_steps():
+            generated = yield from generate_heightfield_steps(base_config)
+            if settings.reference_image is not None and settings.reference_blend_strength > 0.0:
+                generated = _blend_imported_reference(generated, settings, base_config)
+                yield {
+                    "stage": "layer", "progress": 1.0,
+                    "message": "Blended reference elevation into the base landmass",
+                }
+            return generated
+        return base_steps()
 
     def continental_mountains(current, layer):
         candidate = clone_grid(current)
@@ -1007,13 +1520,26 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
         candidate = clone_grid(current)
         use_scene = bool(layer.get("use_scene_settings", True))
         iterations = settings.thermal_iterations if use_scene else int(layer.get("thermal_iterations", 2))
-        if iterations:
+        scree_iterations = cfg.scree_iterations if use_scene else 0
+        if iterations or scree_iterations:
             def thermal_steps():
-                yield from iter_thermal_erosion(
-                    candidate, iterations,
-                    settings.thermal_talus if use_scene else float(layer.get("talus", 0.035)),
-                    settings.thermal_strength if use_scene else float(layer.get("thermal_strength", 0.18)),
-                )
+                if iterations:
+                    yield from iter_thermal_erosion(
+                        candidate, iterations,
+                        settings.thermal_talus if use_scene else float(layer.get("talus", 0.035)),
+                        settings.thermal_strength if use_scene else float(layer.get("thermal_strength", 0.18)),
+                    )
+                if scree_iterations:
+                    candidate_result = yield from iter_scree_transport(
+                        candidate,
+                        float(cfg.width) / max(1, len(candidate[0]) - 1),
+                        float(cfg.depth) / max(1, len(candidate) - 1),
+                        talus_angle_degrees=cfg.scree_talus_angle_degrees,
+                        strength=cfg.scree_strength,
+                        iterations=scree_iterations,
+                        height_scale=cfg.height,
+                    )
+                    return candidate_result
                 return candidate
             return thermal_steps()
         return candidate
@@ -1365,26 +1891,25 @@ class RBLX_OT_generate(bpy.types.Operator):
         obj["rblxterrain_resolution_z"] = n
 
         elevations = [s.sea_level_y + float(value) * s.height for row in grid for value in row]
-        slopes = []
-        import math
         dx = max(1e-9, s.width / (n - 1))
         dy = max(1e-9, s.depth / (n - 1))
-        for y in range(n):
-            for x in range(n):
-                left = float(grid[y][max(0, x-1)]) * s.height
-                right = float(grid[y][min(n-1, x+1)]) * s.height
-                down = float(grid[max(0, y-1)][x]) * s.height
-                up = float(grid[min(n-1, y+1)][x]) * s.height
-                gx = (right-left) / (dx * (2 if 0 < x < n-1 else 1))
-                gy = (up-down) / (dy * (2 if 0 < y < n-1 else 1))
-                slopes.append(min(1.0, math.atan(math.sqrt(gx*gx+gy*gy)) / (math.pi*0.5)))
-            if (y + 1) % 16 == 0 or y == n - 1:
-                yield {
-                    "stage": "attributes",
-                    "progress": 0.02 + 0.18 * (y + 1) / float(n),
-                    "message": "Calculating terrain slopes (%d/%d rows)" % (y + 1, n),
-                }
-        slope_grid = [slopes[row * n:(row + 1) * n] for row in range(n)]
+        morphology = compute_surface_morphology(grid, dx, dy, height_scale=s.height)
+        slope_degrees_grid = morphology["slope_degrees"]
+        aspect_degrees_grid = morphology["aspect_degrees"]
+        curvature_index_grid = morphology["curvature_index"]
+        try:
+            import numpy as np
+            slope_grid = np.asarray(slope_degrees_grid, dtype=np.float32) / 90.0
+        except ImportError:
+            slope_grid = [
+                [float(value) / 90.0 for value in row]
+                for row in slope_degrees_grid
+            ]
+        slopes = _flat_numeric(slope_grid)
+        yield {
+            "stage": "attributes", "progress": 0.20,
+            "message": "Calculated slope, aspect and surface curvature",
+        }
         palette = _palette_for_settings(s)
         manual_ids = _resample_biome_grid_nearest(previous_biome_override_grid, n, n)
         manual_strengths = _resample_biome_grid_nearest(previous_biome_override_strength_grid, n, n)
@@ -1469,9 +1994,171 @@ class RBLX_OT_generate(bpy.types.Operator):
             biome_override_strength_grid=combined_strengths,
             temperature_bias_grid=biome_region_fields["temperature_bias"],
             moisture_bias_grid=biome_region_fields["moisture_bias"],
+            slope_degrees_grid=slope_degrees_grid,
+            aspect_degrees_grid=aspect_degrees_grid,
+            curvature_index_grid=curvature_index_grid,
         )
-        automatic_paint = paint_colors_from_material_grid(biome_fields["materials"], palette)
         yield {"stage": "attributes", "progress": 0.58, "message": "Calculated biome and material fields"}
+
+        snow_cover_suitability_grid = biome_fields["snow_cover"]
+        glacier_ice_suitability_grid = biome_fields["glacier_ice"]
+        snow_depth_grid = [[0.0 for _ in range(n)] for _ in range(n)]
+        snow_water_equivalent_grid = [[0.0 for _ in range(n)] for _ in range(n)]
+        glacier_ice_thickness_grid = [[0.0 for _ in range(n)] for _ in range(n)]
+        cryosphere_stats = None
+        if cfg.cryosphere_enabled:
+            yield {"stage": "attributes", "progress": 0.60, "message": "Running seasonal snowpack and glacier mass-balance simulation"}
+            cryosphere_stats = simulate_snow_glacier(
+                [
+                    [float(value) * s.height for value in row]
+                    for row in grid
+                ],
+                biome_fields["temperature"],
+                biome_fields["moisture"],
+                dx,
+                dy,
+                years=cfg.cryosphere_years,
+                annual_precipitation_m=cfg.cryosphere_annual_precipitation_m,
+                temperature_min_c=cfg.cryosphere_temperature_min_c,
+                temperature_max_c=cfg.cryosphere_temperature_max_c,
+                seasonal_temperature_amplitude_c=cfg.cryosphere_seasonal_amplitude_c,
+                degree_day_factor_mm_c_day=cfg.cryosphere_degree_day_factor_mm_c_day,
+                firn_storage_mwe=cfg.cryosphere_firn_storage_mwe,
+                ice_flow_scale=cfg.cryosphere_ice_flow_scale,
+                active_mask=[
+                    [
+                        0.0 if int(value) == BIOME_IDS["COASTAL"] else 1.0
+                        for value in row
+                    ]
+                    for row in biome_fields["biome_ids"]
+                ],
+            )
+            snow_depth_grid = cryosphere_stats["snow_depth_m"]
+            snow_water_equivalent_grid = cryosphere_stats["snow_water_equivalent_m"]
+            glacier_ice_thickness_grid = cryosphere_stats["glacier_ice_thickness_m"]
+            try:
+                import numpy as np
+                snow_depth_values = np.asarray(snow_depth_grid, dtype=np.float64)
+                ice_thickness_values = np.asarray(glacier_ice_thickness_grid, dtype=np.float64)
+                biome_fields["snow_cover"] = np.clip(
+                    snow_depth_values / 0.25, 0.0, 1.0
+                ).astype(np.float32)
+                biome_fields["glacier_ice"] = np.clip(
+                    ice_thickness_values / 5.0, 0.0, 1.0
+                ).astype(np.float32)
+                material_grid = np.asarray(biome_fields["materials"], dtype=object).copy()
+                biome_ids = np.asarray(biome_fields["biome_ids"])
+                visible_snow = (
+                    ((snow_depth_values >= 0.04) | (ice_thickness_values >= 0.05))
+                    & (biome_ids != BIOME_IDS["COASTAL"])
+                    & (biome_ids != BIOME_IDS["VOLCANIC"])
+                    & (material_grid != "Water")
+                )
+                if "Snow" in {item["name"] for item in palette.get("materials", [])}:
+                    material_grid[visible_snow] = "Snow"
+                biome_fields["materials"] = material_grid
+                snow_offset_studs = (
+                    (snow_depth_values + ice_thickness_values).reshape(-1) / 0.28
+                )
+                coordinates = array("f", [0.0]) * (len(mesh.vertices) * 3)
+                mesh.vertices.foreach_get("co", coordinates)
+                coordinate_array = np.frombuffer(
+                    coordinates, dtype=np.float32
+                ).reshape((-1, 3))
+                coordinate_array[:, 2] += snow_offset_studs.astype(np.float32)
+                mesh.vertices.foreach_set("co", coordinates)
+                elevations = (
+                    np.asarray(elevations, dtype=np.float64) + snow_offset_studs
+                ).astype(np.float32).tolist()
+                base_elevations = (
+                    np.asarray(base_elevations, dtype=np.float64) + snow_offset_studs
+                ).astype(np.float32).tolist()
+                final_surface = [
+                    [
+                        float(grid[y][x])
+                        + (float(snow_depth_values[y, x]) + float(ice_thickness_values[y, x]))
+                        / (0.28 * s.height)
+                        for x in range(n)
+                    ]
+                    for y in range(n)
+                ]
+            except ImportError:
+                snow_offset_studs = [
+                    (float(snow_depth_grid[y][x]) + float(glacier_ice_thickness_grid[y][x])) / 0.28
+                    for y in range(n) for x in range(n)
+                ]
+                for index, offset in enumerate(snow_offset_studs):
+                    mesh.vertices[index].co.z += offset
+                    elevations[index] += offset
+                    base_elevations[index] += offset
+                snow_cover_grid = []
+                glacier_ice_grid = []
+                final_surface = []
+                material_grid = biome_fields["materials"]
+                snow_material_available = "Snow" in {
+                    item["name"] for item in palette.get("materials", [])
+                }
+                for y in range(n):
+                    snow_cover_row = []
+                    glacier_ice_row = []
+                    surface_row = []
+                    for x in range(n):
+                        snow_depth = float(snow_depth_grid[y][x])
+                        ice_depth = float(glacier_ice_thickness_grid[y][x])
+                        snow_cover_row.append(max(0.0, min(1.0, snow_depth / 0.25)))
+                        glacier_ice_row.append(max(0.0, min(1.0, ice_depth / 5.0)))
+                        surface_row.append(
+                            float(grid[y][x]) + (snow_depth + ice_depth) / (0.28 * s.height)
+                        )
+                        if (
+                            snow_material_available
+                            and (snow_depth >= 0.04 or ice_depth >= 0.05)
+                            and biome_fields["biome_ids"][y][x] not in (
+                                BIOME_IDS["COASTAL"], BIOME_IDS["VOLCANIC"]
+                            )
+                            and material_grid[y][x] != "Water"
+                        ):
+                            material_grid[y][x] = "Snow"
+                    snow_cover_grid.append(snow_cover_row)
+                    glacier_ice_grid.append(glacier_ice_row)
+                biome_fields["snow_cover"] = snow_cover_grid
+                biome_fields["glacier_ice"] = glacier_ice_grid
+            mesh.update()
+            morphology = compute_surface_morphology(
+                final_surface, dx, dy, height_scale=s.height
+            )
+            slope_degrees_grid = morphology["slope_degrees"]
+            aspect_degrees_grid = morphology["aspect_degrees"]
+            curvature_index_grid = morphology["curvature_index"]
+            try:
+                import numpy as np
+                slope_grid = np.asarray(
+                    slope_degrees_grid, dtype=np.float32
+                ) / 90.0
+            except ImportError:
+                slope_grid = [
+                    [float(value) / 90.0 for value in row]
+                    for row in slope_degrees_grid
+                ]
+            slopes = _flat_numeric(slope_grid)
+            obj["rblxterrain_cryosphere_enabled"] = True
+            obj["rblxterrain_cryosphere_years"] = int(cfg.cryosphere_years)
+            obj["rblxterrain_cryosphere_snowfall_m3"] = float(
+                cryosphere_stats["snowfall_water_equivalent_m3"]
+            )
+            obj["rblxterrain_cryosphere_meltwater_m3"] = float(
+                cryosphere_stats["meltwater_m3"]
+            )
+            obj["rblxterrain_cryosphere_stored_water_m3"] = float(
+                cryosphere_stats["stored_water_equivalent_m3"]
+            )
+            obj["rblxterrain_cryosphere_mass_balance_error_m3"] = float(
+                cryosphere_stats["mass_balance_error_m3"]
+            )
+        else:
+            obj["rblxterrain_cryosphere_enabled"] = False
+        automatic_paint = paint_colors_from_material_grid(biome_fields["materials"], palette)
+
         if previous_paint_grid is not None:
             paint_colors = resample_color_grid(previous_paint_grid, n, n)
         else:
@@ -1480,6 +2167,16 @@ class RBLX_OT_generate(bpy.types.Operator):
         create_point_float_attribute(mesh, "RBLX_BaseElevation", base_elevations)
         create_point_float_attribute(mesh, "RBLX_WorldBaseElevation", world_base_elevations)
         create_point_float_attribute(mesh, "RBLX_Slope", slopes)
+        create_point_float_attribute(mesh, "RBLX_SlopeDegrees", _flat_numeric(slope_degrees_grid))
+        create_point_float_attribute(mesh, "RBLX_AspectDegrees", _flat_numeric(aspect_degrees_grid))
+        create_point_float_attribute(mesh, "RBLX_CurvatureIndex", _flat_numeric(curvature_index_grid))
+        create_point_float_attribute(mesh, "RBLX_SnowCover", _flat_numeric(biome_fields["snow_cover"]))
+        create_point_float_attribute(mesh, "RBLX_GlacierIce", _flat_numeric(biome_fields["glacier_ice"]))
+        create_point_float_attribute(mesh, "RBLX_SnowCoverSuitability", _flat_numeric(snow_cover_suitability_grid))
+        create_point_float_attribute(mesh, "RBLX_GlacierIceSuitability", _flat_numeric(glacier_ice_suitability_grid))
+        create_point_float_attribute(mesh, "RBLX_SnowDepthMeters", _flat_numeric(snow_depth_grid))
+        create_point_float_attribute(mesh, "RBLX_SnowWaterEquivalentMeters", _flat_numeric(snow_water_equivalent_grid))
+        create_point_float_attribute(mesh, "RBLX_GlacierThicknessMeters", _flat_numeric(glacier_ice_thickness_grid))
         create_point_float_attribute(mesh, "RBLX_BiomeId", _flat_numeric(biome_fields["biome_ids"]))
         create_point_float_attribute(mesh, "RBLX_Temperature", _flat_numeric(biome_fields["temperature"]))
         create_point_float_attribute(mesh, "RBLX_Moisture", _flat_numeric(biome_fields["moisture"]))
@@ -2894,4 +3591,4 @@ class RBLX_OT_preflight(bpy.types.Operator):
 from .preview_ops import CLASSES as PREVIEW_CLASSES
 from .shaping_ops import CLASSES as SHAPING_CLASSES
 
-CLASSES = (RBLX_PG_ExportTile, RBLXTerrainSettings, RBLX_OT_generate, RBLX_OT_estimate_generation, RBLX_OT_export_heightmap, RBLX_OT_preview_roblox_export, RBLX_OT_set_export_tile_selection, RBLX_OT_validate_export_package, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight, RBLX_OT_add_manual_cave_graph, RBLX_OT_add_manual_cave_chamber, RBLX_OT_paint_biome_transition) + PREVIEW_CLASSES + SHAPING_CLASSES
+CLASSES = (RBLX_PG_ExportTile, RBLXTerrainSettings, RBLX_OT_import_reference_dem, RBLX_OT_generate_scree_fans, RBLX_OT_generate, RBLX_OT_estimate_generation, RBLX_OT_export_heightmap, RBLX_OT_preview_roblox_export, RBLX_OT_set_export_tile_selection, RBLX_OT_validate_export_package, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight, RBLX_OT_add_manual_cave_graph, RBLX_OT_add_manual_cave_chamber, RBLX_OT_paint_biome_transition) + PREVIEW_CLASSES + SHAPING_CLASSES

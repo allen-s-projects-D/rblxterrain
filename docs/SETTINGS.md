@@ -275,3 +275,42 @@ Noise lattice hashes and drainage analysis fields use bounded process-local cach
 Region export policies are resolved at tile/object granularity. If multiple regions overlap, the highest priority wins; ties are resolved by region name. Polygon bounding boxes are used conservatively for tile/object overlap. Export-only settings do not affect the generated terrain field signature.
 
 The export estimate reports uncompressed payload and peak active-tile working-memory estimates; PNG compression and water mesh geometry remain variable. The final report includes actual water binary payload sizes after those meshes have been written.
+
+## Geological surface analysis, cryosphere and reference elevation
+
+| Setting | Meaning |
+|---|---|
+| Enable Talus & Scree | Optional conservative downslope material redistribution after thermal relaxation in the Thermal Erosion layer. Disabled by default to preserve existing regional and manually authored generation results. |
+| Scree Passes | Number of deterministic redistribution passes. Zero disables the operation. |
+| Talus Angle (degrees) | Physical angle of repose used to identify slopes that can shed material. |
+| Scree Transport Strength | Fractional transport strength per pass; the algorithm conserves heightfield material volume within the world boundary and leaves the outer sample ring unchanged for tile continuity. |
+| Simulate Snowpack & Glacier Ice | Enables the monthly seasonal mass-balance simulation and adds the final snow/ice thickness to the generated terrain surface. |
+| Simulation Years | Number of annual climate cycles to evaluate (1–100). |
+| Annual Precipitation | Baseline annual precipitation in metres, scaled by the moisture field and partitioned into rain/snow by monthly temperature. |
+| Climate Minimum / Maximum | Map normalized biome temperature to a local climate temperature range in °C. |
+| Seasonal Temperature Swing | Sinusoidal winter/summer temperature amplitude in °C. |
+| Snow Melt Factor | Positive-degree-day snow/ice melt coefficient in mm per °C per day. |
+| Firn Compaction Threshold | Snow-water-equivalent depth above which persistent snow compacts into glacier ice. |
+| Glacier Flow Scale | Multiplier for the conservative shallow-ice flux that moves ice down the bed/ice surface gradient. Zero disables flow while retaining accumulation and melt. |
+| Fan Source Slope | Minimum local slope in degrees for a scree-fan apex candidate. |
+| Maximum Debris Fans | Upper bound on the number of separate fan objects generated. |
+| Fan Length / Width | Plan-view dimensions in world studs for each debris fan. Candidates too near the tile edge to fit a complete fan are skipped. |
+| Maximum Deposit Depth | Deposit thickness at the fan apex, fading toward the toe and lateral edges. |
+| Apex Grain Size / Toe Grain Size | Grain-size range in millimetres. A logarithmic transition sorts coarse clasts near the source and fine sediment toward the toe. |
+| Reference Elevation | Packed Blender image containing a normalized DEM and its NoData mask. Created with **Import Reference DEM**. |
+| Reference Blend | Mix weight from procedural base landmass to imported elevation, multiplied by each sample's reference coverage. |
+| Reference Relief Scale | Scales the source DEM's converted elevation range around its physical midpoint before it is blended. |
+| Reference Elevation Offset | Raises or lowers the reference field in world studs relative to Sea Level Y. |
+| Horizontal Units to Studs | Unit conversion used to position the DEM's source footprint in world coordinates. The default is metres to Roblox studs (approximately 1 / 0.28). |
+| Vertical Units to Studs | Converts source elevations to studs; the converted absolute altitude range is preserved relative to Sea Level Y. |
+| Other HGT Cell Spacing | Fallback sample spacing for HGT dimensions other than the standard 1201- or 3601-sample tiles. |
+| World Center X / Z | Center of the imported DEM footprint in the Blender world coordinate plane. |
+
+The importer supports signed 16-bit SRTM `.hgt`, ESRI ASCII Grid `.asc`, GeoTIFF and Cloud Optimized GeoTIFF. HGT and ASC keep their lightweight built-in readers for single-file imports; GeoTIFF/COG and multi-file geospatial reprojection use the optional `rasterio` (GDAL) dependency. Install it into Blender's Python with `python -m pip install -r requirements-geospatial.txt`, using Blender's bundled Python interpreter. The file browser accepts multiple selections; the importer reprojects all sources into one projected target CRS and mosaics them with a deterministic **first input wins** overlap rule. Leave Target CRS empty to reuse a common projected source CRS or automatically choose local UTM/polar stereographic when appropriate. Sources without embedded CRS must be assigned a correct Source CRS explicitly. The image retains the projected CRS, source list, bounds, checksums, unit scales and per-axis sample spacing. NoData samples remain masked. For geospatial/reprojected import, sources without embedded CRS (including unreferenced ASCII grids) must be assigned a correct Source CRS. A single legacy HGT/ASC import can still be placed manually without CRS metadata. COG files can be read from a local file or GDAL virtual URL such as `/vsicurl/`. Vertical elevation units are converted, but vertical datum transformations and raster band scale/offset metadata are not applied; those sources should be normalized before import.
+
+The DEM is placed at the selected Blender world center; projected easting/northing coordinates are used for accurate reprojection and mosaicking, then the final footprint is represented locally to avoid large Blender object coordinates. Its projected bounds and physical elevation min/max are retained in the generation signature. Reference Relief Scale compresses or expands the DEM elevation range around its midpoint; Reference Elevation Offset shifts the full source vertically. The source is blended into Base Landmass before later mountain, erosion and region layers. Reference images remain packed in the .blend project. A mosaic is capped at 128 source files and downsampled to at most 2048 samples along its longest side by default.
+
+Generated meshes retain morphology attributes including slope, aspect and curvature. When **Simulate Snowpack & Glacier Ice** is enabled, the generation stage runs monthly snowfall partitioning, positive-degree-day melt, firn compaction, and conservative shallow-ice flow over the configured number of years. The simulated snow depth and glacier ice thickness are converted to studs and added to the actual terrain surface. Mesh attributes include `RBLX_SnowDepthMeters`, `RBLX_SnowWaterEquivalentMeters`, `RBLX_GlacierThicknessMeters`, plus normalized cover fields and the previous suitability estimates. The mass-balance totals are stored on the terrain object for validation. This is a deterministic degree-day and shallow-ice approximation; it is not a calibrated climate model or full three-dimensional Stokes solver.
+
+The **Generate Editable Scree Fans** operation identifies steep source areas and creates a separate mesh object per fan. Each fan has an editable surface and point attributes `RBLX_GrainSizeMm`, `RBLX_GrainClass`, `RBLX_DepositThicknessStuds` and `RBLX_FanDistanceRatio`. Grain size decreases along the fan from coarse boulders at the apex to fine sediment at the toe. The geometry is an authoring approximation, not a granular discrete-element simulation.
+

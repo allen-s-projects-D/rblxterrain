@@ -464,7 +464,8 @@ def combine_biome_overrides(region_fields, manual_ids=None, manual_strengths=Non
     """Combine region biome masks with artist-painted overrides; manual wins ties."""
     region_ids = region_fields["biome_ids"]
     region_strengths = region_fields["biome_strengths"]
-    rows, columns = len(region_ids), len(region_ids[0]) if region_ids else 0
+    rows = len(region_ids)
+    columns = len(region_ids[0]) if rows else 0
     try:
         import numpy as np
         ids = np.asarray(region_ids, dtype=np.int16).copy()

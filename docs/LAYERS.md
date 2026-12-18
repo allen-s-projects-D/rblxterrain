@@ -91,3 +91,21 @@ blender --background --factory-startup --python tests/blender_smoke.py
 ~~~
 
 The Blender smoke test exercises enable/disable, duplicate, reorder, remove, save/restore, sculpt preservation and lake water visibility. Studio companion compilation/package checks are unchanged; actual rendering and terrain import still require the existing manual Studio acceptance tests.
+
+## Geological surface refinement and reference elevation
+
+The **Thermal Erosion** layer can apply the global talus/scree stage after its existing thermal relaxation pass. **Enable Talus & Scree** controls the stage; **Scree Passes**, **Talus Angle** and **Scree Transport Strength** control the number and amount of downslope redistribution. The angle is evaluated using actual world-space sample spacing and vertical range, not normalized image-space slope. The stage operates on a temporary candidate field before the generation transaction commits. Its outer sample ring is intentionally fixed to preserve matching tile edges; redistribution occurs in the interior.
+
+Reference terrain is introduced at the **Base Landmass** stage. Use **Reference Elevation → Import Reference DEM** to read an SRTM `.hgt` or ESRI ASCII Grid `.asc` file. Place its center in world X/Z coordinates, set horizontal/vertical source-unit conversion, then choose the reference blend, relief scale and elevation offset. The DEM's source bounds are retained, so the same reference can be sampled consistently when regenerating adjacent world tiles that share the same world-coordinate envelope. The imported image is packed into the .blend project.
+
+The reference is blended before the remaining procedural layers. Mountain, regional, hydraulic, river and thermal layers can therefore reshape the imported geography. A blend strength of zero disables the reference without deleting its image or placement metadata. Source checksum, world placement and blend parameters participate in the field signature.
+
+Compatible regeneration continues to preserve the separate manual sculpt delta, vertex material paint and biome overrides. Reference elevation is a procedural base input, not a destructive sculpt operation.
+
+
+
+## Generated cryosphere and debris features
+
+Seasonal snowpack and glacier simulation runs after the biome climate fields are available and before the generation transaction commits. It is a generation-stage physical process, not an independently reordered layer: monthly temperature/precipitation partitions snowfall, positive-degree-day melt removes snow and ice, persistent firn compacts into glacier ice, and conservative shallow-ice flux redistributes ice. Resulting snow and ice thickness are added to the generated mesh, with depth, water-equivalent and glacier-thickness point attributes retained. The simulation settings are part of the generation configuration signature.
+
+Scree fans are separate generated mesh objects created by **Generate Editable Scree Fans**. They are deliberately kept outside the destructive terrain-layer pipeline so each fan can be sculpted, moved, duplicated, material-assigned or deleted independently. Re-running the operator replaces the generated fan collection; move or duplicate authored variants out of that collection first.

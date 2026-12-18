@@ -3,6 +3,7 @@
 import math
 
 from .noise import fbm
+from .geology import build_snow_ice_fields
 
 BIOME_IDS = {
     "GRASSLAND": 1,
@@ -142,6 +143,9 @@ def build_biome_fields(
     biome_override_strength_grid=None,
     temperature_bias_grid=None,
     moisture_bias_grid=None,
+    slope_degrees_grid=None,
+    aspect_degrees_grid=None,
+    curvature_index_grid=None,
 ):
     """Return temperature, moisture, biome IDs/names and surface material keys.
 
@@ -174,9 +178,16 @@ def build_biome_fields(
                     numeric = float(value)
                     if not math.isfinite(numeric) or not 0.0 <= numeric <= 1.0:
                         raise ValueError("Biome override strengths must be between zero and one")
+    morphology_available = any(
+        field is not None
+        for field in (slope_degrees_grid, aspect_degrees_grid, curvature_index_grid)
+    )
     for label, field in (
         ("Temperature bias", temperature_bias_grid),
         ("Moisture bias", moisture_bias_grid),
+        ("Slope degrees", slope_degrees_grid),
+        ("Aspect degrees", aspect_degrees_grid),
+        ("Curvature index", curvature_index_grid),
     ):
         if field is not None:
             if len(field) != rows or any(len(row) != columns for row in field):
@@ -227,6 +238,28 @@ def build_biome_fields(
             + temperature_noise * 0.13 + temperature_offset,
             0.0, 1.0,
         )
+        slope_degrees = (
+            np.maximum(0.0, np.asarray(slope_degrees_grid, dtype=np.float64))
+            if slope_degrees_grid is not None else np.clip(slopes, 0.0, 1.0) * 90.0
+        )
+        aspect_degrees = (
+            np.asarray(aspect_degrees_grid, dtype=np.float64)
+            if aspect_degrees_grid is not None else np.zeros((rows, columns), dtype=np.float64)
+        )
+        curvature_index = (
+            np.asarray(curvature_index_grid, dtype=np.float64)
+            if curvature_index_grid is not None else np.zeros((rows, columns), dtype=np.float64)
+        )
+        for label, field in (
+            ("Slope degrees", slope_degrees),
+            ("Aspect degrees", aspect_degrees),
+            ("Curvature index", curvature_index),
+        ):
+            if field.shape != (rows, columns) or not np.isfinite(field).all():
+                raise ValueError("%s field must be finite and match the terrain dimensions" % label)
+        if morphology_available:
+            northness = np.cos(np.radians(aspect_degrees))
+            temperature = np.clip(temperature - northness * 0.035, 0.0, 1.0)
         if temperature_bias_grid is not None:
             temperature = np.clip(
                 temperature + np.asarray(temperature_bias_grid, dtype=np.float64),
@@ -238,6 +271,12 @@ def build_biome_fields(
             - np.clip(slopes, 0.0, 1.0) * 0.12 + moisture_offset,
             0.0, 1.0,
         )
+        if morphology_available:
+            moisture = np.clip(
+                moisture + np.maximum(curvature_index, 0.0) * 0.09
+                - np.maximum(-curvature_index, 0.0) * 0.04,
+                0.0, 1.0,
+            )
         if moisture_bias_grid is not None:
             moisture = np.clip(
                 moisture + np.asarray(moisture_bias_grid, dtype=np.float64),
@@ -303,16 +342,53 @@ def build_biome_fields(
         materials[ids == BIOME_IDS["TUNDRA"]] = "Ground" if "Ground" in available else fallback
         materials[ids == BIOME_IDS["ALPINE"]] = "Snow" if "Snow" in available else fallback
         materials[ids == BIOME_IDS["VOLCANIC"]] = "Basalt" if "Basalt" in available else fallback
+        snow_fields = build_snow_ice_fields(
+            temperature, moisture, slope_degrees,
+            aspect_degrees if morphology_available else None,
+            curvature_index if morphology_available else None,
+        )
+        snow_cover = snow_fields["snow_cover"]
+        glacier_ice = snow_fields["glacier_ice"]
         snow_mask = (temperature < 0.18) & (heights > 0.48) & (ids != BIOME_IDS["VOLCANIC"])
         cold_tundra_mask = (ids == BIOME_IDS["TUNDRA"]) & ((heights >= 0.56) | (temperature < 0.16))
         if "Snow" in available:
             materials[snow_mask | cold_tundra_mask | (ids == BIOME_IDS["ALPINE"])] = "Snow"
         rock_mask = (slopes >= float(rules.get("rock_slope_above", 0.56))) & (ids != BIOME_IDS["COASTAL"]) & (ids != BIOME_IDS["VOLCANIC"])
         materials[rock_mask] = "Rock" if "Rock" in available else fallback
+        if morphology_available:
+            convex_rock_mask = (
+                (curvature_index <= -float(rules.get("convex_rock_above", 0.38)))
+                & (slope_degrees >= float(rules.get("convex_rock_min_slope_degrees", 18.0)))
+                & (ids != BIOME_IDS["COASTAL"])
+                & (ids != BIOME_IDS["VOLCANIC"])
+                & (materials != "Water")
+            )
+            materials[convex_rock_mask] = "Rock" if "Rock" in available else fallback
+            hollow_mud_mask = (
+                (curvature_index >= float(rules.get("hollow_mud_above", 0.34)))
+                & (moisture >= float(rules.get("hollow_mud_moisture", 0.68)))
+                & (slope_degrees <= float(rules.get("hollow_mud_max_slope_degrees", 25.0)))
+                & (ids != BIOME_IDS["COASTAL"])
+                & (ids != BIOME_IDS["VOLCANIC"])
+                & (ids != BIOME_IDS["ALPINE"])
+                & (materials != "Water")
+            )
+            materials[hollow_mud_mask] = "Mud" if "Mud" in available else materials[hollow_mud_mask]
+        if morphology_available and "Snow" in available:
+            snow_threshold = float(rules.get("snow_cover_material_threshold", 0.58))
+            snow_material = (
+                (snow_cover >= snow_threshold)
+                & ((slope_degrees <= 58.0) | (glacier_ice >= 0.70))
+                & (ids != BIOME_IDS["VOLCANIC"])
+                & (ids != BIOME_IDS["COASTAL"])
+            )
+            materials[snow_material] = "Snow"
         materials[heights <= float(rules.get("water_below", water_threshold))] = "Water" if "Water" in available else fallback
         return {
             "temperature": temperature.astype(np.float32),
             "moisture": moisture.astype(np.float32),
+            "snow_cover": snow_cover.astype(np.float32, copy=False),
+            "glacier_ice": glacier_ice.astype(np.float32, copy=False),
             "biome_ids": ids,
             "materials": materials,
             "biome_names": BIOME_NAMES.copy(),
@@ -322,8 +398,12 @@ def build_biome_fields(
         moistures = []
         biome_ids = []
         material_grid = []
+        slope_degrees_values = []
+        aspect_degrees_values = []
+        curvature_values = []
         for y in range(rows):
             temperature_row, moisture_row, id_row, material_row = [], [], [], []
+            slope_degrees_row, aspect_degrees_row, curvature_row = [], [], []
             z_offset = 0.5 if pixel_centers else 0.0
             z_divisor = rows if pixel_centers else rows - 1
             world_z = float(origin_z) - depth_studs * 0.5 + (y + z_offset) * depth_studs / z_divisor
@@ -339,6 +419,26 @@ def build_biome_fields(
                 slope = float(slope_grid[y][x])
                 temperature = _clamp(base_temperature - abs(z) * 0.16 - max(elevation, 0.0) * 0.40 + temp_noise * 0.13 + temperature_offset)
                 moisture = _clamp(base_moisture + wet_noise * 0.24 + _clamp(0.55 - max(elevation, 0.0) * 0.32, 0.0, 0.55) - _clamp(slope) * 0.12 + moisture_offset)
+                slope_degrees = (
+                    max(0.0, float(slope_degrees_grid[y][x]))
+                    if slope_degrees_grid is not None else _clamp(slope) * 90.0
+                )
+                aspect_degrees = (
+                    float(aspect_degrees_grid[y][x])
+                    if aspect_degrees_grid is not None else 0.0
+                )
+                curvature_index = (
+                    float(curvature_index_grid[y][x])
+                    if curvature_index_grid is not None else 0.0
+                )
+                if morphology_available:
+                    temperature = _clamp(
+                        temperature - math.cos(math.radians(aspect_degrees)) * 0.035
+                    )
+                    moisture = _clamp(
+                        moisture + max(curvature_index, 0.0) * 0.09
+                        - max(-curvature_index, 0.0) * 0.04
+                    )
                 if temperature_bias_grid is not None:
                     temperature = _clamp(temperature + float(temperature_bias_grid[y][x]))
                 if moisture_bias_grid is not None:
@@ -390,13 +490,66 @@ def build_biome_fields(
                 moisture_row.append(moisture)
                 id_row.append(biome_id)
                 material_row.append(material)
+                slope_degrees_row.append(slope_degrees)
+                aspect_degrees_row.append(aspect_degrees)
+                curvature_row.append(curvature_index)
             temperatures.append(temperature_row)
             moistures.append(moisture_row)
             biome_ids.append(id_row)
             material_grid.append(material_row)
+            slope_degrees_values.append(slope_degrees_row)
+            aspect_degrees_values.append(aspect_degrees_row)
+            curvature_values.append(curvature_row)
+        snow_fields = build_snow_ice_fields(
+            temperatures, moistures, slope_degrees_values,
+            aspect_degrees_values if morphology_available else None,
+            curvature_values if morphology_available else None,
+        )
+        snow_cover = snow_fields["snow_cover"]
+        glacier_ice = snow_fields["glacier_ice"]
+        if morphology_available:
+            convex_threshold = float(rules.get("convex_rock_above", 0.38))
+            convex_min_slope = float(rules.get("convex_rock_min_slope_degrees", 18.0))
+            hollow_threshold = float(rules.get("hollow_mud_above", 0.34))
+            hollow_moisture = float(rules.get("hollow_mud_moisture", 0.68))
+            hollow_max_slope = float(rules.get("hollow_mud_max_slope_degrees", 25.0))
+            for y in range(rows):
+                for x in range(columns):
+                    if biome_ids[y][x] in (
+                        BIOME_IDS["VOLCANIC"], BIOME_IDS["COASTAL"]
+                    ) or material_grid[y][x] == "Water":
+                        continue
+                    curvature = curvature_values[y][x]
+                    slope_degrees = slope_degrees_values[y][x]
+                    if (
+                        curvature <= -convex_threshold
+                        and slope_degrees >= convex_min_slope
+                    ):
+                        material_grid[y][x] = "Rock" if "Rock" in available else material_grid[y][x]
+                    elif (
+                        curvature >= hollow_threshold
+                        and moistures[y][x] >= hollow_moisture
+                        and slope_degrees <= hollow_max_slope
+                        and biome_ids[y][x] != BIOME_IDS["ALPINE"]
+                    ):
+                        material_grid[y][x] = "Mud" if "Mud" in available else material_grid[y][x]
+        if morphology_available and "Snow" in available:
+            snow_threshold = float(rules.get("snow_cover_material_threshold", 0.58))
+            for y in range(rows):
+                for x in range(columns):
+                    if (
+                        float(snow_cover[y][x]) >= snow_threshold
+                        and (slope_degrees_values[y][x] <= 58.0 or float(glacier_ice[y][x]) >= 0.70)
+                        and biome_ids[y][x] not in (BIOME_IDS["VOLCANIC"], BIOME_IDS["COASTAL"])
+                        and float(height_grid[y][x]) > float(rules.get("water_below", water_threshold))
+                        and material_grid[y][x] != "Water"
+                    ):
+                        material_grid[y][x] = "Snow"
         return {
             "temperature": temperatures,
             "moisture": moistures,
+            "snow_cover": snow_cover,
+            "glacier_ice": glacier_ice,
             "biome_ids": biome_ids,
             "materials": material_grid,
             "biome_names": BIOME_NAMES.copy(),

@@ -41,6 +41,37 @@ try:
     )
     assert registered_asset_library
 
+    # Exercise the NumPy DEM path with NaN-marked NoData samples. Blender
+    # bundles NumPy, while the pure suite also verifies the scalar fallback.
+    import numpy as np
+    from rblx_terrain_studio.rblxterrain.reference import (
+        downsample_reference_grid,
+        sample_reference_to_target,
+    )
+    nodata_values = np.asarray([
+        [0.0, 0.25, 0.5, 0.75],
+        [0.1, float("nan"), 0.6, 0.8],
+        [0.2, 0.4, 0.7, 0.9],
+        [0.3, 0.5, 0.8, 1.0],
+    ], dtype=np.float64)
+    nodata_mask = np.ones((4, 4), dtype=np.float64)
+    nodata_mask[1, 1] = 0.0
+    reduced_dem, reduced_mask = downsample_reference_grid(
+        nodata_values, nodata_mask, max_dimension=3
+    )
+    assert np.isfinite(reduced_dem).all()
+    assert np.isfinite(reduced_mask).all()
+    sampled_dem, sample_coverage = sample_reference_to_target(
+        nodata_values, nodata_mask,
+        source_origin_x=0.0, source_origin_z=0.0,
+        source_width_studs=30.0, source_depth_studs=30.0,
+        target_rows=4, target_columns=4,
+        target_origin_x=0.0, target_origin_z=0.0,
+        target_width_studs=30.0, target_depth_studs=30.0,
+    )
+    assert np.isfinite(sampled_dem).all()
+    assert float(sample_coverage[1, 1]) == 0.0
+
     # A .blend asset-browser proxy retains its JSON preset identity when appended.
     alpine_asset_file = Path(asset_library_path) / "rblx_preset_builtin_biome_alpine.blend"
     assert alpine_asset_file.is_file()
@@ -220,6 +251,8 @@ try:
     settings.pad_falloff_studs = 8.0
     settings.curve_kind = "ROAD"
     settings.curve_width_studs = 12.0
+    settings.cryosphere_enabled = True
+    settings.cryosphere_years = 8
     result = bpy.ops.rblx_terrain.generate()
     assert "FINISHED" in result, result
     obj = bpy.context.view_layer.objects.active
@@ -229,6 +262,14 @@ try:
     assert obj.data.attributes.get("RBLX_Elevation") is not None
     assert obj.data.attributes.get("RBLX_BaseElevation") is not None
     assert obj.data.attributes.get("RBLX_Slope") is not None
+    for attribute_name in (
+        "RBLX_SlopeDegrees", "RBLX_AspectDegrees", "RBLX_CurvatureIndex",
+        "RBLX_SnowCover", "RBLX_GlacierIce",
+    ):
+        attribute = obj.data.attributes.get(attribute_name)
+        assert attribute is not None and attribute.data_type == "FLOAT"
+        assert len(attribute.data) == len(obj.data.vertices)
+        assert all(math.isfinite(item.value) for item in attribute.data)
     for attribute_name in ("RBLX_BiomeId", "RBLX_Temperature", "RBLX_Moisture"):
         attribute = obj.data.attributes.get(attribute_name)
         assert attribute is not None and attribute.data_type == "FLOAT"
@@ -236,6 +277,110 @@ try:
         assert all(math.isfinite(item.value) for item in attribute.data)
     paint = obj.data.attributes.get("RBLX_MaterialPaint")
     assert paint is not None and paint.data_type == "FLOAT_COLOR"
+    assert obj.get("rblxterrain_cryosphere_enabled") is True
+    for attribute_name in (
+        "RBLX_SnowDepthMeters", "RBLX_SnowWaterEquivalentMeters",
+        "RBLX_GlacierThicknessMeters", "RBLX_SnowCoverSuitability",
+        "RBLX_GlacierIceSuitability",
+    ):
+        attribute = obj.data.attributes.get(attribute_name)
+        assert attribute is not None and attribute.data_type == "FLOAT"
+        assert len(attribute.data) == len(obj.data.vertices)
+        assert all(math.isfinite(item.value) for item in attribute.data)
+
+    # A synthetic steep source verifies the standalone fan-object workflow
+    # without depending on the random mountain profile selected for this smoke test.
+    slope_attribute = obj.data.attributes.get("RBLX_SlopeDegrees")
+    aspect_attribute = obj.data.attributes.get("RBLX_AspectDegrees")
+    synthetic_slopes = [0.0] * len(obj.data.vertices)
+    synthetic_slopes[16 * 33 + 16] = 72.0
+    slope_attribute.data.foreach_set("value", synthetic_slopes)
+    aspect_attribute.data.foreach_set("value", [90.0] * len(obj.data.vertices))
+    settings.scree_fan_min_source_slope_degrees = 42.0
+    settings.scree_fan_max_count = 1
+    settings.scree_fan_length_studs = 256.0
+    settings.scree_fan_width_studs = 192.0
+    settings.scree_fan_coarse_grain_mm = 128.0
+    settings.scree_fan_fine_grain_mm = 0.25
+    result = bpy.ops.rblx_terrain.generate_scree_fans()
+    assert "FINISHED" in result, result
+    fan_collection = bpy.data.collections.get(obj.name + "_ScreeFans")
+    assert fan_collection is not None and len(fan_collection.objects) == 1
+    fan_object = fan_collection.objects[0]
+    assert fan_object.get("rblxterrain_generated_scree_fan") is True
+    for attribute_name in (
+        "RBLX_GrainSizeMm", "RBLX_GrainClass",
+        "RBLX_DepositThicknessStuds", "RBLX_FanDistanceRatio",
+    ):
+        attribute = fan_object.data.attributes.get(attribute_name)
+        assert attribute is not None and len(attribute.data) == len(fan_object.data.vertices)
+    grain_sizes = [item.value for item in fan_object.data.attributes["RBLX_GrainSizeMm"].data]
+    assert max(grain_sizes) > min(grain_sizes)
+    settings.cryosphere_enabled = False
+    bpy.data.collections.remove(fan_collection, do_unlink=True)
+    del obj["rblxterrain_scree_fan_collection"]
+    del obj["rblxterrain_scree_fan_count"]
+
+    # Import a tiny reference DEM, blend it before procedural shaping, and
+    # confirm its content and placement participate in deterministic generation.
+    reference_mountain_index = next(
+        index for index, layer in enumerate(settings.layers)
+        if layer.kind == "CONTINENTAL_MOUNTAINS"
+    )
+    with tempfile.TemporaryDirectory() as reference_directory:
+        reference_path = Path(reference_directory) / "reference.asc"
+        reference_path.write_text(
+            "ncols 3\n"
+            "nrows 3\n"
+            "xllcorner 0\n"
+            "yllcorner 0\n"
+            "cellsize 64\n"
+            "NODATA_value -9999\n"
+            "0 50 100\n"
+            "25 50 75\n"
+            "0 50 100\n",
+            encoding="utf-8",
+        )
+        result = bpy.ops.rblx_terrain.import_reference_dem(
+            filepath=str(reference_path),
+            horizontal_units_to_studs=1.0,
+            vertical_units_to_studs=1.0,
+            center_x=128.0,
+            center_z=-256.0,
+        )
+        assert "FINISHED" in result, result
+    reference_image = settings.reference_image
+    assert reference_image is not None
+    assert reference_image.get("rblxterrain_reference_format") == "ESRI ASCII Grid"
+    assert reference_image.get("rblxterrain_reference_width_studs") == 128.0
+    assert reference_image.get("rblxterrain_reference_depth_studs") == 128.0
+    assert reference_image.get("rblxterrain_reference_sha256")
+    assert len(reference_image.pixels) == 3 * 3 * 4
+    settings.reference_blend_strength = 1.0
+    settings.reference_height_scale = 1.0
+    settings.reference_elevation_offset_studs = 0.0
+    settings.layers[reference_mountain_index].enabled = False
+    settings.scree_enabled = False
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    obj = bpy.data.objects.get(settings.output_name)
+    center_index = 16 * 33 + 16
+    world_base = obj.data.attributes.get("RBLX_WorldBaseElevation")
+    reference_center_elevation = world_base.data[center_index].value
+    # The source grid spans 0..100 and its midpoint sample is 50; the
+    # reference importer preserves physical altitude relative to sea level.
+    assert abs(reference_center_elevation - 50.0) < 1e-2, reference_center_elevation
+    reference_signature = obj.get("rblxterrain_field_signature")
+    assert reference_signature
+    settings.reference_image = None
+    settings.reference_blend_strength = 0.0
+    settings.scree_enabled = False
+    settings.layers[reference_mountain_index].enabled = True
+    bpy.data.images.remove(reference_image, do_unlink=True)
+    result = bpy.ops.rblx_terrain.generate()
+    assert "FINISHED" in result, result
+    obj = bpy.data.objects.get(settings.output_name)
+    assert obj.get("rblxterrain_field_signature") != reference_signature
 
     # The RAM preflight and decimated preview are additive authoring tools.
     result = bpy.ops.rblx_terrain.estimate_generation()

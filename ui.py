@@ -81,6 +81,73 @@ _SECTIONS = (
         ),
     },
     {
+        "id": "reference_elevation",
+        "title": "Reference Elevation",
+        "icon": "IMAGE_DATA",
+        "keywords": (
+            "reference terrain", "dem", "heightmap reference", "real world elevation",
+            "srtm", "hgt", "ascii grid", "asc", "geotiff", "tif", "tiff",
+            "cog", "cloud optimized geotiff", "reproject", "reprojection",
+            "coordinate reference system", "crs", "mosaic", "multi tile", "georeferenced terrain",
+        ),
+        "properties": (
+            "reference_image", "reference_blend_strength",
+            "reference_height_scale", "reference_elevation_offset_studs",
+        ),
+        "actions": (
+            ("rblx_terrain.import_reference_dem", "Import Reference DEM", "IMAGE_DATA",
+             ("dem", "reference heightmap", "srtm", "hgt", "ascii grid", "asc", "real world terrain")),
+        ),
+        "notes": (
+            "Import HGT, ESRI ASCII Grid, GeoTIFF or Cloud Optimized GeoTIFF. Select multiple files in the file browser to reproject and mosaic them into one reference image.",
+            "GeoTIFF/COG and multi-source reprojection require rasterio/GDAL in Blender's Python. Set Source CRS for unreferenced rasters (including many ASCII grids); leave Target CRS blank for automatic local projected CRS selection.",
+        ),
+    },
+    {
+        "id": "cryosphere",
+        "title": "Snowpack & Glacier Simulation",
+        "icon": "MOD_FLUIDSIM",
+        "keywords": (
+            "snow", "snowpack", "snowfall", "snow melt", "degree day", "firn",
+            "glacier", "ice flow", "mass balance", "cryosphere", "seasonal accumulation",
+        ),
+        "properties": (
+            "cryosphere_enabled", "cryosphere_years",
+            "cryosphere_annual_precipitation_m",
+            "cryosphere_temperature_min_c", "cryosphere_temperature_max_c",
+            "cryosphere_seasonal_amplitude_c",
+            "cryosphere_degree_day_factor_mm_c_day",
+            "cryosphere_firn_storage_mwe", "cryosphere_ice_flow_scale",
+        ),
+        "notes": (
+            "Generation runs a monthly snowfall/melt balance, compacts persistent firn into ice, and moves ice downslope with a conservative shallow-ice flow approximation. Snow and ice are added to the visible terrain surface.",
+            "This is a deterministic terrain-authoring model, not a calibrated weather forecast or a full three-dimensional Stokes glacier solver. Snow and ice depths and model mass-balance totals are written to mesh attributes and object metadata.",
+        ),
+    },
+    {
+        "id": "scree_fans",
+        "title": "Editable Scree & Talus Fans",
+        "icon": "MESH_CONE",
+        "keywords": (
+            "scree", "talus", "debris fan", "alluvial fan", "grain size",
+            "sorting", "sediment", "clasts", "boulder", "gravel",
+        ),
+        "properties": (
+            "scree_fan_min_source_slope_degrees", "scree_fan_max_count",
+            "scree_fan_length_studs", "scree_fan_width_studs",
+            "scree_fan_deposit_depth_studs", "scree_fan_coarse_grain_mm",
+            "scree_fan_fine_grain_mm",
+        ),
+        "actions": (
+            ("rblx_terrain.generate_scree_fans", "Generate Editable Scree Fans", "MESH_CONE",
+             ("scree", "talus", "debris fan", "generate", "grain sorting")),
+        ),
+        "notes": (
+            "Select an unchunked generated terrain mesh and generate fans. Each fan is a separate mesh inside a <Terrain>_ScreeFans collection, with editable geometry and per-point grain-size, grain-class, deposit-depth and down-fan-distance attributes.",
+            "Regenerating the collection replaces its generated fan objects. Move or duplicate any fan out of the collection first to retain a custom variant.",
+        ),
+    },
+    {
         "id": "landmass_climate",
         "title": "Landmass & Climate",
         "icon": "IMAGE_DATA",
@@ -150,6 +217,8 @@ _SECTIONS = (
             "erosion_deposition", "erosion_inertia", "erosion_evaporation",
             "erosion_min_slope", "river_strength", "river_threshold",
             "thermal_iterations", "thermal_talus", "thermal_strength",
+            "scree_enabled", "scree_iterations", "scree_talus_angle_degrees",
+            "scree_strength",
         ),
         "actions": (
             ("rblx_terrain.connected_erosion", "Run Connected Erosion", "MOD_FLUID",
@@ -383,6 +452,14 @@ _PROPERTY_ALIASES = {
     "river_strength": ("river carving", "drainage carving"),
     "river_threshold": ("drainage accumulation threshold",),
     "thermal_iterations": ("thermal passes", "talus"),
+    "scree_enabled": ("talus", "scree", "rockfall", "debris slope"),
+    "scree_iterations": ("scree passes", "talus transport passes"),
+    "scree_talus_angle_degrees": ("angle of repose", "talus angle", "scree angle"),
+    "scree_strength": ("talus transport strength", "scree amount"),
+    "reference_image": ("reference dem", "heightmap", "elevation image", "terrain reference"),
+    "reference_blend_strength": ("dem blend", "reference influence", "heightmap strength"),
+    "reference_height_scale": ("dem vertical relief", "reference relief scale"),
+    "reference_elevation_offset_studs": ("dem elevation offset", "reference height offset"),
     "topsoil_depth_studs": ("topsoil", "soil depth"),
     "subsoil_depth_studs": ("subsoil", "soil depth"),
     "paint_material": ("material paint", "vertex paint", "palette"),
