@@ -3937,7 +3937,12 @@ def _chunk_copy_active_uv_layer(source_mesh, target_mesh, samples_x,
 
 
 def _read_blender_image_pixels(image, label):
-    """Read an image datablock into a detached RGBA float buffer for export."""
+    """Return a live pixel accessor rather than copying a large image buffer.
+
+    Image datablocks remain owned by the .blend file during export. The encoder
+    samples only the bounded output atlas resolution, avoiding full RGBA float
+    copies for every authored map and chunk.
+    """
     if image is None:
         return None
     width, height = (int(image.size[0]), int(image.size[1]))
@@ -3948,14 +3953,10 @@ def _read_blender_image_pixels(image, label):
             "%s uses a multi-tile UDIM image. Pack the intended tiles into one 0..1 image before export."
             % label
         )
-    values = array("f", [0.0]) * (width * height * 4)
-    try:
-        image.pixels.foreach_get(values)
-    except (RuntimeError, TypeError, AttributeError) as exc:
-        raise ValueError("%s could not be read as a single RGBA image: %s" % (label, exc))
-    if not all(math.isfinite(float(value)) for value in values):
-        raise ValueError("%s contains non-finite pixel values" % label)
-    return values, width, height
+    pixels = image.pixels
+    if len(pixels) != width * height * 4:
+        raise ValueError("%s has an incomplete RGBA pixel buffer" % label)
+    return pixels, width, height
 
 
 def _mesh_lod_vertices_with_custom_uv(mesh, lod, local_positions, vertex_colors,
