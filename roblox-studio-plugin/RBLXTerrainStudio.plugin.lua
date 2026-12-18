@@ -2991,6 +2991,8 @@ local function placeEnvironmentInstances(data)
             clone:SetAttribute("RBLXTerrainSeedDispersalProbability", tonumber(ecologySettings.seed_dispersal_probability) or 0.32)
             clone:SetAttribute("RBLXTerrainSeedDispersalGenerations", tonumber(ecologySettings.seed_dispersal_generations_requested) or 3)
             clone:SetAttribute("RBLXTerrainMaxSeedlings", tonumber(ecologySettings.max_seedlings_per_tile) or 5000)
+            clone:SetAttribute("RBLXTerrainSeedOrigin", clone:GetPivot().Position)
+            clone:SetAttribute("RBLXTerrainSeedDispersalDistance", tonumber(ecologySettings.seed_dispersal_distance_studs) or 48)
         end
         if placement.ecology then
             clone:SetAttribute("RBLXTerrainAgeYears", placement.ecology.age_years)
