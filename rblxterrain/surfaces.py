@@ -365,7 +365,7 @@ def build_surface_material_fields(
         # blend. Force submerged samples to the exact Water palette ID, even
         # when another material candidate happens to tie its score.
         water_mask = heights <= water_level
-        water_id = id_by_name.get("Water")
+        water_id = names.index("Water") if "Water" in names else None
         if water_id is not None:
             best_ids[water_mask] = water_id
             second_ids[water_mask] = water_id
