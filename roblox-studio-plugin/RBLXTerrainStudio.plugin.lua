@@ -2598,14 +2598,15 @@ local function obbIntersectsEnvironment(left, right, margin)
     return true
 end
 
-local function environmentOBBCellKeys(box)
+local function environmentOBBCellKeys(box, padding)
     local cell = ENVIRONMENT_COLLISION_CELL_STUDS
-    local minX = math.floor(box.minimum.X / cell)
-    local minY = math.floor(box.minimum.Y / cell)
-    local minZ = math.floor(box.minimum.Z / cell)
-    local maxX = math.floor(box.maximum.X / cell)
-    local maxY = math.floor(box.maximum.Y / cell)
-    local maxZ = math.floor(box.maximum.Z / cell)
+    local margin = math.max(0, tonumber(padding) or 0)
+    local minX = math.floor((box.minimum.X - margin) / cell)
+    local minY = math.floor((box.minimum.Y - margin) / cell)
+    local minZ = math.floor((box.minimum.Z - margin) / cell)
+    local maxX = math.floor((box.maximum.X + margin) / cell)
+    local maxY = math.floor((box.maximum.Y + margin) / cell)
+    local maxZ = math.floor((box.maximum.Z + margin) / cell)
     local volume = (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1)
     if volume > ENVIRONMENT_COLLISION_MAX_CELLS_PER_PART then return nil end
     local keys = {}
@@ -2622,7 +2623,7 @@ end
 local function environmentCollisionOverlaps(candidateBoxes, buckets, largeBoxes, allBoxes, margin)
     local seen = {}
     for _, candidate in ipairs(candidateBoxes) do
-        local keys = environmentOBBCellKeys(candidate)
+        local keys = environmentOBBCellKeys(candidate, margin)
         local possible = {}
         if keys then
             for _, box in ipairs(largeBoxes) do
