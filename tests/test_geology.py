@@ -248,6 +248,73 @@ class PhysicalCryosphereTests(unittest.TestCase):
             self.assertAlmostEqual(flowing[y][0], baseline[y][0], places=6)
             self.assertAlmostEqual(flowing[y][-1], baseline[y][-1], places=6)
 
+    def test_active_mask_keeps_water_cells_free_of_snow_and_ice(self):
+        terrain = [[10.0 for _ in range(7)] for _ in range(7)]
+        cold = [[0.05 for _ in range(7)] for _ in range(7)]
+        moisture = [[0.9 for _ in range(7)] for _ in range(7)]
+        mask = [[1.0 for _ in range(7)] for _ in range(7)]
+        for y in range(7):
+            mask[y][0] = 0.0
+            mask[y][-1] = 0.0
+        result = simulate_snow_glacier(
+            terrain, cold, moisture, 10.0, 10.0,
+            years=4, active_mask=mask,
+        )
+        snow = as_lists(result["snow_depth_m"])
+        ice = as_lists(result["glacier_ice_thickness_m"])
+        for y in range(7):
+            self.assertEqual(snow[y][0], 0.0)
+            self.assertEqual(snow[y][-1], 0.0)
+            self.assertEqual(ice[y][0], 0.0)
+            self.assertEqual(ice[y][-1], 0.0)
+        self.assertGreater(max(value for row in snow for value in row), 0.0)
+        self.assertAlmostEqual(result["mass_balance_error_m3"], 0.0, places=5)
+
+    def test_numpy_and_scalar_cryosphere_paths_match_with_land_mask(self):
+        try:
+            import numpy  # noqa: F401
+        except ImportError:
+            self.skipTest("NumPy is unavailable")
+        terrain = [
+            [float(x * 3.0 + y * 2.0) for x in range(8)]
+            for y in range(7)
+        ]
+        cold = [[0.08 for _ in range(8)] for _ in range(7)]
+        moisture = [[0.75 for _ in range(8)] for _ in range(7)]
+        mask = [[1.0 for _ in range(8)] for _ in range(7)]
+        for y in range(7):
+            mask[y][0] = 0.0
+            mask[y][-1] = 0.0
+        fast = simulate_snow_glacier(
+            terrain, cold, moisture, 8.0, 12.0,
+            years=4, active_mask=mask,
+        )
+        original_import = builtins.__import__
+
+        def no_numpy(name, *args, **kwargs):
+            if name == "numpy":
+                raise ImportError("NumPy disabled for scalar cryosphere parity")
+            return original_import(name, *args, **kwargs)
+
+        with mock.patch("builtins.__import__", side_effect=no_numpy):
+            scalar = simulate_snow_glacier(
+                terrain, cold, moisture, 8.0, 12.0,
+                years=4, active_mask=mask,
+            )
+        for key in (
+            "snow_water_equivalent_m", "snow_depth_m",
+            "glacier_ice_thickness_m",
+        ):
+            left = as_lists(fast[key])
+            right = as_lists(scalar[key])
+            for y in range(len(terrain)):
+                for x in range(len(terrain[0])):
+                    self.assertAlmostEqual(left[y][x], right[y][x], places=5)
+        self.assertAlmostEqual(
+            fast["mass_balance_error_m3"], scalar["mass_balance_error_m3"],
+            places=5,
+        )
+
     def test_cryosphere_rejects_invalid_physical_parameters(self):
         grid = [[10.0 for _ in range(5)] for _ in range(5)]
         climate = [[0.2 for _ in range(5)] for _ in range(5)]

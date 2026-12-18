@@ -2025,6 +2025,13 @@ class RBLX_OT_generate(bpy.types.Operator):
                 degree_day_factor_mm_c_day=cfg.cryosphere_degree_day_factor_mm_c_day,
                 firn_storage_mwe=cfg.cryosphere_firn_storage_mwe,
                 ice_flow_scale=cfg.cryosphere_ice_flow_scale,
+                active_mask=[
+                    [
+                        0.0 if int(value) == BIOME_IDS["COASTAL"] else 1.0
+                        for value in row
+                    ]
+                    for row in biome_fields["biome_ids"]
+                ],
             )
             snow_depth_grid = cryosphere_stats["snow_depth_m"]
             snow_water_equivalent_grid = cryosphere_stats["snow_water_equivalent_m"]

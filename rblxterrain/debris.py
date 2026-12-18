@@ -142,11 +142,11 @@ def build_scree_fan_features(
             radial = ring / float(ring_count)
             center_x = source_x + direction_x * (length / sx) * radial
             center_y = source_y + direction_y * (length / sy) * radial
-            half_width = (fan_width * 0.5 / max(sx, sy)) * radial
             for side in range(side_count):
                 lateral = side / float(side_count - 1) * 2.0 - 1.0
-                sample_x = center_x + perpendicular_x * half_width * lateral
-                sample_y = center_y + perpendicular_y * half_width * lateral
+                lateral_distance_studs = fan_width * 0.5 * radial * lateral
+                sample_x = center_x + perpendicular_x * lateral_distance_studs / sx
+                sample_y = center_y + perpendicular_y * lateral_distance_studs / sy
                 height = _sample_height(height_grid, sample_x, sample_y)
                 edge_fade = max(0.0, 1.0 - abs(lateral) ** 1.5)
                 proximal_fade = max(0.0, 1.0 - radial) ** 1.35

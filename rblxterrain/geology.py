@@ -473,6 +473,7 @@ def simulate_snow_glacier(
     height_units_to_m=0.28,
     snow_density_kg_m3=350.0,
     ice_density_kg_m3=917.0,
+    active_mask=None,
 ):
     """Run a bounded seasonal snowpack and shallow-ice mass-balance model.
 
@@ -489,11 +490,15 @@ def simulate_snow_glacier(
     """
     rows, columns = _shape(height_grid, "Cryosphere simulation")
     for label, field in (
-        ("temperature", temperature_grid), ("moisture", moisture_grid)
+        ("temperature", temperature_grid), ("moisture", moisture_grid),
+        ("active mask", active_mask),
     ):
-        if len(field) != rows or any(len(row) != columns for row in field):
+        if field is not None and (
+            len(field) != rows or any(len(row) != columns for row in field)
+        ):
             raise ValueError("%s must match the terrain dimensions" % label)
-        _finite_grid(field, label)
+        if field is not None:
+            _finite_grid(field, label)
     _finite_grid(height_grid, "Cryosphere elevation")
     sx = float(spacing_x_studs) * float(height_units_to_m)
     sy = float(spacing_y_studs) * float(height_units_to_m)
@@ -543,7 +548,14 @@ def simulate_snow_glacier(
         mean_temperature = (
             minimum_temp + normalized_temperature * (maximum_temp - minimum_temp)
         )
-        annual_precipitation = precipitation * (0.25 + 1.5 * moisture)
+        active = (
+            np.ones((rows, columns), dtype=bool)
+            if active_mask is None
+            else np.asarray(active_mask, dtype=np.float64) > 0.0
+        )
+        annual_precipitation = np.where(
+            active, precipitation * (0.25 + 1.5 * moisture), 0.0
+        )
         snow_water = np.zeros((rows, columns), dtype=np.float64)
         ice = np.zeros_like(snow_water)
         snowfall_total = 0.0
@@ -586,6 +598,9 @@ def simulate_snow_glacier(
                 flux = flow_coefficient * np.power(mean_ice, 5.0) * np.power(
                     np.abs(difference) / sx, 3.0
                 )
+                flux = np.where(
+                    active[1:-1, 1:-2] & active[1:-1, 2:-1], flux, 0.0
+                )
                 donor = np.where(
                     difference >= 0.0, ice[1:-1, 1:-2], ice[1:-1, 2:-1]
                 )
@@ -600,6 +615,9 @@ def simulate_snow_glacier(
                 mean_ice = 0.5 * (ice[1:-2, 1:-1] + ice[2:-1, 1:-1])
                 flux = flow_coefficient * np.power(mean_ice, 5.0) * np.power(
                     np.abs(difference) / sy, 3.0
+                )
+                flux = np.where(
+                    active[1:-2, 1:-1] & active[2:-1, 1:-1], flux, 0.0
                 )
                 donor = np.where(
                     difference >= 0.0, ice[1:-2, 1:-1], ice[2:-1, 1:-1]
@@ -640,9 +658,17 @@ def simulate_snow_glacier(
             ]
             for y in range(rows)
         ]
+        active = [
+            [
+                active_mask is None or float(active_mask[y][x]) > 0.0
+                for x in range(columns)
+            ]
+            for y in range(rows)
+        ]
         annual_precipitation = [
             [
                 precipitation * (0.25 + 1.5 * max(0.0, min(1.0, float(moisture_grid[y][x]))))
+                if active[y][x] else 0.0
                 for x in range(columns)
             ]
             for y in range(rows)
@@ -687,7 +713,10 @@ def simulate_snow_glacier(
                             (0, 1, sx, sy), (1, 0, sy, sx)
                         ):
                             ny, nx = y + dy, x + dx
-                            if ny >= rows - 1 or nx >= columns - 1:
+                            if (
+                                ny >= rows - 1 or nx >= columns - 1
+                                or not active[y][x] or not active[ny][nx]
+                            ):
                                 continue
                             difference = surface[y][x] - surface[ny][nx]
                             if abs(difference) <= 1.0e-12:
