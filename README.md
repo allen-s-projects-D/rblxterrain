@@ -121,7 +121,7 @@ python scripts/build_extension.py
 
 For Blender 4.5 LTS and newer, choose **Edit → Preferences → Get Extensions → Install from Disk** and select:
 
-`dist/rblx_terrain_studio-0.13.1.zip`
+`dist/rblx_terrain_studio-0.14.0.zip`
 
 The script also produces a manual add-on ZIP for environments that use the legacy add-on installer. It does **not** restore Blender 3.6 compatibility.
 
@@ -188,7 +188,7 @@ See its README for single-tile compatibility, complete-world manifest import, re
 
 ## Automated releases
 
-Push a semantic-version tag matching `blender_manifest.toml` (for example, `v0.13.1`) to run the automated release workflow. It runs the Blender 4.5/5.2/5.3 compatibility checks, builds the Extension and legacy ZIPs, compiles the Luau companion, builds the `.rbxm` plugin model, generates SHA-256 checksums, and publishes the assets with generated GitHub release notes. See [docs/RELEASING.md](docs/RELEASING.md) for the release procedure.
+Push a semantic-version tag matching `blender_manifest.toml` (for example, `v1.2.3`) to run the automated release workflow. It runs the Blender 4.5/5.2/5.3 compatibility checks, builds the Extension and legacy ZIPs, compiles the Luau companion, builds the `.rbxm` plugin model, generates SHA-256 checksums, and publishes the assets with generated GitHub release notes. See [docs/RELEASING.md](docs/RELEASING.md) for the release procedure.
 
 ## Tests
 

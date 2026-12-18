@@ -1,6 +1,6 @@
 # Automated releases
 
-The repository publishes GitHub Releases from semantic-version tags. A release tag must match the version in `blender_manifest.toml`; for example, extension version `0.13.1` is released as tag `v0.13.1`.
+The repository publishes GitHub Releases from semantic-version tags. A release tag must match the version in `blender_manifest.toml`; for example, extension version `1.2.3` is released as tag `v1.2.3`.
 
 ## Cut a release
 
@@ -12,8 +12,11 @@ The repository publishes GitHub Releases from semantic-version tags. A release t
    ```bash
    git switch main
    git pull --ff-only origin main
-   git tag -a v0.13.2 -m "RBLX Terrain Studio 0.13.2"
-   git push origin v0.13.2
+   VERSION="$(sed -nE 's/^version = "([^"]+)"/\\1/p' blender_manifest.toml | head -n 1)"
+   test -n "$VERSION"
+   TAG="v$VERSION"
+   git tag -a "$TAG" -m "RBLX Terrain Studio $VERSION"
+   git push origin "$TAG"
    ```
 
 5. The **Automated release** workflow runs the Blender Python suite and Blender smoke test on the current published stable patch releases for Blender 4.5 LTS, 5.2 LTS and 5.3 (currently 4.5.17, 5.2.5 and 5.3.0). It downloads the archives and checksum manifests from the official stable release host. It also compiles the Luau companion and builds the Rojo plugin model.
