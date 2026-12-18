@@ -543,6 +543,15 @@ def _scaled_first_merge_method(scales, offsets):
     return copy_scaled_first
 
 
+def _has_vertical_axis(crs):
+    """Return True for a 3D CRS whose final axis represents height."""
+    axes = getattr(crs, "axis_info", ()) or ()
+    return len(axes) >= 3 and any(
+        str(getattr(axis, "direction", "")).casefold() in ("up", "down")
+        for axis in axes[2:]
+    )
+
+
 def _vertical_crs_components(source_crs):
     """Return a source's 2D horizontal CRS and any embedded vertical CRS."""
     try:
@@ -569,7 +578,7 @@ def _vertical_crs_components(source_crs):
         if horizontal is None:
             raise ValueError("Compound source CRS has no projected or geographic horizontal component")
     else:
-        horizontal = parsed.to_2d() if parsed.is_3d else parsed
+        horizontal = parsed.to_2d() if _has_vertical_axis(parsed) else parsed
     return horizontal, embedded_vertical, parsed
 
 
@@ -601,7 +610,7 @@ def _build_vertical_datum_transformer(source_crs, source_vertical_crs, target_ve
         if explicit_source_vertical is not None and not explicit_source_vertical.is_vertical:
             raise ValueError("Source Vertical CRS must identify a vertical datum (for example EPSG:5703 or EPSG:5773)")
 
-        if parsed_source.is_compound or parsed_source.is_3d:
+        if parsed_source.is_compound or _has_vertical_axis(parsed_source):
             if explicit_source_vertical is not None and embedded_vertical is not None:
                 if not explicit_source_vertical.equals(embedded_vertical):
                     raise ValueError(
