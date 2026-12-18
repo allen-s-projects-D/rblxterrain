@@ -4109,6 +4109,15 @@ def _read_blender_image_pixels(
             temporary = None
             try:
                 temporary = bpy.data.images.load(tile_path, check_existing=False)
+                # Preserve the source tile's OCIO interpretation. In particular,
+                # Non-Color PBR/mask tiles must not be decoded as sRGB albedo.
+                try:
+                    temporary.colorspace_settings.name = image.colorspace_settings.name
+                except (AttributeError, TypeError, ValueError) as exc:
+                    raise ValueError(
+                        "%s could not apply the source color space to UDIM tile %d: %s"
+                        % (label, tile_number, exc)
+                    )
                 width, height = int(temporary.size[0]), int(temporary.size[1])
                 if width < 1 or height < 1 or len(temporary.pixels) != width * height * 4:
                     raise ValueError("%s UDIM tile %d has an incomplete pixel buffer" % (label, tile_number))
