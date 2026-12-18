@@ -2196,7 +2196,7 @@ end
 local function modelRandom(model)
     local random = randomByModel[model]
     if random then return random end
-    local id = tostring(model:GetAttribute("RBLXTerrainPlacementId") or model:GetDebugId(0))
+    local id = tostring(model:GetAttribute("RBLXTerrainPlacementId") or model.Name)
     local seed = 2166136261
     for index = 1, #id do
         seed = bit32.bxor(seed, string.byte(id, index))
@@ -2289,7 +2289,7 @@ local function tryCreateSeedling(parentModel, now)
     local maximumGenerations = tonumber(parentModel:GetAttribute("RBLXTerrainSeedDispersalGenerations")) or 3
     if generation >= maximumGenerations then return end
     local probability = clamp(tonumber(parentModel:GetAttribute("RBLXTerrainSeedDispersalProbability")) or 0.32, 0, 1)
-    if modelRandom(parentModel):NextNumber() >= probability * 0.015 then return end
+    if modelRandom(parentModel):NextNumber() >= probability * 0.00002 then return end
 
     local tile = parentModel:FindFirstAncestorWhichIsA("Folder")
     if not tile then return end
@@ -2338,6 +2338,10 @@ local function tryCreateSeedling(parentModel, now)
     seedling:SetAttribute("RBLXTerrainAgeYears", 0)
     seedling:SetAttribute("RBLXTerrainGrowth", 0.02)
     seedling:SetAttribute("RBLXTerrainHealth", 0.75)
+    seedling:SetAttribute("RBLXTerrainBaseScale", scale / (0.62 + 0.38 * 0.02))
+    seedling:SetAttribute("RBLXTerrainLastScale", scale)
+    seedling:SetAttribute("RBLXTerrainPlacementId",
+        tostring(parentModel:GetAttribute("RBLXTerrainPlacementId") or parentModel.Name) .. ":seedling:" .. tostring(count + 1))
     seedling:SetAttribute("RBLXTerrainSoilNutrient", tonumber(parentModel:GetAttribute("RBLXTerrainSoilNutrient")) or 0.5)
     seedling:SetAttribute("RBLXTerrainWaterAvailability", tonumber(parentModel:GetAttribute("RBLXTerrainWaterAvailability")) or 0.5)
     seedling:SetAttribute("RBLXTerrainRuntimeSeed", true)
@@ -2371,6 +2375,7 @@ local function updateModel(model, now, dryness)
     local soil = clamp(tonumber(model:GetAttribute("RBLXTerrainSoilNutrient")) or 0.5, 0, 1)
     local water = clamp(tonumber(model:GetAttribute("RBLXTerrainWaterAvailability")) or 0.5, 0, 1)
     local stress = clamp(dryness * (1 - water) * (1.1 - soil * 0.45), 0, 1)
+    local firePressure = clamp(tonumber(Workspace:GetAttribute("RBLXTerrainFirePressure")) or 0, 0, 1)
     local previousTick = tonumber(model:GetAttribute("RBLXTerrainRuntimeLastTick")) or now
     local elapsedMinutes = clamp((now - previousTick) / 60, 0, 10)
     model:SetAttribute("RBLXTerrainRuntimeLastTick", now)
@@ -2408,6 +2413,13 @@ local function updateModel(model, now, dryness)
         setBurning(model, false)
     end
 
+    if firePressure > 0 and dryness > 0.35 and not model:GetAttribute("RBLXTerrainBurning")
+        and #liveFires < MAX_ACTIVE_FIRES
+        and modelRandom(model):NextNumber() < firePressure * dryness * 0.00002 then
+        model:SetAttribute("RBLXTerrainBurning", true)
+        model:SetAttribute("RBLXTerrainBurnUntil", now + 25)
+        table.insert(liveFires, model)
+    end
     if model:GetAttribute("RBLXTerrainFireEvent") == true and model:GetAttribute("RBLXTerrainBurning") ~= true then
         model:SetAttribute("RBLXTerrainBurning", true)
         model:SetAttribute("RBLXTerrainBurnUntil", now + 25)
