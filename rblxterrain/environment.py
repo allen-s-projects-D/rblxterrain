@@ -17,15 +17,22 @@ _FIRE_SPREAD_RADIUS_STUDS = 16.0
 _FIRE_SPREAD_WAVES = 4
 
 ASSET_CATALOG = {
-    "tree_deciduous": {"category": "tree", "description": "Temperate broadleaf tree", "collision_radius_studs": 7.0, "collision_half_width_studs": 6.8, "collision_half_depth_studs": 5.4, "maturity_years": 42.0},
-    "tree_pine": {"category": "tree", "description": "Conifer or alpine pine", "collision_radius_studs": 6.0, "collision_half_width_studs": 5.6, "collision_half_depth_studs": 4.8, "maturity_years": 55.0},
-    "tree_tropical": {"category": "tree", "description": "Tropical broadleaf tree", "collision_radius_studs": 8.0, "collision_half_width_studs": 7.8, "collision_half_depth_studs": 6.4, "maturity_years": 36.0},
-    "tree_willow": {"category": "tree", "description": "Wetland willow tree", "collision_radius_studs": 7.5, "collision_half_width_studs": 7.2, "collision_half_depth_studs": 6.8, "maturity_years": 32.0},
-    "tree_dead": {"category": "tree", "description": "Dead or fire-scarred tree", "collision_radius_studs": 5.0, "collision_half_width_studs": 4.5, "collision_half_depth_studs": 4.2, "maturity_years": 48.0},
+    "tree_deciduous": {"category": "tree", "description": "Temperate broadleaf tree", "collision_radius_studs": 7.0, "collision_half_width_studs": 6.8, "collision_half_depth_studs": 5.4, "maturity_years": 42.0, "canopy_radius_studs": 7.2},
+    "tree_pine": {"category": "tree", "description": "Conifer or alpine pine", "collision_radius_studs": 6.0, "collision_half_width_studs": 5.6, "collision_half_depth_studs": 4.8, "maturity_years": 55.0, "canopy_radius_studs": 5.2},
+    "tree_tropical": {"category": "tree", "description": "Tropical broadleaf tree", "collision_radius_studs": 8.0, "collision_half_width_studs": 7.8, "collision_half_depth_studs": 6.4, "maturity_years": 36.0, "canopy_radius_studs": 7.8},
+    "tree_willow": {"category": "tree", "description": "Wetland willow tree", "collision_radius_studs": 7.5, "collision_half_width_studs": 7.2, "collision_half_depth_studs": 6.8, "maturity_years": 32.0, "canopy_radius_studs": 8.0},
+    "tree_dead": {"category": "tree", "description": "Dead or fire-scarred tree", "collision_radius_studs": 5.0, "collision_half_width_studs": 4.5, "collision_half_depth_studs": 4.2, "maturity_years": 48.0, "canopy_radius_studs": 3.0},
+    "tree_cedar": {"category": "tree", "description": "Japanese cedar or sugi conifer", "collision_radius_studs": 6.5, "collision_half_width_studs": 5.7, "collision_half_depth_studs": 5.2, "maturity_years": 62.0, "canopy_radius_studs": 6.0},
+    "tree_birch": {"category": "tree", "description": "Light-barked birch woodland tree", "collision_radius_studs": 6.2, "collision_half_width_studs": 6.0, "collision_half_depth_studs": 5.0, "maturity_years": 38.0, "canopy_radius_studs": 7.0},
+    "tree_maple": {"category": "tree", "description": "Broad-crowned Japanese maple", "collision_radius_studs": 6.8, "collision_half_width_studs": 6.7, "collision_half_depth_studs": 6.1, "maturity_years": 46.0, "canopy_radius_studs": 8.0},
     "rock_boulder": {"category": "rock", "description": "General weathered boulder", "collision_radius_studs": 4.0, "collision_half_width_studs": 3.8, "collision_half_depth_studs": 3.5},
     "rock_basalt": {"category": "rock", "description": "Dark volcanic basalt boulder", "collision_radius_studs": 4.2, "collision_half_width_studs": 4.0, "collision_half_depth_studs": 3.8},
     "rock_scree": {"category": "rock", "description": "Angular alpine scree or exposed rock", "collision_radius_studs": 2.2, "collision_half_width_studs": 2.2, "collision_half_depth_studs": 1.4},
     "rock_sandstone": {"category": "rock", "description": "Desert sandstone formation", "collision_radius_studs": 4.5, "collision_half_width_studs": 4.5, "collision_half_depth_studs": 3.8},
+    "rock_granite": {"category": "rock", "description": "Weathered granite outcrop", "collision_radius_studs": 5.4, "collision_half_width_studs": 5.0, "collision_half_depth_studs": 4.6},
+    "rock_limestone": {"category": "rock", "description": "Layered limestone and karst boulder", "collision_radius_studs": 5.1, "collision_half_width_studs": 4.8, "collision_half_depth_studs": 4.5},
+    "rock_mossy": {"category": "rock", "description": "Moss-covered forest boulder", "collision_radius_studs": 4.2, "collision_half_width_studs": 4.1, "collision_half_depth_studs": 3.8},
+    "rock_columnar_basalt": {"category": "rock", "description": "Columnar volcanic basalt formation", "collision_radius_studs": 6.0, "collision_half_width_studs": 5.4, "collision_half_depth_studs": 4.8},
     "vegetation_bush": {"category": "vegetation", "description": "Temperate shrub or bush", "collision_radius_studs": 2.3, "collision_half_width_studs": 2.3, "collision_half_depth_studs": 1.8, "maturity_years": 5.0, "shade_tolerance": 0.42},
     "vegetation_fern": {"category": "vegetation", "description": "Forest fern cluster", "collision_radius_studs": 1.7, "collision_half_width_studs": 1.7, "collision_half_depth_studs": 1.3, "maturity_years": 4.0, "shade_tolerance": 0.92},
     "vegetation_reeds": {"category": "vegetation", "description": "Wetland reeds", "collision_radius_studs": 1.6, "collision_half_width_studs": 1.5, "collision_half_depth_studs": 1.1, "maturity_years": 3.0, "shade_tolerance": 0.22},
@@ -34,41 +41,88 @@ ASSET_CATALOG = {
     "vegetation_tropical": {"category": "vegetation", "description": "Tropical understory cluster", "collision_radius_studs": 2.1, "collision_half_width_studs": 2.1, "collision_half_depth_studs": 1.7, "maturity_years": 4.5, "shade_tolerance": 0.82},
     "vegetation_alpine": {"category": "vegetation", "description": "Low alpine or tundra shrub", "collision_radius_studs": 1.8, "collision_half_width_studs": 1.8, "collision_half_depth_studs": 1.3, "maturity_years": 6.0, "shade_tolerance": 0.35},
     "vegetation_volcanic": {"category": "vegetation", "description": "Sparse volcanic scrub", "collision_radius_studs": 1.6, "collision_half_width_studs": 1.6, "collision_half_depth_studs": 1.2, "maturity_years": 5.0, "shade_tolerance": 0.10},
+    "vegetation_moss": {"category": "vegetation", "description": "Moist forest-floor moss mat", "collision_radius_studs": 1.5, "collision_half_width_studs": 1.5, "collision_half_depth_studs": 1.4, "maturity_years": 5.0, "shade_tolerance": 0.98},
+    "vegetation_wildflowers": {"category": "vegetation", "description": "Seasonal wildflower and grass cluster", "collision_radius_studs": 1.8, "collision_half_width_studs": 1.7, "collision_half_depth_studs": 1.6, "maturity_years": 2.0, "shade_tolerance": 0.18},
+    "vegetation_bamboo": {"category": "vegetation", "description": "Temperate bamboo grove clump", "collision_radius_studs": 2.8, "collision_half_width_studs": 2.6, "collision_half_depth_studs": 2.2, "maturity_years": 7.0, "shade_tolerance": 0.48},
+    "vegetation_forest_floor": {"category": "vegetation", "description": "Layered forest-floor fern and leaf-cover cluster", "collision_radius_studs": 2.0, "collision_half_width_studs": 1.9, "collision_half_depth_studs": 1.7, "maturity_years": 4.0, "shade_tolerance": 0.94},
+    "riverbank_reeds": {"category": "riverbank", "description": "Tall river and lake-edge reeds", "collision_radius_studs": 1.8, "collision_half_width_studs": 1.7, "collision_half_depth_studs": 1.2, "maturity_years": 3.0, "shade_tolerance": 0.22},
+    "riverbank_cattails": {"category": "riverbank", "description": "Wetland cattail clump", "collision_radius_studs": 1.9, "collision_half_width_studs": 1.8, "collision_half_depth_studs": 1.2, "maturity_years": 3.5, "shade_tolerance": 0.18},
+    "riverbank_sedge": {"category": "riverbank", "description": "Low sedge and rush bank cover", "collision_radius_studs": 1.5, "collision_half_width_studs": 1.4, "collision_half_depth_studs": 1.2, "maturity_years": 2.8, "shade_tolerance": 0.35},
+    "riverbank_willow_shrub": {"category": "riverbank", "description": "Low willow and riparian shrub", "collision_radius_studs": 2.4, "collision_half_width_studs": 2.3, "collision_half_depth_studs": 2.0, "maturity_years": 6.0, "shade_tolerance": 0.72},
+    "debris_fallen_log": {"category": "debris", "description": "Fallen forest trunk with broken limbs", "collision_radius_studs": 4.5, "collision_half_width_studs": 5.8, "collision_half_depth_studs": 1.4, "decay_years": 120.0},
+    "debris_stump": {"category": "debris", "description": "Weathered cut or broken stump", "collision_radius_studs": 2.0, "collision_half_width_studs": 1.8, "collision_half_depth_studs": 1.8, "decay_years": 90.0},
+    "debris_branch_pile": {"category": "debris", "description": "Natural branch and woody debris pile", "collision_radius_studs": 2.8, "collision_half_width_studs": 2.6, "collision_half_depth_studs": 2.4, "decay_years": 45.0},
+    "debris_driftwood": {"category": "debris", "description": "Weathered driftwood at a shore or river edge", "collision_radius_studs": 3.0, "collision_half_width_studs": 4.2, "collision_half_depth_studs": 1.0, "decay_years": 70.0},
+    "ice_boulder": {"category": "ice", "description": "Blue-white glacial ice boulder", "collision_radius_studs": 4.5, "collision_half_width_studs": 4.3, "collision_half_depth_studs": 3.8},
+    "ice_spire": {"category": "ice", "description": "Tall fractured ice spire", "collision_radius_studs": 3.0, "collision_half_width_studs": 2.3, "collision_half_depth_studs": 2.1},
+    "ice_scree": {"category": "ice", "description": "Small ice and firn debris mound", "collision_radius_studs": 2.4, "collision_half_width_studs": 2.2, "collision_half_depth_studs": 1.8},
 }
 
 _TREE_ASSETS = {
-    1: (("tree_deciduous", 0.72), ("tree_pine", 0.28)),
-    2: (("tree_deciduous", 0.68), ("tree_pine", 0.32)),
-    3: (("tree_willow", 0.78), ("tree_deciduous", 0.22)),
+    1: (("tree_deciduous", 0.52), ("tree_birch", 0.18), ("tree_pine", 0.18), ("tree_cedar", 0.12)),
+    2: (("tree_deciduous", 0.32), ("tree_birch", 0.20), ("tree_maple", 0.20), ("tree_pine", 0.15), ("tree_cedar", 0.13)),
+    3: (("tree_willow", 0.66), ("tree_cedar", 0.16), ("tree_deciduous", 0.18)),
     4: (), 5: (("tree_tropical", 1.0),),
-    6: (("tree_pine", 1.0),), 7: (("tree_pine", 1.0),),
-    8: (("tree_dead", 1.0),), 9: (),
+    6: (("tree_cedar", 0.38), ("tree_pine", 0.62)),
+    7: (("tree_cedar", 0.22), ("tree_pine", 0.78)),
+    8: (("tree_dead", 0.82), ("tree_pine", 0.18)), 9: (),
 }
 _ROCK_ASSETS = {
-    1: (("rock_boulder", 1.0),),
-    2: (("rock_boulder", 0.8), ("rock_scree", 0.2)),
-    3: (("rock_boulder", 0.7), ("rock_scree", 0.3)),
-    4: (("rock_sandstone", 0.8), ("rock_boulder", 0.2)),
-    5: (("rock_boulder", 1.0),),
-    6: (("rock_scree", 0.72), ("rock_boulder", 0.28)),
-    7: (("rock_scree", 0.8), ("rock_boulder", 0.2)),
-    8: (("rock_basalt", 0.86), ("rock_scree", 0.14)),
-    9: (),
+    1: (("rock_boulder", 0.48), ("rock_granite", 0.32), ("rock_mossy", 0.20)),
+    2: (("rock_boulder", 0.36), ("rock_granite", 0.28), ("rock_mossy", 0.22), ("rock_scree", 0.14)),
+    3: (("rock_mossy", 0.48), ("rock_boulder", 0.32), ("rock_limestone", 0.20)),
+    4: (("rock_sandstone", 0.72), ("rock_limestone", 0.18), ("rock_boulder", 0.10)),
+    5: (("rock_boulder", 0.50), ("rock_mossy", 0.24), ("rock_granite", 0.26)),
+    6: (("rock_granite", 0.42), ("rock_scree", 0.40), ("rock_boulder", 0.18)),
+    7: (("rock_granite", 0.32), ("rock_scree", 0.48), ("rock_boulder", 0.20)),
+    8: (("rock_columnar_basalt", 0.62), ("rock_basalt", 0.30), ("rock_scree", 0.08)),
+    9: (("rock_sandstone", 0.30), ("rock_boulder", 0.40), ("rock_mossy", 0.30)),
 }
 _VEGETATION_ASSETS = {
-    1: (("vegetation_grass", 0.62), ("vegetation_bush", 0.38)),
-    2: (("vegetation_fern", 0.66), ("vegetation_bush", 0.34)),
-    3: (("vegetation_reeds", 0.62), ("vegetation_fern", 0.38)),
-    4: (("vegetation_cactus", 0.55), ("vegetation_grass", 0.45)),
-    5: (("vegetation_tropical", 0.72), ("vegetation_fern", 0.28)),
-    6: (("vegetation_alpine", 0.78), ("vegetation_grass", 0.22)),
-    7: (("vegetation_alpine", 1.0),),
-    8: (("vegetation_volcanic", 1.0),), 9: (),
+    1: (("vegetation_grass", 0.40), ("vegetation_wildflowers", 0.30), ("vegetation_bush", 0.18), ("vegetation_moss", 0.12)),
+    2: (("vegetation_fern", 0.34), ("vegetation_forest_floor", 0.28), ("vegetation_moss", 0.18), ("vegetation_bush", 0.12), ("vegetation_wildflowers", 0.08)),
+    3: (("vegetation_reeds", 0.34), ("vegetation_fern", 0.24), ("vegetation_moss", 0.18), ("vegetation_forest_floor", 0.24)),
+    4: (("vegetation_cactus", 0.50), ("vegetation_grass", 0.30), ("vegetation_wildflowers", 0.20)),
+    5: (("vegetation_tropical", 0.38), ("vegetation_fern", 0.25), ("vegetation_forest_floor", 0.22), ("vegetation_bamboo", 0.15)),
+    6: (("vegetation_alpine", 0.55), ("vegetation_wildflowers", 0.25), ("vegetation_moss", 0.20)),
+    7: (("vegetation_alpine", 0.68), ("vegetation_moss", 0.32)),
+    8: (("vegetation_volcanic", 0.72), ("vegetation_grass", 0.18), ("vegetation_moss", 0.10)),
+    9: (("vegetation_grass", 0.42), ("vegetation_wildflowers", 0.28), ("vegetation_moss", 0.18), ("vegetation_bush", 0.12)),
+}
+_DEBRIS_ASSETS = {
+    1: (("debris_branch_pile", 0.42), ("debris_fallen_log", 0.32), ("debris_stump", 0.26)),
+    2: (("debris_fallen_log", 0.46), ("debris_stump", 0.30), ("debris_branch_pile", 0.24)),
+    3: (("debris_fallen_log", 0.30), ("debris_driftwood", 0.36), ("debris_branch_pile", 0.34)),
+    4: (), 5: (("debris_fallen_log", 0.54), ("debris_branch_pile", 0.46)),
+    6: (("debris_fallen_log", 0.40), ("debris_branch_pile", 0.60)),
+    7: (("debris_branch_pile", 0.66), ("debris_fallen_log", 0.34)),
+    8: (("debris_branch_pile", 0.62), ("debris_fallen_log", 0.38)),
+    9: (("debris_driftwood", 0.74), ("debris_branch_pile", 0.26)),
+}
+_RIVERBANK_ASSETS = {
+    1: (("riverbank_sedge", 0.56), ("riverbank_willow_shrub", 0.24), ("riverbank_reeds", 0.20)),
+    2: (("riverbank_sedge", 0.38), ("riverbank_willow_shrub", 0.36), ("riverbank_reeds", 0.26)),
+    3: (("riverbank_reeds", 0.38), ("riverbank_cattails", 0.34), ("riverbank_sedge", 0.28)),
+    4: (("riverbank_sedge", 0.70), ("riverbank_reeds", 0.30)),
+    5: (("riverbank_reeds", 0.44), ("riverbank_willow_shrub", 0.30), ("riverbank_sedge", 0.26)),
+    6: (("riverbank_sedge", 0.55), ("riverbank_reeds", 0.45)),
+    7: (("riverbank_sedge", 0.62), ("riverbank_reeds", 0.38)),
+    8: (("riverbank_sedge", 0.72), ("riverbank_reeds", 0.28)),
+    9: (("riverbank_reeds", 0.48), ("riverbank_sedge", 0.36), ("riverbank_willow_shrub", 0.16)),
+}
+_ICE_ASSETS = {
+    1: (), 2: (), 3: (), 4: (), 5: (),
+    6: (("ice_boulder", 0.48), ("ice_spire", 0.30), ("ice_scree", 0.22)),
+    7: (("ice_boulder", 0.34), ("ice_scree", 0.42), ("ice_spire", 0.24)),
+    8: (("ice_scree", 0.68), ("ice_boulder", 0.32)), 9: (),
 }
 _CATEGORY_DEFAULTS = {
     "tree": {"spacing": 88.0, "density": 0.12, "salt": 101},
     "rock": {"spacing": 64.0, "density": 0.055, "salt": 211},
     "vegetation": {"spacing": 28.0, "density": 0.012, "salt": 307},
+    "debris": {"spacing": 52.0, "density": 0.022, "salt": 419},
+    "riverbank": {"spacing": 24.0, "density": 0.032, "salt": 523},
+    "ice": {"spacing": 56.0, "density": 0.012, "salt": 631},
 }
 
 
@@ -146,18 +200,66 @@ def _weighted_asset(options, value):
     return options[-1][0]
 
 
-def _suitability(category, biome_id, slope):
+def _biome_transition_weights(biome_grid, world_x, world_z, origin_x, origin_z,
+                              sample_width, sample_depth, radius_studs=24.0):
+    """Return a smoothed neighborhood mix so species fade across biome borders."""
+    samples = (
+        (0.0, 0.0, 0.28),
+        (-radius_studs, 0.0, 0.09), (radius_studs, 0.0, 0.09),
+        (0.0, -radius_studs, 0.09), (0.0, radius_studs, 0.09),
+        (-radius_studs, -radius_studs, 0.09), (radius_studs, -radius_studs, 0.09),
+        (-radius_studs, radius_studs, 0.09), (radius_studs, radius_studs, 0.09),
+    )
+    weights = {}
+    for offset_x, offset_z, weight in samples:
+        biome = _nearest_grid(
+            biome_grid, world_x + offset_x, world_z + offset_z,
+            origin_x, origin_z, sample_width, sample_depth,
+        )
+        weights[biome] = weights.get(biome, 0.0) + weight
+    total = sum(weights.values()) or 1.0
+    return {key: value / total for key, value in weights.items()}
+
+
+def _blend_asset_options(asset_table, biome_weights):
+    """Blend per-biome asset choices into a stable species distribution."""
+    combined = {}
+    for biome_id, biome_weight in biome_weights.items():
+        for asset_key, asset_weight in asset_table.get(biome_id, ()):
+            combined[asset_key] = combined.get(asset_key, 0.0) + biome_weight * asset_weight
+    return tuple(sorted(
+        ((key, weight) for key, weight in combined.items() if weight > 1.0e-8),
+        key=lambda pair: pair[0],
+    ))
+
+
+def _suitability(category, biome_id, slope, water_influence=0.0, snow_cover=0.0, glacier_ice=0.0):
     if category == "tree":
         biome_weight = {1: 0.32, 2: 1.0, 3: 0.84, 4: 0.0, 5: 1.0,
                         6: 0.46, 7: 0.16, 8: 0.06, 9: 0.0}.get(biome_id, 0.0)
         slope_weight = max(0.0, min(1.0, (0.58 - slope) / 0.34))
     elif category == "rock":
         biome_weight = {1: 0.55, 2: 0.48, 3: 0.60, 4: 0.86, 5: 0.52,
-                        6: 1.0, 7: 0.92, 8: 1.0, 9: 0.0}.get(biome_id, 0.0)
+                        6: 1.0, 7: 0.92, 8: 1.0, 9: 0.30}.get(biome_id, 0.0)
         slope_weight = 0.22 + 0.78 * max(0.0, min(1.0, slope))
+    elif category == "riverbank":
+        biome_weight = {1: 0.46, 2: 0.74, 3: 1.0, 4: 0.08, 5: 0.82,
+                        6: 0.38, 7: 0.30, 8: 0.22, 9: 0.72}.get(biome_id, 0.0)
+        slope_weight = max(0.0, min(1.0, (0.72 - slope) / 0.56))
+        return biome_weight * slope_weight * max(0.0, min(1.0, water_influence))
+    elif category == "ice":
+        biome_weight = {6: 0.78, 7: 1.0, 8: 0.12}.get(biome_id, 0.0)
+        cryosphere = max(float(snow_cover), float(glacier_ice) * 1.18)
+        slope_weight = 0.36 + 0.64 * max(0.0, min(1.0, slope))
+        return biome_weight * slope_weight * max(0.0, min(1.0, cryosphere))
+    elif category == "debris":
+        biome_weight = {1: 0.36, 2: 1.0, 3: 0.78, 4: 0.08, 5: 0.90,
+                        6: 0.58, 7: 0.48, 8: 0.40, 9: 0.62}.get(biome_id, 0.0)
+        slope_weight = max(0.0, min(1.0, 0.88 - slope * 0.52))
+        return biome_weight * slope_weight
     else:
         biome_weight = {1: 1.0, 2: 0.78, 3: 1.0, 4: 0.42, 5: 1.0,
-                        6: 0.48, 7: 0.24, 8: 0.10, 9: 0.0}.get(biome_id, 0.0)
+                        6: 0.48, 7: 0.24, 8: 0.10, 9: 0.30}.get(biome_id, 0.0)
         slope_weight = max(0.0, min(1.0, (0.78 - slope) / 0.48))
     return biome_weight * slope_weight
 
@@ -285,19 +387,29 @@ _BIOME_FIRE_RISK = {
 }
 _ASSET_MOISTURE_PREFERENCE = {
     "tree_deciduous": 0.62, "tree_pine": 0.38, "tree_tropical": 0.78,
-    "tree_willow": 0.92, "tree_dead": 0.25,
+    "tree_willow": 0.92, "tree_dead": 0.25, "tree_cedar": 0.58,
+    "tree_birch": 0.62, "tree_maple": 0.70,
     "vegetation_bush": 0.55, "vegetation_fern": 0.82,
     "vegetation_reeds": 0.95, "vegetation_grass": 0.42,
     "vegetation_cactus": 0.14, "vegetation_tropical": 0.78,
     "vegetation_alpine": 0.34, "vegetation_volcanic": 0.18,
+    "vegetation_moss": 0.96, "vegetation_wildflowers": 0.48,
+    "vegetation_bamboo": 0.76, "vegetation_forest_floor": 0.90,
+    "riverbank_reeds": 0.96, "riverbank_cattails": 0.98,
+    "riverbank_sedge": 0.88, "riverbank_willow_shrub": 0.90,
 }
 _ASSET_FIRE_TOLERANCE = {
     "tree_deciduous": 0.24, "tree_pine": 0.42, "tree_tropical": 0.30,
-    "tree_willow": 0.16, "tree_dead": 0.88,
+    "tree_willow": 0.16, "tree_dead": 0.88, "tree_cedar": 0.48,
+    "tree_birch": 0.30, "tree_maple": 0.22,
     "vegetation_bush": 0.34, "vegetation_fern": 0.12,
     "vegetation_reeds": 0.20, "vegetation_grass": 0.58,
     "vegetation_cactus": 0.88, "vegetation_tropical": 0.30,
     "vegetation_alpine": 0.36, "vegetation_volcanic": 0.82,
+    "vegetation_moss": 0.12, "vegetation_wildflowers": 0.42,
+    "vegetation_bamboo": 0.24, "vegetation_forest_floor": 0.10,
+    "riverbank_reeds": 0.18, "riverbank_cattails": 0.16,
+    "riverbank_sedge": 0.42, "riverbank_willow_shrub": 0.20,
 }
 
 
@@ -453,7 +565,7 @@ def _generate_seed_dispersal_candidates(
 
 def _propagate_fire_events(candidates):
     """Propagate deterministic surface fire inside the 64-stud tile interaction halo."""
-    burnables = [item for item in candidates if item["category"] in ("tree", "vegetation")]
+    burnables = [item for item in candidates if item["category"] in ("tree", "vegetation", "riverbank")]
     buckets = _spatial_buckets(burnables, _FIRE_SPREAD_RADIUS_STUDS)
     frontier = [item for item in burnables if item.get("_fire_event", False)]
     ignition_count = len(frontier)
@@ -526,10 +638,20 @@ def _ecological_snapshot(
     """Apply age-cohort growth, tree competition, shade and vegetation mortality."""
     if not enabled:
         for item in candidates:
+            asset = ASSET_CATALOG[item["asset_key"]]
+            is_debris = item["category"] == "debris"
+            decay_years = float(asset.get("decay_years", 0.0))
+            debris_age = float(item.get("_age_years", 0.0)) if is_debris else 0.0
             item["ecology"] = {
-                "age_years": 0, "growth": 1.0, "health": 1.0,
+                "age_years": int(debris_age) if is_debris else 0,
+                "growth": 1.0, "health": 1.0,
                 "biomass": 1.0 if item["category"] == "tree" else 0.0,
-                "shade": 0.0, "soil_nutrient": item.get("_soil_nutrient", 0.65),
+                "shade": 0.0,
+                "canopy_cover": round(min(1.0, float(asset.get("canopy_radius_studs", 4.0)) / 8.0), 5)
+                    if item["category"] == "tree" else 0.0,
+                "decay": round(max(0.0, min(1.0, 1.0 - debris_age / decay_years)), 5)
+                    if is_debris and decay_years > 0 else 0.0,
+                "soil_nutrient": item.get("_soil_nutrient", 0.65),
                 "water_availability": item.get("_water_availability", 0.5),
                 "drought_stress": 0.0, "fire_event": False,
                 "seedling": bool(item.get("_seedling", False)),
@@ -538,7 +660,7 @@ def _ecological_snapshot(
             item["scale"] = round(item["_base_scale"], 5)
         return candidates, 0, {"ignitions": 0, "spread": 0}
 
-    burnables = [item for item in candidates if item["category"] in ("tree", "vegetation")]
+    burnables = [item for item in candidates if item["category"] in ("tree", "vegetation", "riverbank")]
     for item in burnables:
         age = float(item["_age_years"])
         fire_risk = max(0.0, min(1.0, float(item.get("_fire_risk", 0.3))))
@@ -603,9 +725,12 @@ def _ecological_snapshot(
         if _random01(item["_cell_x"], item["_cell_z"], item["_seed"], 919) < mortality:
             rejected += 1
             continue
+        canopy_radius = float(ASSET_CATALOG[item["asset_key"]].get("canopy_radius_studs", 4.0))
+        canopy_cover = max(0.0, min(1.0, canopy_radius / 8.0 * growth * health))
         item["ecology"] = {"age_years": age, "growth": round(growth, 5),
                            "health": round(health, 5), "biomass": round(growth * health, 5),
-                           "shade": 0.0, "soil_nutrient": round(nutrient, 5),
+                           "shade": 0.0, "canopy_cover": round(canopy_cover, 5),
+                           "soil_nutrient": round(nutrient, 5),
                            "water_availability": round(moisture, 5),
                            "drought_stress": round(drought_stress, 5),
                            "fire_event": bool(fire_event),
@@ -619,10 +744,17 @@ def _ecological_snapshot(
     for item in candidates:
         if item["category"] == "tree":
             continue
-        if item["category"] == "rock":
+        if item["category"] in ("rock", "debris", "ice"):
+            asset = ASSET_CATALOG[item["asset_key"]]
+            is_debris = item["category"] == "debris"
+            decay_years = float(asset.get("decay_years", 0.0))
+            debris_age = float(item.get("_age_years", 0.0)) if is_debris else 0.0
             item["ecology"] = {
-                "age_years": 0, "growth": 1.0, "health": 1.0,
-                "biomass": 0.0, "shade": 0.0,
+                "age_years": int(debris_age) if is_debris else 0,
+                "growth": 1.0, "health": 1.0,
+                "biomass": 0.0, "shade": 0.0, "canopy_cover": 0.0,
+                "decay": round(max(0.0, min(1.0, 1.0 - debris_age / decay_years)), 5)
+                    if is_debris and decay_years > 0 else 0.0,
                 "soil_nutrient": round(float(item.get("_soil_nutrient", 0.65)), 5),
                 "water_availability": round(float(item.get("_water_availability", 0.5)), 5),
                 "drought_stress": 0.0, "fire_event": False,
@@ -650,7 +782,12 @@ def _ecological_snapshot(
                     tx, _, tz = tree["position"]
                     distance = math.hypot(x - tx, z - tz)
                     if distance < _ECOLOGY_SHADE_RADIUS_STUDS:
-                        shade += tree["ecology"]["biomass"] * max(0.0, 1.0 - distance / _ECOLOGY_SHADE_RADIUS_STUDS) * 0.72
+                        canopy_cover = float(tree["ecology"].get(
+                            "canopy_cover", tree["ecology"]["biomass"]
+                        ))
+                        shade += canopy_cover * max(
+                            0.0, 1.0 - distance / _ECOLOGY_SHADE_RADIUS_STUDS
+                        ) * 0.72
         shade = min(1.0, shade)
         tolerance = ASSET_CATALOG[item["asset_key"]].get("shade_tolerance", 0.25)
         shade_factor = max(0.0, 1.0 - shade * (1.0 - float(tolerance)))
@@ -683,7 +820,9 @@ def build_environment_manifest(
     origin_x, origin_z, vertical_range_studs, sea_level_y=0.0, seed=42,
     sample_width_studs=None, sample_depth_studs=None,
     tree_density=None, rock_density=None, vegetation_density=None,
+    debris_density=None, riverbank_density=None, ice_density=None,
     tree_spacing_studs=None, rock_spacing_studs=None, vegetation_spacing_studs=None,
+    debris_spacing_studs=None, riverbank_spacing_studs=None, ice_spacing_studs=None,
     minimum_scale=0.78, maximum_scale=1.28, max_instances_per_tile=12000,
     water_below=0.015, collision_enabled=True, collision_margin_studs=1.0,
     ecology_enabled=True, ecology_years=30, lod_enabled=True,
@@ -696,6 +835,9 @@ def build_environment_manifest(
     lod_low_distance_studs=900.0,
     lod_hysteresis_studs=40.0,
     allowed_asset_keys=None,
+    moisture_grid=None, water_proximity_grid=None,
+    snow_cover_grid=None, glacier_ice_grid=None,
+    vegetation_coverage_grid=None, geology_id_grid=None,
 ):
     """Build a tile manifest after resolving interactions in a world-space halo.
 
@@ -726,6 +868,16 @@ def build_environment_manifest(
         raise ValueError("Environmental source grids must be at least 2x2")
     for label, grid in (("slope", slope_grid), ("biome", biome_grid)):
         if len(grid) != rows or any(len(row) != columns for row in grid):
+            raise ValueError("Environmental %s grid must match the height grid" % label)
+    optional_fields = {
+        "moisture": moisture_grid, "water proximity": water_proximity_grid,
+        "snow cover": snow_cover_grid, "glacier ice": glacier_ice_grid,
+        "vegetation coverage": vegetation_coverage_grid, "geology ID": geology_id_grid,
+    }
+    for label, field in optional_fields.items():
+        if field is not None and (
+            len(field) != rows or any(len(row) != columns for row in field)
+        ):
             raise ValueError("Environmental %s grid must match the height grid" % label)
     minimum_scale, maximum_scale = _finite(minimum_scale, "Minimum scale"), _finite(maximum_scale, "Maximum scale")
     if minimum_scale < 0.25 or maximum_scale > 2.5 or maximum_scale < minimum_scale:
@@ -774,6 +926,9 @@ def build_environment_manifest(
         "tree": (tree_density, tree_spacing_studs),
         "rock": (rock_density, rock_spacing_studs),
         "vegetation": (vegetation_density, vegetation_spacing_studs),
+        "debris": (debris_density, debris_spacing_studs),
+        "riverbank": (riverbank_density, riverbank_spacing_studs),
+        "ice": (ice_density, ice_spacing_studs),
     }
     settings = {}
     for category, defaults in _CATEGORY_DEFAULTS.items():
@@ -791,7 +946,11 @@ def build_environment_manifest(
     work_min_x, work_max_x = min_x - buffer_studs, max_x + buffer_studs
     work_min_z, work_max_z = min_z - buffer_studs, max_z + buffer_studs
     emitted = []
-    asset_tables = {"tree": _TREE_ASSETS, "rock": _ROCK_ASSETS, "vegetation": _VEGETATION_ASSETS}
+    asset_tables = {
+        "tree": _TREE_ASSETS, "rock": _ROCK_ASSETS,
+        "vegetation": _VEGETATION_ASSETS, "debris": _DEBRIS_ASSETS,
+        "riverbank": _RIVERBANK_ASSETS, "ice": _ICE_ASSETS,
+    }
     if allowed_asset_keys is None:
         selected_asset_keys = set(ASSET_CATALOG)
     else:
@@ -809,7 +968,7 @@ def build_environment_manifest(
         for category, table in asset_tables.items()
     }
 
-    for category in ("tree", "rock", "vegetation"):
+    for category in ("tree", "rock", "vegetation", "debris", "riverbank", "ice"):
         category_settings = settings[category]
         density, spacing, salt = (
             category_settings["density"], category_settings["spacing_studs"],
@@ -827,9 +986,55 @@ def build_environment_manifest(
                 if not (work_min_x <= world_x < work_max_x and work_min_z <= world_z < work_max_z):
                     continue
                 biome_id = _nearest_grid(biome_grid, world_x, world_z, origin_x, origin_z, sample_width, sample_depth)
-                options = asset_tables[category].get(biome_id, ())
+                biome_weights = _biome_transition_weights(
+                    biome_grid, world_x, world_z, origin_x, origin_z,
+                    sample_width, sample_depth,
+                )
+                options = _blend_asset_options(asset_tables[category], biome_weights)
                 if not options:
                     continue
+                moisture = (
+                    max(0.0, min(1.0, _sample_grid(
+                        moisture_grid, world_x, world_z, origin_x, origin_z,
+                        sample_width, sample_depth,
+                    ))) if moisture_grid is not None else _BIOME_MOISTURE.get(biome_id, 0.5)
+                )
+                water_influence = (
+                    max(0.0, min(1.0, _sample_grid(
+                        water_proximity_grid, world_x, world_z, origin_x, origin_z,
+                        sample_width, sample_depth,
+                    ))) if water_proximity_grid is not None else max(0.0, min(1.0,
+                        0.64 * math.exp(-max(0.0, _sample_grid(
+                            height_grid, world_x, world_z, origin_x, origin_z,
+                            sample_width, sample_depth,
+                        ) - water_below) * vertical_range / 160.0) + 0.36 * moisture
+                    ))
+                )
+                snow_cover = (
+                    max(0.0, min(1.0, _sample_grid(
+                        snow_cover_grid, world_x, world_z, origin_x, origin_z,
+                        sample_width, sample_depth,
+                    ))) if snow_cover_grid is not None else 0.0
+                )
+                glacier_ice = (
+                    max(0.0, min(1.0, _sample_grid(
+                        glacier_ice_grid, world_x, world_z, origin_x, origin_z,
+                        sample_width, sample_depth,
+                    ))) if glacier_ice_grid is not None else 0.0
+                )
+                vegetation_coverage = (
+                    max(0.0, min(1.0, _sample_grid(
+                        vegetation_coverage_grid, world_x, world_z, origin_x, origin_z,
+                        sample_width, sample_depth,
+                    ))) if vegetation_coverage_grid is not None else
+                    {1: 0.72, 2: 0.88, 3: 0.68, 4: 0.10, 5: 0.94,
+                     6: 0.24, 7: 0.18, 8: 0.08, 9: 0.34}.get(biome_id, 0.45)
+                )
+                geology_id = (
+                    _nearest_grid(geology_id_grid, world_x, world_z, origin_x, origin_z,
+                                  sample_width, sample_depth)
+                    if geology_id_grid is not None else 0
+                )
                 height_value = _sample_grid(height_grid, world_x, world_z, origin_x, origin_z, sample_width, sample_depth)
                 if height_value <= water_below:
                     continue
@@ -840,9 +1045,16 @@ def build_environment_manifest(
                     sample_width, sample_depth,
                 )
                 slope = max(0.0, min(1.0, float(slope)))
-                suitability = _suitability(category, biome_id, slope)
+                suitability = _suitability(
+                    category, biome_id, slope, water_influence,
+                    snow_cover, glacier_ice,
+                )
                 if suitability <= 0:
                     continue
+                if category == "debris":
+                    suitability *= 0.25 + 0.75 * vegetation_coverage
+                elif category == "tree":
+                    suitability *= 0.68 + 0.32 * vegetation_coverage
                 cluster = _cluster_noise(world_x, world_z, seed, salt + 13)
                 probability = min(1.0, density * suitability * (0.35 + cluster * 1.3))
                 if _random01(cell_x, cell_z, seed, salt + 3) >= probability:
@@ -883,8 +1095,20 @@ def build_environment_manifest(
                     ],
                     "biome_id": biome_id, "biome": BIOME_NAMES.get(biome_id, "UNKNOWN"),
                     "surface_slope": round(slope, 6),
+                    "environmental_context": {
+                        "water_proximity": round(water_influence, 5),
+                        "snow_cover": round(snow_cover, 5),
+                        "glacier_ice": round(glacier_ice, 5),
+                        "vegetation_coverage": round(vegetation_coverage, 5),
+                        "geology_id": int(geology_id),
+                        "biome_transition": round(1.0 - max(biome_weights.values()), 5),
+                        "biome_blend": [
+                            {"biome_id": int(key), "weight": round(value, 5)}
+                            for key, value in sorted(biome_weights.items())
+                        ],
+                    },
                     "ecology": {"age_years": age, "growth": 1.0, "health": round(quality, 5),
-                                "biomass": 0.0, "shade": 0.0},
+                                "biomass": 0.0, "shade": 0.0, "canopy_cover": 0.0},
                 })
 
     seedling_candidates = []
@@ -978,7 +1202,7 @@ def build_environment_manifest(
     for item in tile_candidates:
         item.pop("_priority", None)
     tile_candidates.sort(key=lambda item: item["id"])
-    counts = {category: 0 for category in ("tree", "rock", "vegetation")}
+    counts = {category: 0 for category in settings}
     for item in tile_candidates:
         counts[item["category"]] += 1
     return {
@@ -992,6 +1216,14 @@ def build_environment_manifest(
         },
         "generation": {
             "seed": seed, "world_anchored_lattice": True, "cluster_scale_studs": 420.0,
+            "ecosystem_model": "biome-transition species blending, riparian/wetland suitability, age-cohort ecology, deadwood decay, forest canopy and snow/glacier-driven ice features",
+            "environmental_fields": {
+                "water_proximity": "surface water influence field; riverbank placement is weighted by proximity and moisture",
+                "snow_cover": "snow cover classifier field",
+                "glacier_ice": "glacier ice classifier field",
+                "vegetation_coverage": "continuous surface vegetation coverage field",
+                "geology_id": "surface geology class when available",
+            },
             "minimum_scale": minimum_scale, "maximum_scale": maximum_scale,
             "max_instances_per_tile": max_instances_per_tile,
             "candidate_count_before_interactions": candidate_count,
@@ -1037,6 +1269,13 @@ def build_environment_manifest(
             },
             "max_interaction_buffer_studs": buffer_studs,
             "candidate_count_before_budget": before_budget, "counts": counts,
+            "ecosystem_groups": {
+                "forest": ["tree", "vegetation"],
+                "riparian": ["riverbank"],
+                "natural_debris": ["debris"],
+                "geology": ["rock"],
+                "cryosphere": ["ice"],
+            },
             "categories": settings,
             "asset_keys": sorted(selected_asset_keys),
         },

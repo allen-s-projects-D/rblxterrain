@@ -759,7 +759,9 @@ local function prepareFiles(files, fileAliases)
             if type(placement) ~= "table" or
                 type(placement.id) ~= "string" or placement.id == "" or seenIds[placement.id] or
                 type(placement.asset_key) ~= "string" or not knownAssets[placement.asset_key] or
-                (placement.category ~= "tree" and placement.category ~= "rock" and placement.category ~= "vegetation") or
+                (placement.category ~= "tree" and placement.category ~= "rock" and
+                    placement.category ~= "vegetation" and placement.category ~= "riverbank" and
+                    placement.category ~= "debris" and placement.category ~= "ice") or
                 type(placement.position) ~= "table" or #placement.position ~= 3 or
                 type(placement.normal) ~= "table" or #placement.normal ~= 3 then
                 error("Instances.json contains an invalid placement at index " .. tostring(index))
@@ -817,6 +819,8 @@ local function prepareFiles(files, fileAliases)
                     soil_nutrient = {0, 1},
                     water_availability = {0, 1},
                     drought_stress = {0, 1},
+                    canopy_cover = {0, 1},
+                    decay = {0, 1},
                 }) do
                     if ecology[field] ~= nil then
                         local value = tonumber(ecology[field])
@@ -828,6 +832,53 @@ local function prepareFiles(files, fileAliases)
                 for _, field in ipairs({"fire_event", "seedling"}) do
                     if ecology[field] ~= nil and type(ecology[field]) ~= "boolean" then
                         error("Instances.json contains invalid " .. field .. " metadata at placement " .. tostring(index))
+                    end
+                end
+                local context = placement.environmental_context
+                if context ~= nil then
+                    if type(context) ~= "table" then
+                        error("Instances.json contains invalid environmental_context at placement " .. tostring(index))
+                    end
+                    for field, bounds in pairs({
+                        water_proximity = {0, 1},
+                        snow_cover = {0, 1},
+                        glacier_ice = {0, 1},
+                        vegetation_coverage = {0, 1},
+                        biome_transition = {0, 1},
+                    }) do
+                        if context[field] ~= nil then
+                            local value = tonumber(context[field])
+                            if not meshIsFinite(value) or value < bounds[1] or value > bounds[2] then
+                                error("Instances.json contains invalid environmental context " .. field .. " at placement " .. tostring(index))
+                            end
+                        end
+                    end
+                    if context.geology_id ~= nil then
+                        local geologyId = tonumber(context.geology_id)
+                        if not meshIsFinite(geologyId) or geologyId < 0 or geologyId > 65535 or geologyId % 1 ~= 0 then
+                            error("Instances.json contains an invalid geology ID at placement " .. tostring(index))
+                        end
+                    end
+                    if context.biome_blend ~= nil then
+                        if type(context.biome_blend) ~= "table" or #context.biome_blend > 9 then
+                            error("Instances.json contains an invalid biome blend at placement " .. tostring(index))
+                        end
+                        local weightTotal = 0
+                        for _, blend in ipairs(context.biome_blend) do
+                            if type(blend) ~= "table" then
+                                error("Instances.json contains an invalid biome blend entry at placement " .. tostring(index))
+                            end
+                            local biomeId = tonumber(blend.biome_id)
+                            local weight = tonumber(blend.weight)
+                            if not meshIsFinite(biomeId) or biomeId < 1 or biomeId > 255 or biomeId % 1 ~= 0 or
+                                not meshIsFinite(weight) or weight < 0 or weight > 1 then
+                                error("Instances.json contains an invalid biome blend entry at placement " .. tostring(index))
+                            end
+                            weightTotal += weight
+                        end
+                        if #context.biome_blend > 0 and math.abs(weightTotal - 1.0) > 0.02 then
+                            error("Instances.json biome blend weights do not sum to one at placement " .. tostring(index))
+                        end
                     end
                 end
             end
@@ -2234,9 +2285,34 @@ local function placeEnvironmentInstances(data)
             end
             clone:SetAttribute("RBLXTerrainFireEvent", placement.ecology.fire_event == true)
             clone:SetAttribute("RBLXTerrainSeedling", placement.ecology.seedling == true)
+            if placement.ecology.canopy_cover ~= nil then
+                clone:SetAttribute("RBLXTerrainCanopyCover", placement.ecology.canopy_cover)
+            end
+            if placement.ecology.decay ~= nil then
+                clone:SetAttribute("RBLXTerrainDecay", placement.ecology.decay)
+            end
         end
         if placement.collision_radius_studs then
             clone:SetAttribute("RBLXTerrainCollisionRadiusStuds", placement.collision_radius_studs)
+        end
+        if placement.environmental_context then
+            local context = placement.environmental_context
+            for sourceKey, attributeName in pairs({
+                water_proximity = "RBLXTerrainWaterProximity",
+                snow_cover = "RBLXTerrainSnowCover",
+                glacier_ice = "RBLXTerrainGlacierIce",
+                vegetation_coverage = "RBLXTerrainVegetationCoverage",
+                biome_transition = "RBLXTerrainBiomeTransition",
+                geology_id = "RBLXTerrainGeologyId",
+            }) do
+                local value = context[sourceKey]
+                if type(value) == "number" then
+                    clone:SetAttribute(attributeName, value)
+                end
+            end
+            if type(context.biome_blend) == "table" then
+                clone:SetAttribute("RBLXTerrainBiomeBlend", HttpService:JSONEncode(context.biome_blend))
+            end
         end
         local worldPosition = target.Position
         local sectorX = math.floor(worldPosition.X / spatialSectorSize)
@@ -2271,12 +2347,12 @@ local function placeEnvironmentInstances(data)
         end
     end
     if not importCancelled then
+        local counts = manifest.generation.counts or {}
         setStatus(string.format(
-            "Placed %d environment instances in %d stream sectors for %s (%d trees, %d rocks, %d vegetation).",
+            "Placed %d ecosystem instances in %d stream sectors for %s (%d trees, %d rocks, %d ground plants, %d riparian plants, %d debris pieces, %d ice features).",
             placed, spatialSectorCount, tileName,
-            manifest.generation.counts.tree or 0,
-            manifest.generation.counts.rock or 0,
-            manifest.generation.counts.vegetation or 0
+            counts.tree or 0, counts.rock or 0, counts.vegetation or 0,
+            counts.riverbank or 0, counts.debris or 0, counts.ice or 0
         ))
     end
 end
@@ -3349,10 +3425,17 @@ local STARTER_ASSET_PRESETS = {
     tree_tropical = {kind="tropical", radius=8.0, height=24, color=Color3.fromRGB(38,128,73)},
     tree_willow = {kind="willow", radius=7.5, height=20, color=Color3.fromRGB(113,145,75)},
     tree_dead = {kind="dead", radius=5.0, height=18, color=Color3.fromRGB(88,75,62)},
+    tree_cedar = {kind="cedar", radius=6.5, height=30, color=Color3.fromRGB(49,94,64)},
+    tree_birch = {kind="birch", radius=6.2, height=22, color=Color3.fromRGB(114,143,91)},
+    tree_maple = {kind="maple", radius=6.8, height=20, color=Color3.fromRGB(91,126,57)},
     rock_boulder = {kind="rock", radius=4.0, color=Color3.fromRGB(105,108,111)},
     rock_basalt = {kind="rock", radius=4.2, color=Color3.fromRGB(52,59,66)},
     rock_scree = {kind="scree", radius=2.2, color=Color3.fromRGB(127,126,120)},
     rock_sandstone = {kind="rock", radius=4.5, color=Color3.fromRGB(156,111,79)},
+    rock_granite = {kind="rock", radius=5.4, color=Color3.fromRGB(117,119,123)},
+    rock_limestone = {kind="rock", radius=5.1, color=Color3.fromRGB(181,173,146)},
+    rock_mossy = {kind="rock", radius=4.2, color=Color3.fromRGB(91,112,78)},
+    rock_columnar_basalt = {kind="columnar", radius=6.0, color=Color3.fromRGB(48,57,66)},
     vegetation_bush = {kind="bush", radius=2.3, color=Color3.fromRGB(70,117,57)},
     vegetation_fern = {kind="fern", radius=1.7, color=Color3.fromRGB(60,132,73)},
     vegetation_reeds = {kind="reeds", radius=1.6, color=Color3.fromRGB(128,139,70)},
@@ -3361,6 +3444,21 @@ local STARTER_ASSET_PRESETS = {
     vegetation_tropical = {kind="bush", radius=2.1, color=Color3.fromRGB(44,137,82)},
     vegetation_alpine = {kind="bush", radius=1.8, color=Color3.fromRGB(118,132,91)},
     vegetation_volcanic = {kind="bush", radius=1.6, color=Color3.fromRGB(100,91,71)},
+    vegetation_moss = {kind="moss", radius=1.5, color=Color3.fromRGB(65,112,58)},
+    vegetation_wildflowers = {kind="flowers", radius=1.8, color=Color3.fromRGB(176,123,126)},
+    vegetation_bamboo = {kind="bamboo", radius=2.8, color=Color3.fromRGB(96,137,65)},
+    vegetation_forest_floor = {kind="forest_floor", radius=2.0, color=Color3.fromRGB(63,118,74)},
+    riverbank_reeds = {kind="reeds", radius=1.8, color=Color3.fromRGB(128,139,70)},
+    riverbank_cattails = {kind="cattails", radius=1.9, color=Color3.fromRGB(112,129,69)},
+    riverbank_sedge = {kind="grass", radius=1.5, color=Color3.fromRGB(119,145,75)},
+    riverbank_willow_shrub = {kind="bush", radius=2.4, color=Color3.fromRGB(91,125,66)},
+    debris_fallen_log = {kind="log", radius=4.5, color=Color3.fromRGB(99,72,48)},
+    debris_stump = {kind="stump", radius=2.0, color=Color3.fromRGB(111,83,57)},
+    debris_branch_pile = {kind="branches", radius=2.8, color=Color3.fromRGB(104,78,53)},
+    debris_driftwood = {kind="driftwood", radius=3.0, color=Color3.fromRGB(151,126,93)},
+    ice_boulder = {kind="ice", radius=4.5, color=Color3.fromRGB(163,205,222)},
+    ice_spire = {kind="ice_spire", radius=3.0, color=Color3.fromRGB(177,221,237)},
+    ice_scree = {kind="ice_scree", radius=2.4, color=Color3.fromRGB(194,216,218)},
 }
 
 local function addStarterPart(model, name, size, cframe, color, material, shape, canCollide)
@@ -3441,7 +3539,8 @@ local function buildStarterAsset(assetKey, preset)
         return part
     end
 
-    if preset.kind == "tree" or preset.kind == "pine" or preset.kind == "tropical" or
+    if preset.kind == "tree" or preset.kind == "pine" or preset.kind == "cedar" or
+        preset.kind == "birch" or preset.kind == "maple" or preset.kind == "tropical" or
         preset.kind == "willow" or preset.kind == "dead" then
         local height = preset.height
         local segmentHeight = height / 4
@@ -3453,10 +3552,10 @@ local function buildStarterAsset(assetKey, preset)
                 (segment % 2 == 0 and 1 or -1) * 0.018, (segment - 2) * 2
             )
         end
-        if preset.kind == "pine" then
+        if preset.kind == "pine" or preset.kind == "cedar" then
             for tier = 1, 5 do
                 local y = height * (0.26 + tier * 0.135)
-                local radius = 6.1 * (1 - tier * 0.145)
+                local radius = (preset.kind == "cedar" and 4.8 or 6.1) * (1 - tier * 0.145)
                 leaf("NeedleCore" .. tier, Vector3.new(0, y, 0),
                     Vector3.new(radius * 1.5, height * 0.23, radius * 1.5),
                     tier * 0.17, 0)
@@ -3533,23 +3632,68 @@ local function buildStarterAsset(assetKey, preset)
                     angle, 0.06 * (index % 3))
             end
         end
-    elseif preset.kind == "rock" or preset.kind == "scree" then
+    elseif preset.kind == "rock" or preset.kind == "scree" or preset.kind == "columnar" then
         local size = preset.kind == "scree" and 3.4 or 7.5
-        for index = 1, 7 do
-            local angle = (index - 1) * math.pi * 2 / 7
-            local offset = preset.kind == "scree" and 1.6 or 1.8
-            local massSize = size * (0.58 + (index % 4) * 0.13)
-            addStarterPart(model, "RockMass" .. tostring(index),
-                Vector3.new(massSize, massSize * (0.58 + (index % 3) * 0.08), massSize * 0.84),
-                CFrame.new(math.cos(angle) * offset, size * (0.28 + (index % 3) * 0.055),
-                    math.sin(angle) * offset)
-                    * CFrame.Angles(index * 0.13, angle, index * 0.09),
-                preset.color, Enum.Material.Rock,
-                index % 2 == 0 and Enum.PartType.Wedge or Enum.PartType.Ball, true)
+        if preset.kind == "columnar" then
+            for index = 1, 9 do
+                local angle = (index - 1) * math.pi * 2 / 9
+                local height = 7.0 + (index % 4) * 2.5
+                local radius = 2.2 + (index % 3) * 0.45
+                addStarterPart(model, "BasaltColumn" .. index,
+                    Vector3.new(radius, height, radius),
+                    CFrame.new(math.cos(angle) * 3.0, height * 0.5, math.sin(angle) * 3.0)
+                        * CFrame.Angles(0, angle, (index % 2 == 0 and 1 or -1) * 0.06),
+                    preset.color, Enum.Material.Basalt, Enum.PartType.Block, true)
+            end
+        else
+            for index = 1, 7 do
+                local angle = (index - 1) * math.pi * 2 / 7
+                local offset = preset.kind == "scree" and 1.6 or 1.8
+                local massSize = size * (0.58 + (index % 4) * 0.13)
+                addStarterPart(model, "RockMass" .. tostring(index),
+                    Vector3.new(massSize, massSize * (0.58 + (index % 3) * 0.08), massSize * 0.84),
+                    CFrame.new(math.cos(angle) * offset, size * (0.28 + (index % 3) * 0.055),
+                        math.sin(angle) * offset)
+                        * CFrame.Angles(index * 0.13, angle, index * 0.09),
+                    preset.color, Enum.Material.Rock,
+                    index % 2 == 0 and Enum.PartType.Wedge or Enum.PartType.Ball, true)
+            end
+            addStarterPart(model, "RockCrest", Vector3.new(size * 0.72, size * 0.45, size * 0.72),
+                CFrame.new(0, size * 0.72, 0) * CFrame.Angles(0.2, 0.4, -0.12),
+                shade(-0.08), Enum.Material.Rock, Enum.PartType.Wedge, true)
         end
-        addStarterPart(model, "RockCrest", Vector3.new(size * 0.72, size * 0.45, size * 0.72),
-            CFrame.new(0, size * 0.72, 0) * CFrame.Angles(0.2, 0.4, -0.12),
-            shade(-0.08), Enum.Material.Rock, Enum.PartType.Wedge, true)
+    elseif preset.kind == "ice" or preset.kind == "ice_spire" or preset.kind == "ice_scree" then
+        local height = preset.kind == "ice_spire" and 12 or (preset.kind == "ice_scree" and 2.8 or 6.2)
+        local width = preset.kind == "ice_scree" and 3.8 or 4.6
+        for index = 1, (preset.kind == "ice" and 7 or 5) do
+            local angle = (index - 1) * math.pi * 2 / 7
+            local taper = preset.kind == "ice_spire" and (1.0 - index * 0.055) or 1.0
+            addStarterPart(model, "IceFacet" .. index,
+                Vector3.new(width * taper, height * (0.65 + (index % 3) * 0.12), width * 0.82 * taper),
+                CFrame.new(math.cos(angle) * 1.1, height * 0.35, math.sin(angle) * 1.1)
+                    * CFrame.Angles(0.12 * index, angle, 0.04 * (index % 2)),
+                preset.color, Enum.Material.Ice,
+                index % 2 == 0 and Enum.PartType.Wedge or Enum.PartType.Block, false)
+        end
+    elseif preset.kind == "log" or preset.kind == "driftwood" or preset.kind == "stump" or preset.kind == "branches" then
+        if preset.kind == "stump" then
+            addStarterPart(model, "BrokenStump", Vector3.new(2.2,4.2,2.2),
+                CFrame.new(0,2.1,0) * CFrame.Angles(0.08,0.0,0.03),
+                preset.color, Enum.Material.Wood, Enum.PartType.Cylinder, true)
+            addStarterPart(model, "CutFace", Vector3.new(2.0,0.18,2.0),
+                CFrame.new(0,4.25,0), Color3.fromRGB(158,128,88), Enum.Material.Wood, Enum.PartType.Cylinder, false)
+        else
+            local count = preset.kind == "branches" and 9 or 3
+            for index = 1, count do
+                local angle = (index - 1) * math.pi * 2 / count
+                local length = preset.kind == "branches" and (3.5 + index % 4) or (7.0 + index % 3 * 2.0)
+                local diameter = preset.kind == "branches" and 0.35 or 0.9
+                local middle = Vector3.new(math.cos(angle) * 1.3, diameter * 0.5, math.sin(angle) * 1.3)
+                addStarterPart(model, "WoodDebris" .. index, Vector3.new(diameter,length,diameter),
+                    CFrame.new(middle) * CFrame.Angles(math.pi * 0.5, 0, -angle),
+                    preset.color, Enum.Material.Wood, Enum.PartType.Cylinder, preset.kind ~= "branches")
+            end
+        end
     elseif preset.kind == "cactus" then
         addStarterPart(model, "CactusBody", Vector3.new(1.8,8.5,1.8),
             CFrame.new(0,4.25,0), preset.color, Enum.Material.Grass, Enum.PartType.Cylinder, true)
@@ -3565,19 +3709,46 @@ local function buildStarterAsset(assetKey, preset)
                 preset.color, Enum.Material.Grass, Enum.PartType.Cylinder, false)
         end
     else
-        local count = preset.kind == "reeds" and 13
-            or ((preset.kind == "grass" or preset.kind == "fern") and 12 or 10)
+        local count = (preset.kind == "reeds" or preset.kind == "cattails") and 13
+            or ((preset.kind == "grass" or preset.kind == "fern" or preset.kind == "forest_floor") and 12 or 10)
         for index = 1, count do
             local angle = (index - 1) * math.pi * (3 - math.sqrt(5))
             local radius = preset.radius * (0.35 + (index % 4) * 0.19)
-            local height = preset.kind == "reeds" and (4.5 + index % 5) or (2.4 + index % 4 * 0.48)
+            local height = (preset.kind == "reeds" or preset.kind == "cattails")
+                and (4.5 + index % 5) or (2.4 + index % 4 * 0.48)
             local x, z = math.cos(angle)*radius, math.sin(angle)*radius
-            if preset.kind == "grass" or preset.kind == "reeds" then
+            if preset.kind == "moss" then
+                addStarterPart(model, "MossPad" .. index, Vector3.new(3.0,0.28,2.5),
+                    CFrame.new(x,0.14,z) * CFrame.Angles(0,angle,0),
+                    shade((index % 5 - 2) * 0.04), Enum.Material.Grass, Enum.PartType.Ball, false)
+            elseif preset.kind == "bamboo" then
+                for stalk = 1, 3 do
+                    local stalkX = x + (stalk - 2) * 0.55
+                    local stalkHeight = 8.0 + ((index + stalk) % 5) * 1.8
+                    addStarterPart(model, "BambooStalk" .. index .. "_" .. stalk,
+                        Vector3.new(0.48,stalkHeight,0.48),
+                        CFrame.new(stalkX,stalkHeight*0.5,z)
+                            * CFrame.Angles(0,angle,((index + stalk) % 3 - 1) * 0.025),
+                        shade(0.02), Enum.Material.Grass, Enum.PartType.Cylinder, false)
+                end
+            elseif preset.kind == "flowers" then
+                addStarterPart(model, "FlowerStem" .. index, Vector3.new(0.16,height,0.16),
+                    CFrame.new(x,height*0.5,z), Color3.fromRGB(76,116,56),
+                    Enum.Material.Grass, Enum.PartType.Cylinder, false)
+                addLeaf(model, "FlowerHead" .. index,
+                    Vector3.new(x,height,z), Vector3.new(0.95,0.55,0.95),
+                    index % 2 == 0 and preset.color or Color3.fromRGB(226,199,129))
+            elseif preset.kind == "grass" or preset.kind == "reeds" or preset.kind == "cattails" then
                 addStarterPart(model, "Blade" .. tostring(index),
                     Vector3.new(0.24,height,0.24),
                     CFrame.new(x,height*0.5,z) * CFrame.Angles(0,angle,math.cos(angle)*0.12),
                     shade((index % 4 - 2) * 0.04), Enum.Material.Grass, Enum.PartType.Block, false)
-            elseif preset.kind == "fern" then
+                if preset.kind == "cattails" then
+                    addStarterPart(model, "CattailHead" .. index, Vector3.new(0.45,1.25,0.45),
+                        CFrame.new(x,height + 0.45,z), Color3.fromRGB(111,74,45),
+                        Enum.Material.Wood, Enum.PartType.Cylinder, false)
+                end
+            elseif preset.kind == "fern" or preset.kind == "forest_floor" then
                 for frond = 1, 3 do
                     leaf("Fern" .. index .. "_" .. frond,
                         Vector3.new(x * frond * 0.36, height * frond * 0.36,
@@ -3604,7 +3775,8 @@ local function buildStarterAsset(assetKey, preset)
     lod2.Name = "RBLXTerrainLOD2"
     lod2.Parent = model
     local height = preset.height or 8
-    if preset.kind == "tree" or preset.kind == "pine" or preset.kind == "tropical" or
+    if preset.kind == "tree" or preset.kind == "pine" or preset.kind == "cedar" or
+        preset.kind == "birch" or preset.kind == "maple" or preset.kind == "tropical" or
         preset.kind == "willow" or preset.kind == "dead" then
         addStarterPart(lod1, "Trunk", Vector3.new(1.1,height,1.1),
             CFrame.new(0,height*0.5,0), Color3.fromRGB(103,76,51),
@@ -3616,12 +3788,23 @@ local function buildStarterAsset(assetKey, preset)
             Enum.Material.Wood, Enum.PartType.Block, false)
         addLeaf(lod2, "Canopy", Vector3.new(0,height*0.79,0),
             Vector3.new(preset.radius*2.4,height*0.42,preset.radius*2.4), preset.color)
-    elseif preset.kind == "rock" or preset.kind == "scree" then
+    elseif preset.kind == "rock" or preset.kind == "scree" or preset.kind == "columnar" then
         local size = preset.kind == "scree" and 3.4 or 7.5
         addStarterPart(lod1, "Rock", Vector3.new(size*1.8,size*1.15,size*1.55),
             CFrame.new(0,size*0.52,0), preset.color, Enum.Material.Rock, Enum.PartType.Ball, false)
         addStarterPart(lod2, "Rock", Vector3.new(size*2.0,size*0.85,size*1.7),
             CFrame.new(0,size*0.42,0), preset.color, Enum.Material.Rock, Enum.PartType.Ball, false)
+    elseif preset.kind == "ice" or preset.kind == "ice_spire" or preset.kind == "ice_scree" then
+        local size = preset.radius * 1.7
+        addStarterPart(lod1, "IceMass", Vector3.new(size,size*1.2,size),
+            CFrame.new(0,size*0.55,0), preset.color, Enum.Material.Ice, Enum.PartType.Wedge, false)
+        addStarterPart(lod2, "IceMass", Vector3.new(size*1.3,size*0.8,size*1.2),
+            CFrame.new(0,size*0.4,0), preset.color, Enum.Material.Ice, Enum.PartType.Ball, false)
+    elseif preset.kind == "log" or preset.kind == "driftwood" or preset.kind == "stump" or preset.kind == "branches" then
+        addStarterPart(lod1, "WoodMass", Vector3.new(1.0,5.5,1.0),
+            CFrame.new(0,0.55,0), preset.color, Enum.Material.Wood, Enum.PartType.Cylinder, false)
+        addStarterPart(lod2, "WoodMass", Vector3.new(1.4,4.0,1.4),
+            CFrame.new(0,0.7,0), preset.color, Enum.Material.Wood, Enum.PartType.Cylinder, false)
     else
         local size = math.max(1.5, preset.radius * (preset.kind == "grass" and 1.1 or 1.5))
         addLeaf(lod1, "Foliage", Vector3.new(0,size*0.5,0),

@@ -88,6 +88,6 @@ The exporter checks neighboring tile extents, elevation steps, material and biom
  
 ## Large-world vegetation sectors and streaming
 
-Environment instances are placed beneath `Workspace/RBLX_Environment/<TileName>`, grouped into spatial-sector Models on a 256-stud X/Z grid. Each sector records its cell coordinates and size, uses `ModelStreamingMode.Atomic`, and requests `ModelLevelOfDetail.SLIM`. This lets Roblox stream a nearby vegetation/rock cluster as a unit and simplify it at distance; authored per-asset custom LOD groups continue to work inside the sector.
+Environment instances from all six families are placed beneath `Workspace/RBLX_Environment/<TileName>`, grouped into spatial-sector Models on a 256-stud X/Z grid. Each sector records its cell coordinates and size, uses `ModelStreamingMode.Atomic`, and requests `ModelLevelOfDetail.SLIM`. This lets Roblox stream nearby forest, ground-cover, riparian, rock, deadwood and ice groups as a unit and simplify them at distance; authored per-asset custom LOD groups continue to work inside the sector.
 
 The contents remain authored Model/BasePart clones. Sector grouping is not GPU hardware instancing and does not reduce the number of authored placements in the package. Keep persistent models to an absolute minimum, keep each sector spatially local, and test with Workspace streaming enabled. Validate dense areas and repeated crossings on the lowest-spec client you support; see `docs/STUDIO_VALIDATION.md`.
