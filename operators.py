@@ -2043,6 +2043,13 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
                     candidate[:] = cached
                     yield {"stage": "erosion", "progress": 1.0, "message": "Reused cached hydraulic erosion field"}
                     return candidate
+                if settings.generation_use_process_worker:
+                    from .rblxterrain.workers import generate_grid_process_steps
+                    result = yield from generate_grid_process_steps(
+                        "hydraulic_erosion", candidate, parameters
+                    )
+                    store_cached_key("terrain-layer", key, result)
+                    return result
                 yield from iter_hydraulic_erosion(
                     candidate, parameters["iterations"], parameters["rain"],
                     parameters["capacity"], parameters["deposition"], parameters["seed"],
@@ -2099,6 +2106,19 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
                     candidate[:] = cached
                     yield {"stage": "thermal", "progress": 1.0, "message": "Reused cached thermal/scree field"}
                     return candidate
+                if settings.generation_use_process_worker:
+                    from .rblxterrain.workers import generate_grid_process_steps
+                    candidate_result = yield from generate_grid_process_steps(
+                        "thermal_scree",
+                        candidate,
+                        {
+                            **parameters,
+                            "spacing_x": float(cfg.width) / max(1, len(candidate[0]) - 1),
+                            "spacing_y": float(cfg.depth) / max(1, len(candidate) - 1),
+                        },
+                    )
+                    store_cached_key("terrain-layer", key, candidate_result)
+                    return candidate_result
                 if iterations:
                     yield from iter_thermal_erosion(
                         candidate, iterations, parameters["talus"], parameters["strength"],
