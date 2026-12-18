@@ -133,3 +133,37 @@ The native Terrain colormap remains restricted to exact RGB entries from the act
 The native terrain surface still inherits Roblox's 4 × 4 × 4 stud voxel grid. Smoother occupancy does not provide arbitrary geometric resolution. Use the custom mesh route for high-control cliffs, overhangs, layered outcrops, detailed debris fans and other features that need geometry beyond the voxel grid.
 
 Expanded Terrain must be enabled in Studio before using additional terrain material slots or MaterialVariants. Custom slots remain limited to the add-on's validated slot range (23–63) and are configured only when the target slots are available. Verify the package's exact palette snapshot and the Studio companion's material compatibility report before applying a tile.
+
+
+## Manifest-driven Studio world import (StudioHandoff v2)
+
+The root StudioHandoff.json now describes one complete import rather than a list of unrelated manual actions. The exporter writes a flat, uniquely named StudioImport_* payload file for every tile dependency and every referenced mesh package file. This is deliberate: Studio's file picker returns File instances by basename, not a navigable directory tree, so the root handoff plus its staged aliases must be selected together.
+
+1. Export the complete world and run **Validate Existing Export Package**. The handoff is importable only when the package audit is valid and all expected tiles are selected.
+2. In the RBLX Terrain Studio companion, click **Import complete world from StudioHandoff.json**. Select the root StudioHandoff.json and every filename listed by studio_import_files in the same multi-file picker operation. Do not rename the staged files.
+3. The plugin validates the handoff version, complete rectangular row/column grid, unique dependencies, tile metadata and raw payload dimensions, material palette, geology data, neighboring-tile report, water and MeshPart packages, environment templates, target grid alignment and replacement destinations before the first Terrain write.
+4. It imports native voxel Terrain tile-by-tile, then places the matching environment instances, hydrology meshes (rivers, lake surfaces, waterfalls and runoff), and optional custom MeshPart chunks. Each Terrain tile is read back at its unique corner and center sample locations before the import continues.
+5. Progress is reported during preflight and bounded Terrain/mesh/environment batches. **Cancel** stops at the next safe operation boundary. A preflight failure makes no changes; an import failure or cancellation records the partial work as one Studio Undo action.
+
+### Destination safety and large worlds
+
+Native Terrain imports are recorded in Workspace/RBLX_Terrain_ImportRegistry with their exact 4-stud-aligned bounds and package ID. Re-import is permitted only for a registered tile with the same name and exact bounds. A new unregistered tile is checked for existing non-Air Terrain before writing; overlapping or differently sized registered regions are rejected. Use the original tile grid when updating an imported world. Repartitioning a registered world requires undoing/removing its old Terrain first.
+
+The importer writes in blocks of at most 1,000,000 voxels, below Roblox's documented 4,194,304-voxel maximum for each Terrain API operation. All ReadVoxels/WriteVoxelChannels regions use resolution 4 and grid-aligned bounds. Exported terrain tile raster axes remain capped at 4,096 samples.
+
+For a first import whose target region contains more than 4,194,304 total voxels, the plugin cannot afford to read every voxel to prove that the destination is empty. After independently verifying that the entire target region is empty, an operator may set the Workspace attribute RBLXTerrainAllowUnregisteredTerrainWrite to true and retry. This is an explicit trust-based bypass of the empty-region scan, not an automatic emptiness check. Remove/disable the attribute after the first successful import; subsequent replacements of the same registered tile use the exact-bounds registry and do not need the bypass. Never enable it over terrain that must be preserved.
+
+Studio's multi-file picker rejects a selection if any individual file exceeds 100 MB. The exporter keeps each tile's staged raw stream below that per-file bound at the 4,096-pixel tile limit. The mesh importer also enforces its existing 128 MiB mesh / 64 MiB texture package budgets; split oversized mesh packages before handoff. Environment geometry is not embedded in the handoff: the destination place must contain the referenced authored Model/BasePart templates under ServerStorage/RBLXTerrainAssets.
+
+### Export-time tile continuity report
+
+Before import, the package audit compares every adjacent tile pair in the selected export:
+
+- shared world-space tile extents and row/column adjacency;
+- neighboring height samples using the shared, fixed elevation mapping (extreme steps are errors; large local steps are warnings);
+- material RGB and biome ID border differences (diagnostics, since a real material/biome boundary may cross a tile edge);
+- cave portal counts and matching network/world-space positions;
+- water mesh binary integrity plus exact shared boundary edges between nearby chunks of the same reach/lake feature;
+- mesh collision binary/piece integrity and the aligned native Terrain sample boundary.
+
+The report intentionally does not claim to prove Roblox physics contact or every water-to-bank/junction connection. Those require the Studio visual, walk/raycast and save/reopen acceptance checks in docs/STUDIO_VALIDATION.md. A legitimate material/biome transition is reported as a warning rather than being treated as corrupt geometry.

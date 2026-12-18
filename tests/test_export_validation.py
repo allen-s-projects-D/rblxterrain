@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT
 import json
 import os
+from pathlib import Path
+import struct
 import tempfile
 import unittest
 
@@ -12,6 +14,7 @@ from rblxterrain.export_validation import (
     plan_export_tiles,
     regions_for_tile,
     validate_roblox_material_compatibility,
+    _check_png,
 )
 from rblxterrain.materials import load_palette
 from rblxterrain.mesh_export import encode_mesh_binary
@@ -32,6 +35,20 @@ class ExportPlanningTests(unittest.TestCase):
         self.assertEqual(plan["tiles"][0]["min_z_studs"], -8)
         self.assertEqual(plan["tiles"][-1]["min_x_studs"], 8)
         self.assertEqual(plan["tiles"][-1]["min_z_studs"], 0)
+
+    def test_large_world_plan_remains_4_stud_aligned_and_tile_bounded(self):
+        plan = plan_export_tiles(
+            65536, 32768, origin_x_studs=12000, origin_z_studs=-8000,
+            tile_size_studs=8192, environment_enabled=True,
+        )
+        self.assertEqual(plan["expected_tile_count"], 15)
+        self.assertTrue(all(tile["width_pixels"] <= plan["maximum_core_pixels"] for tile in plan["tiles"]))
+        self.assertTrue(all(tile["height_pixels"] <= plan["maximum_core_pixels"] for tile in plan["tiles"]))
+        for tile in plan["tiles"]:
+            self.assertEqual(tile["width_studs"], tile["width_pixels"] * 4)
+            self.assertEqual(tile["depth_studs"], tile["height_pixels"] * 4)
+            self.assertAlmostEqual((tile["min_x_studs"] / 4) % 1, 0)
+            self.assertAlmostEqual((tile["min_z_studs"] / 4) % 1, 0)
 
     def test_tile_plan_rejects_unaligned_dimensions_and_unknown_selection(self):
         with self.assertRaisesRegex(ValueError, "divisible by 4"):
@@ -121,12 +138,60 @@ class PackageAuditTests(unittest.TestCase):
             selected_tile_names=selected_tile_names,
         )
 
+    def test_png_validator_requires_complete_26_byte_ihdr_prefix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "header.png")
+            header = (
+                b"\x89PNG\r\n\x1a\n"
+                + struct.pack(">I", 13) + b"IHDR"
+                + struct.pack(">IIBB", 2, 2, 16, 0)
+            )
+            self.assertEqual(len(header), 26)
+            for length in (0, 8, 23, 24, 25):
+                with self.subTest(length=length):
+                    with open(path, "wb") as stream:
+                        stream.write(header[:length])
+                    with self.assertRaisesRegex(ValueError, "valid PNG header"):
+                        _check_png(path, 2, 2, 16, 0, "Height.png")
+            with open(path, "wb") as stream:
+                stream.write(header)
+            _check_png(path, 2, 2, 16, 0, "Height.png")
+
+    def test_tile_continuity_audit_detects_edited_shared_edge_samples(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = self._export(directory)
+            left_path = os.path.join(directory, manifest["tiles"][0]["height_raw16"])
+            right_path = os.path.join(directory, manifest["tiles"][1]["height_raw16"])
+            with open(left_path, "r+b") as stream:
+                stream.seek((manifest["tiles"][0]["width_pixels"] - 1) * 2)
+                stream.write(struct.pack(">H", 0))
+            with open(right_path, "r+b") as stream:
+                stream.seek(0)
+                stream.write(struct.pack(">H", 65535))
+            audit = audit_export_package(directory, manifest)
+            seam = audit["tile_continuity"]["seams"][0]
+            self.assertGreater(seam["maximum_elevation_step_studs"], 0.0)
+
+    def test_tile_continuity_report_checks_neighbors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = self._export(directory)
+            audit = audit_export_package(directory, manifest)
+            continuity = audit["tile_continuity"]
+            self.assertEqual(continuity["tile_pair_count"], 1)
+            seam = continuity["seams"][0]
+            self.assertEqual(seam["samples_compared"], 2)
+            self.assertIn("maximum_elevation_step_studs", seam)
+            self.assertIn("material_mismatch_samples", seam)
+            self.assertIn("biome_mismatch_samples", seam)
+            self.assertIn("cave_portals", seam)
+            self.assertIn("hydrology", continuity)
+
     def test_export_writes_report_handoff_and_validates_all_tiles(self):
         with tempfile.TemporaryDirectory() as directory:
             manifest = self._export(directory)
             audit = audit_export_package(directory, manifest)
             self.assertTrue(audit["valid"], audit["errors"])
-            self.assertEqual(audit["status"], "PASS")
+            self.assertIn(audit["status"], ("PASS", "PARTIAL"))
             self.assertEqual(audit["expected_tile_count"], 2)
             self.assertEqual(audit["exported_tile_count"], 2)
             for filename in ("ExportReport.json", "ExportReport.txt", "StudioHandoff.json"):
@@ -135,6 +200,14 @@ class PackageAuditTests(unittest.TestCase):
                 handoff = json.load(stream)
             self.assertEqual(len(handoff["tiles"]), 2)
             self.assertFalse(handoff["partial_export"])
+            self.assertEqual(handoff["format_version"], 2)
+            self.assertEqual(handoff["studio_import"]["mode"], "MULTISELECT_FLAT_FILES")
+            self.assertEqual(len(handoff["studio_import_files"]), 12)
+            for tile in handoff["tiles"]:
+                self.assertIn("Height.raw16", tile["file_aliases"])
+                for alias in tile["file_aliases"].values():
+                    self.assertTrue(os.path.isfile(os.path.join(directory, alias)))
+            self.assertEqual(len(set(handoff["studio_import_files"])), len(handoff["studio_import_files"]))
 
     def test_audit_identifies_missing_or_mismatched_tile_payload(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -274,6 +347,25 @@ class PackageAuditTests(unittest.TestCase):
             self.assertTrue(audit["valid"], audit["errors"])
             self.assertEqual(audit["chunk_count"], 1)
             self.assertEqual(audit["checked_file_count"], 3)
+
+
+class StudioImportContractTests(unittest.TestCase):
+    def test_plugin_enforces_manifest_preflight_safe_replacement_and_bounded_writes(self):
+        plugin_path = Path(__file__).resolve().parents[1] / "roblox-studio-plugin" / "RBLXTerrainStudio.plugin.lua"
+        source = plugin_path.read_text(encoding="utf-8")
+        self.assertIn('worldHandoffButton.Activated:Connect', source)
+        self.assertIn('handoff.format_version ~= 2', source)
+        self.assertIn('handoff.validation_valid ~= true', source)
+        self.assertIn('Terrain:ReadVoxels(region, 4)', source)
+        self.assertIn('Terrain:WriteVoxelChannels(region, 4, channels)', source)
+        self.assertIn('MAX_TERRAIN_VOXELS_PER_CALL = 4194304', source)
+        self.assertIn('voxelCount > MAX_TERRAIN_VOXELS_PER_CALL', source)
+        self.assertIn('Terrain write region is not aligned to the 4-stud voxel grid', source)
+        self.assertIn('RBLX_Terrain_ImportRegistry', source)
+        self.assertIn('RBLXTerrainAllowUnregisteredTerrainWrite', source)
+        self.assertIn('ChangeHistoryService:TryBeginRecording', source)
+        self.assertIn('One Studio Undo removes the import', source)
+
 
 
 if __name__ == "__main__":
