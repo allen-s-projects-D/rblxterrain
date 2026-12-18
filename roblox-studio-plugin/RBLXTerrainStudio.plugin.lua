@@ -2511,6 +2511,88 @@ getCustomEnvironmentLodGroups = function(template)
     return true
 end
 
+local function publishEnvironmentLodAssets()
+    local assetFolder = ServerStorage:FindFirstChild("RBLXTerrainAssets")
+    if not assetFolder or not assetFolder:IsA("Folder") then
+        error("Create ServerStorage/RBLXTerrainAssets and add environment templates first.")
+    end
+    local creatorTypeText = string.lower(string.gsub(assetCreatorTypeInput.Text, "%s+", ""))
+    local creatorType = creatorTypeText == "group" and Enum.AssetCreatorType.Group
+        or creatorTypeText == "user" and Enum.AssetCreatorType.User
+        or nil
+    if not creatorType then error("Asset creator type must be User or Group.") end
+    local creatorIdText = string.gsub(assetCreatorIdInput.Text, "%s+", "")
+    local creatorId = nil
+    if creatorIdText ~= "" then
+        creatorId = tonumber(creatorIdText)
+        if not creatorId or creatorId <= 0 or creatorId % 1 ~= 0 then
+            error("Creator ID must be a positive whole number.")
+        end
+    elseif creatorType == Enum.AssetCreatorType.Group then
+        error("A Group creator requires an explicit group ID.")
+    end
+
+    local templates = assetFolder:GetChildren()
+    table.sort(templates, function(left, right) return left.Name < right.Name end)
+    local published = 0
+    local alreadyRegistered = 0
+    local eligible = 0
+    for _, template in ipairs(templates) do
+        if cancelRequested then
+            setStatus(string.format("Environment LOD publishing cancelled after %d new assets. Uploaded assets remain in the creator inventory.", published))
+            return
+        end
+        if getCustomEnvironmentLodGroups(template) then
+            eligible += 1
+            for tier = 0, 2 do
+                local attributeName = "RBLXTerrainEnvironmentLODAsset" .. tostring(tier)
+                local registeredId = tonumber(template:GetAttribute(attributeName))
+                if registeredId and registeredId > 0 then
+                    alreadyRegistered += 1
+                else
+                    local sourceGroup = template:FindFirstChild("RBLXTerrainLOD" .. tostring(tier))
+                    local wrapper = Instance.new("Model")
+                    wrapper.Name = template.Name .. "_LOD" .. tostring(tier)
+                    local copy = sourceGroup:Clone()
+                    copy.Parent = wrapper
+                    wrapper:PivotTo(template:GetPivot())
+                    local options = {
+                        Name = string.sub("RBLX Terrain " .. template.Name .. " LOD" .. tostring(tier), 1, 50),
+                        Description = "RBLX Terrain Studio authored environment LOD tier " .. tostring(tier),
+                        CreatorType = creatorType,
+                    }
+                    if creatorId then options.CreatorId = creatorId end
+                    local ok, content = pcall(function()
+                        return AssetService:CreatePlatformContentAsync(wrapper, Enum.AssetType.Model, options)
+                    end)
+                    wrapper:Destroy()
+                    if not ok then
+                        error("Could not publish " .. template.Name .. " LOD" .. tostring(tier) ..
+                            ". Check Studio asset-creation permission, creator rights and asset moderation: " .. tostring(content))
+                    end
+                    local uriOk, uri = pcall(function() return content.Uri end)
+                    local idText = uriOk and type(uri) == "string" and string.match(uri, "^rbxassetid://(%d+)") or nil
+                    local assetId = tonumber(idText)
+                    if not assetId or assetId <= 0 then
+                        error("Roblox returned an unrecognized Model asset URI for " .. template.Name .. " LOD" .. tostring(tier))
+                    end
+                    template:SetAttribute(attributeName, assetId)
+                    environmentWriteCount += 1
+                    published += 1
+                    setStatus(string.format("Published %d custom environment LOD asset(s); processing %s tier %d.", published, template.Name, tier))
+                end
+            end
+        end
+    end
+    if eligible == 0 then
+        error("No templates with complete RBLXTerrainLOD0/1/2 groups were found.")
+    end
+    setStatus(string.format(
+        "Environment LOD assets ready: %d template(s), %d new Model asset(s), %d existing registrations reused. Clear a template's RBLXTerrainEnvironmentLODAsset0/1/2 attribute to republish that tier.",
+        eligible, published, alreadyRegistered
+    ))
+end
+
 local function placeEnvironmentInstances(data)
     local manifest = data.environment
     if not manifest then
