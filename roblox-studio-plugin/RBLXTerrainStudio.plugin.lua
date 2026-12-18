@@ -356,10 +356,17 @@ local function prepareMeshPackage(files, fileAliases)
             HULL = true,
             DEFAULT = true,
             PRECISECONVEXDECOMPOSITION = true,
+            TUNABLE = true,
         }
         local fidelity = string.upper(string.gsub(tostring(manifest.collision.fidelity), "[^%w]", ""))
+        local precision = tonumber(manifest.collision.precision)
         if not stride or stride % 1 ~= 0 or stride < 2 or stride > 8 or not allowedFidelity[fidelity] then
             error("MeshPackage.json has invalid collision stride or fidelity settings")
+        end
+        if fidelity == "TUNABLE" and (
+            not meshIsFinite(precision) or precision < 0 or precision > 1
+        ) then
+            error("MeshPackage.json has invalid Tunable collision precision; expected a value from 0 to 1")
         end
     end
 
@@ -3138,6 +3145,7 @@ local function placeMeshPackage(data)
         HULL = Enum.CollisionFidelity.Hull,
         DEFAULT = Enum.CollisionFidelity.Default,
         PRECISECONVEXDECOMPOSITION = Enum.CollisionFidelity.PreciseConvexDecomposition,
+        TUNABLE = Enum.CollisionFidelity.Tunable,
     }
     local collisionFidelity = collisionFidelityByName[requestedCollision]
     if not collisionFidelity then
@@ -3421,6 +3429,18 @@ local function placeMeshPackage(data)
                     piece, key, collisionFidelity, Enum.RenderFidelity.Performance
                 )
                 collisionPart.Name = string.format("CollisionProxy_%03d", stableIndex)
+                if requestedCollision == "TUNABLE" then
+                    local precision = tonumber(manifest.collision.precision)
+                    local precisionOk, precisionFailure = pcall(function()
+                        collisionPart.CollisionPrecision = precision
+                    end)
+                    if not precisionOk then
+                        error(
+                            "Roblox Tunable collision precision could not be applied to "
+                            .. collisionPart.Name .. ": " .. tostring(precisionFailure)
+                        )
+                    end
+                end
                 collisionPart.Anchored = true
                 collisionPart.CanCollide = true
                 collisionPart.CanTouch = false
