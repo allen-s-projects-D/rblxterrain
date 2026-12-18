@@ -2117,6 +2117,8 @@ class RBLX_OT_generate(bpy.types.Operator):
         previous_manual_paint_mask = None
         previous_pbr_paint_grid = None
         previous_manual_pbr_paint_mask = None
+        previous_uv_face_data = None
+        previous_uv_layer_name = None
         previous_biome_override_grid = None
         previous_biome_override_strength_grid = None
         previous_landform_layers = {}
@@ -2151,6 +2153,9 @@ class RBLX_OT_generate(bpy.types.Operator):
                 previous_manual_pbr_paint_mask = _capture_manual_paint_mask_grid(
                     existing, old_nx, old_nz,
                     "RBLX_PBRPaint", "RBLX_AutomaticPBRPaint",
+                )
+                previous_uv_face_data, previous_uv_layer_name = _capture_grid_uv_face_data(
+                    existing, old_nx, old_nz
                 )
                 previous_biome_override_grid, previous_biome_override_strength_grid = (
                     _capture_biome_override_grid(existing, old_nx, old_nz, manual=True)
@@ -2278,6 +2283,12 @@ class RBLX_OT_generate(bpy.types.Operator):
         self._pending_generation_mesh = mesh
         mesh.from_pydata(verts, [], faces)
         mesh.update()
+        if previous_uv_face_data is not None:
+            _apply_grid_uv_face_data(
+                mesh,
+                _resample_grid_uv_face_data(previous_uv_face_data, n, n),
+                previous_uv_layer_name,
+            )
 
         # Keep the previous terrain and its chunk collection intact until the
         # generated mesh, fields and custom attributes have all been completed.
@@ -3715,6 +3726,180 @@ def _ensure_regular_grid_uv_map(mesh, samples_x, samples_z):
             x / float(samples_x - 1),
             1.0 - z / float(samples_z - 1),
         )
+    return layer
+
+
+def _capture_grid_uv_face_data(source, samples_x, samples_z):
+    """Capture active face-corner UVs from a master mesh or its mesh chunks."""
+    if source is None or source.type != "MESH" or samples_x < 2 or samples_z < 2:
+        return None, None
+    collection = bpy.data.collections.get(source.name + "_RobloxChunks")
+    chunk_candidates = list(collection.objects) if collection else []
+    # Prefer chunk UVs when the user edited chunks after splitting. Fall back to
+    # the unchunked source only when no chunk has an active UV layer.
+    if any(
+        obj.type == "MESH" and obj.data.uv_layers.active is not None
+        for obj in chunk_candidates
+    ):
+        candidates = chunk_candidates
+    else:
+        candidates = [source]
+    face_count = (samples_x - 1) * (samples_z - 1)
+    face_data = [None] * face_count
+    face_counts = [0] * face_count
+    layer_name = None
+
+    for obj in candidates:
+        if obj.type != "MESH":
+            continue
+        uv_layer = obj.data.uv_layers.active
+        if uv_layer is None:
+            continue
+        if layer_name is None:
+            layer_name = str(uv_layer.name or "RBLXTerrainUV")
+        elif str(uv_layer.name or "RBLXTerrainUV") != layer_name:
+            raise ValueError(
+                "Chunk UV layer names differ. Give every chunk the same active UV map before regeneration."
+            )
+        if obj is source:
+            nx, nz, x_start, z_start = samples_x, samples_z, 0, 0
+        else:
+            nx = int(obj.get("rblxterrain_chunk_samples_x", 0))
+            nz = int(obj.get("rblxterrain_chunk_samples_z", 0))
+            x_start = int(obj.get("rblxterrain_chunk_x_vertex_start", -1))
+            z_start = int(obj.get("rblxterrain_chunk_z_vertex_start", -1))
+        if (
+            nx < 2 or nz < 2 or x_start < 0 or z_start < 0
+            or x_start + nx > samples_x or z_start + nz > samples_z
+            or len(obj.data.vertices) != nx * nz
+            or len(obj.data.polygons) != (nx - 1) * (nz - 1)
+            or len(uv_layer.data) != len(obj.data.loops)
+        ):
+            continue
+
+        for local_z in range(nz - 1):
+            for local_x in range(nx - 1):
+                polygon_index = local_z * (nx - 1) + local_x
+                polygon = obj.data.polygons[polygon_index]
+                expected = (
+                    local_z * nx + local_x,
+                    local_z * nx + local_x + 1,
+                    (local_z + 1) * nx + local_x + 1,
+                    (local_z + 1) * nx + local_x,
+                )
+                uv_by_vertex = {}
+                for loop_index in polygon.loop_indices:
+                    loop = obj.data.loops[loop_index]
+                    uv = tuple(float(value) for value in uv_layer.data[loop_index].uv)
+                    if (
+                        len(uv) != 2 or not all(math.isfinite(value) for value in uv)
+                        or any(value < -1e-6 or value > 1.000001 for value in uv)
+                    ):
+                        raise ValueError(
+                            "%s contains UV values outside the normalized 0..1 image region"
+                            % obj.name
+                        )
+                    uv_by_vertex[int(loop.vertex_index)] = uv
+                if any(index not in uv_by_vertex for index in expected):
+                    raise ValueError(
+                        "%s has a UV map that no longer matches its regular-grid quad topology"
+                        % obj.name
+                    )
+                corners = tuple(uv_by_vertex[index] for index in expected)
+                global_x = x_start + local_x
+                global_z = z_start + local_z
+                global_index = global_z * (samples_x - 1) + global_x
+                existing = face_data[global_index]
+                if existing is not None and existing != corners:
+                    raise ValueError(
+                        "Overlapping chunks disagree on UVs for the same terrain face"
+                    )
+                face_data[global_index] = corners
+                face_counts[global_index] += 1
+
+    if layer_name is None:
+        return None, None
+    missing = [index for index, count in enumerate(face_counts) if count == 0]
+    if missing:
+        raise ValueError(
+            "Active UV map coverage is incomplete across the source terrain/chunks "
+            "(%d faces missing)" % len(missing)
+        )
+    return {"samples_x": samples_x, "samples_z": samples_z, "faces": face_data}, layer_name
+
+
+def _resample_grid_uv_face_data(captured, samples_x, samples_z):
+    """Resample face-corner UVs to a new regular terrain grid while retaining seams."""
+    if captured is None:
+        return None
+    old_x = int(captured["samples_x"])
+    old_z = int(captured["samples_z"])
+    old_faces = captured["faces"]
+    if len(old_faces) != (old_x - 1) * (old_z - 1):
+        raise ValueError("Captured UV face grid has an invalid sample count")
+
+    def face_at(x, z):
+        return old_faces[z * (old_x - 1) + x]
+
+    def sample(face, fx, fz):
+        a, b, c, d = face
+        weights = (
+            (1.0 - fx) * (1.0 - fz),
+            fx * (1.0 - fz),
+            fx * fz,
+            (1.0 - fx) * fz,
+        )
+        return tuple(
+            sum(face_corner[channel] * weight
+                for face_corner, weight in zip((a, b, c, d), weights))
+            for channel in range(2)
+        )
+
+    result = []
+    for z in range(samples_z - 1):
+        source_z0 = z * (old_z - 1) / float(samples_z - 1)
+        source_z1 = (z + 1) * (old_z - 1) / float(samples_z - 1)
+        z_top = max(0, min(old_z - 2, int(math.floor(source_z0))))
+        z_bottom = max(0, min(old_z - 2, int(math.ceil(source_z1) - 1)))
+        for x in range(samples_x - 1):
+            source_x0 = x * (old_x - 1) / float(samples_x - 1)
+            source_x1 = (x + 1) * (old_x - 1) / float(samples_x - 1)
+            x_left = max(0, min(old_x - 2, int(math.floor(source_x0))))
+            x_right = max(0, min(old_x - 2, int(math.ceil(source_x1) - 1)))
+            corners = (
+                sample(
+                    face_at(x_left, z_top),
+                    source_x0 - x_left, source_z0 - z_top,
+                ),
+                sample(
+                    face_at(x_right, z_top),
+                    source_x1 - x_right, source_z0 - z_top,
+                ),
+                sample(
+                    face_at(x_right, z_bottom),
+                    source_x1 - x_right, source_z1 - z_bottom,
+                ),
+                sample(
+                    face_at(x_left, z_bottom),
+                    source_x0 - x_left, source_z1 - z_bottom,
+                ),
+            )
+            result.append(corners)
+    return result
+
+
+def _apply_grid_uv_face_data(mesh, face_data, layer_name):
+    """Restore a captured/resampled UV field on a regenerated regular mesh."""
+    if face_data is None:
+        return None
+    if len(face_data) != len(mesh.polygons):
+        raise ValueError("Resampled UV face count does not match the regenerated terrain mesh")
+    layer = mesh.uv_layers.new(name=str(layer_name or "RBLXTerrainUV"))
+    for polygon, corners in zip(mesh.polygons, face_data):
+        if len(polygon.loop_indices) != 4 or len(corners) != 4:
+            raise ValueError("Regenerated terrain UV restoration requires regular quad faces")
+        for loop_index, uv in zip(polygon.loop_indices, corners):
+            layer.data[loop_index].uv = uv
     return layer
 
 
