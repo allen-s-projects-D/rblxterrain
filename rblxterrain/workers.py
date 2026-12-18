@@ -269,6 +269,5 @@ def generate_heightfield_process_steps(config, poll_seconds=0.1):
     except ImportError:
         bpy = None
     if bpy is not None and getattr(bpy.app, "binary_path", None):
-        yield from _generate_heightfield_blender_steps(config_values, interval)
-    else:
-        yield from _generate_heightfield_spawn_steps(config_values, interval)
+        return (yield from _generate_heightfield_blender_steps(config_values, interval))
+    return (yield from _generate_heightfield_spawn_steps(config_values, interval))
