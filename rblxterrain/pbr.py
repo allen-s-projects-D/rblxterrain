@@ -84,9 +84,59 @@ def _settings_for(name, overrides):
     return values
 
 
+def build_pbr_paint_grid(primary_material_ids, secondary_material_ids,
+                          blend_weights, palette):
+    """Build a paintable RGBA grid encoding palette-derived PBR defaults.
+
+    RGB stores roughness, metalness and normal strength respectively. Values
+    are encoded as Blender-linear color channels so the visible Vertex Paint
+    color picker can be used as a normalized numeric editor.
+    """
+    from .materials import srgb_channel_to_linear
+
+    materials = palette.get("materials", []) if isinstance(palette, dict) else palette
+    if not isinstance(materials, (list, tuple)) or not materials:
+        raise ValueError("PBR paint defaults require a non-empty material palette")
+    names = [str(item.get("name", "")) for item in materials]
+    if any(not name for name in names):
+        raise ValueError("PBR paint palette contains an unnamed material")
+    overrides = {
+        name: item.get("pbr", {})
+        for name, item in zip(names, materials)
+    }
+    rows = len(primary_material_ids)
+    if rows < 1 or len(secondary_material_ids) != rows or len(blend_weights) != rows:
+        raise ValueError("PBR material ID and blend grids must have matching rows")
+    result = []
+    for y in range(rows):
+        width = len(primary_material_ids[y])
+        if (width < 1 or len(secondary_material_ids[y]) != width
+                or len(blend_weights[y]) != width):
+            raise ValueError("PBR material ID and blend grids must be rectangular and match")
+        row = []
+        for x in range(width):
+            primary_id = int(primary_material_ids[y][x])
+            secondary_id = int(secondary_material_ids[y][x])
+            weight = float(blend_weights[y][x])
+            if not 0 <= primary_id < len(names) or not 0 <= secondary_id < len(names):
+                raise ValueError("PBR surface material ID is outside the active palette")
+            if not math.isfinite(weight) or not 0.0 <= weight <= 0.5:
+                raise ValueError("PBR surface blend weight must be finite and from 0 to 0.5")
+            first = _settings_for(names[primary_id], overrides)
+            second = _settings_for(names[secondary_id], overrides)
+            values = tuple(
+                first[key] * (1.0 - weight) + second[key] * weight
+                for key in ("roughness", "metalness", "normal_strength")
+            )
+            row.append(tuple(srgb_channel_to_linear(value) for value in values) + (1.0,))
+        result.append(row)
+    return result
+
+
 def bake_pbr_texture_maps(material_names, samples_x, samples_z, world_positions,
                           material_overrides=None, max_dimension=TEXTURE_MAX_DIMENSION,
-                          secondary_material_names=None, blend_weights=None):
+                          secondary_material_names=None, blend_weights=None,
+                          pbr_paint_colors=None):
     """Bake aligned tangent-space normal, roughness and metalness RGBA8 maps.
 
     The regular terrain UV convention is U=+world X and V=-world Z. Normal
@@ -126,6 +176,18 @@ def bake_pbr_texture_maps(material_names, samples_x, samples_z, world_positions,
         raise ValueError("PBR secondary material names cannot be empty")
     if any(not math.isfinite(value) or value < 0.0 or value > 0.5 for value in weights):
         raise ValueError("PBR blend weights must be finite values from zero to 0.5")
+    paint_values = None
+    if pbr_paint_colors is not None:
+        if len(pbr_paint_colors) != len(names):
+            raise ValueError("PBR paint colors must match the source material grid")
+        paint_values = []
+        for color in pbr_paint_colors:
+            if len(color) < 3:
+                raise ValueError("Each PBR paint sample needs roughness, metalness and normal strength")
+            values = tuple(float(value) for value in color[:3])
+            if any(not math.isfinite(value) or not 0.0 <= value <= 1.0 for value in values):
+                raise ValueError("PBR paint channels must be finite values from zero to one")
+            paint_values.append(values)
     settings = {
         name: _settings_for(name, overrides)
         for name in set(names + secondary_names)
@@ -147,10 +209,19 @@ def bake_pbr_texture_maps(material_names, samples_x, samples_z, world_positions,
             weight = weights[source_index]
             first = settings[name]
             second = settings[secondary_name]
-            material = {
-                key: first[key] * (1.0 - weight) + second[key] * weight
-                for key in ("roughness", "metalness", "normal_strength")
-            }
+            if paint_values is None:
+                material = {
+                    key: first[key] * (1.0 - weight) + second[key] * weight
+                    for key in ("roughness", "metalness", "normal_strength")
+                }
+            else:
+                from .materials import linear_channel_to_srgb
+                painted = paint_values[source_index]
+                material = {
+                    "roughness": linear_channel_to_srgb(painted[0]),
+                    "metalness": linear_channel_to_srgb(painted[1]),
+                    "normal_strength": linear_channel_to_srgb(painted[2]),
+                }
             world_x, _, world_z = positions[source_index]
             salt = int(round(
                 _material_salt(name) * (1.0 - weight)
