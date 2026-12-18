@@ -890,7 +890,11 @@ def _read_point_attribute(attribute, count, default=0.0, dtype="value"):
 
 def _write_point_attribute(mesh, name, data_type, values):
     attribute = mesh.attributes.get(name)
-    if attribute is None or attribute.domain != "POINT" or attribute.data_type != data_type:
+    if (
+        attribute is None or attribute.domain != "POINT"
+        or attribute.data_type != data_type
+        or len(attribute.data) != total_width * int(mesh.get("rblxterrain_resolution_z", 0))
+    ):
         if attribute is not None:
             mesh.attributes.remove(attribute)
         attribute = mesh.attributes.new(name, type=data_type, domain="POINT")
@@ -901,8 +905,218 @@ def _write_point_attribute(mesh, name, data_type, values):
     return attribute
 
 
+def _write_point_attribute_window(mesh, name, data_type, values, total_width, x0, y0):
+    attribute = mesh.attributes.get(name)
+    if attribute is None or attribute.domain != "POINT" or attribute.data_type != data_type:
+        if attribute is not None:
+            mesh.attributes.remove(attribute)
+        attribute = mesh.attributes.new(name, type=data_type, domain="POINT")
+    rows = len(values)
+    columns = len(values[0]) if rows else 0
+    for local_y in range(rows):
+        base = (y0 + local_y) * total_width + x0
+        for local_x in range(columns):
+            attribute.data[base + local_x].value = values[local_y][local_x]
+    return attribute
+
+
+def _write_point_color_window(mesh, name, colors, total_width, x0, y0):
+    attribute = mesh.color_attributes.get(name)
+    if (
+        attribute is None or attribute.domain != "POINT"
+        or attribute.data_type != "FLOAT_COLOR"
+        or len(attribute.data) != total_width * int(mesh.get("rblxterrain_resolution_z", 0))
+    ):
+        if attribute is not None:
+            mesh.color_attributes.remove(attribute)
+        attribute = mesh.color_attributes.new(name=name, type="FLOAT_COLOR", domain="POINT")
+    rows = len(colors)
+    columns = len(colors[0]) if rows else 0
+    for local_y in range(rows):
+        base = (y0 + local_y) * total_width + x0
+        for local_x in range(columns):
+            attribute.data[base + local_x].color = colors[local_y][local_x]
+    return attribute
+
+
+def _rebuild_region_area_local(context, source, region_object=None, bounds_override=None):
+    """Recompute region heights and surface fields only in a padded local window."""
+    settings = context.scene.rblx_terrain
+    if source is None or source.type != "MESH":
+        raise ValueError("Generate terrain before updating a region")
+    if bpy.data.collections.get(source.name + "_RobloxChunks") is not None:
+        raise ValueError("Regenerate the unchunked source mesh before updating individual regions")
+    nx = int(source.get("rblxterrain_resolution", 0))
+    ny = int(source.get("rblxterrain_resolution_z", nx))
+    if nx < 2 or ny < 2 or len(source.data.vertices) != nx * ny:
+        raise ValueError("The selected terrain is not a supported regular heightfield")
+    world_base = source.data.attributes.get("RBLX_WorldBaseElevation")
+    base_attr = source.data.attributes.get("RBLX_BaseElevation")
+    elevation_attr = source.data.attributes.get("RBLX_Elevation")
+    if any(attribute is None or len(attribute.data) != nx * ny for attribute in (world_base, base_attr, elevation_attr)):
+        raise ValueError("This terrain predates World Designer. Regenerate it once to create regional base layers.")
+    origin_x = float(source.get("rblxterrain_origin_x_studs", settings.origin_x))
+    origin_z = float(source.get("rblxterrain_origin_y_studs", settings.origin_y))
+    width = float(source.get("rblxterrain_width_studs", settings.width))
+    depth = float(source.get("rblxterrain_depth_studs", settings.depth))
+    height = float(source.get("rblxterrain_height_studs", settings.height))
+    sea_level = float(source.get("rblxterrain_sea_level_y_studs", settings.sea_level_y))
+    if min(width, depth, height) <= 0:
+        raise ValueError("Terrain dimensions or vertical range are invalid")
+    if bounds_override is not None:
+        bounds = bounds_override
+    elif region_object is not None:
+        bounds = _region_bounds_union(region_object)
+    else:
+        raise ValueError("Select a World Designer region boundary")
+
+    x0, x1, y0, y1 = _grid_window_for_bounds(bounds, width, depth, origin_x, origin_z, nx, ny)
+    dx, dy = width / float(nx - 1), depth / float(ny - 1)
+    padding = 2
+    px0, px1 = max(0, x0 - padding), min(nx, x1 + padding)
+    py0, py1 = max(0, y0 - padding), min(ny, y1 + padding)
+    local_width = max(dx, (px1 - px0 - 1) * dx)
+    local_depth = max(dy, (py1 - py0 - 1) * dy)
+    local_origin_x = origin_x - width * 0.5 + (px0 + px1 - 1) * dx * 0.5
+    local_origin_z = origin_z - depth * 0.5 + (py0 + py1 - 1) * dy * 0.5
+
+    base_grid, sculpt_delta = [], []
+    for global_y in range(py0, py1):
+        base_row, sculpt_row = [], []
+        for global_x in range(px0, px1):
+            index = global_y * nx + global_x
+            base_value = float(world_base.data[index].value)
+            base_elevation = float(base_attr.data[index].value)
+            vertex_elevation = float(source.data.vertices[index].co.z) + float(source.location.z)
+            base_row.append((base_value - sea_level) / height)
+            sculpt_row.append(vertex_elevation - base_elevation)
+        base_grid.append(base_row)
+        sculpt_delta.append(sculpt_row)
+
+    region_specs = collect_world_region_specs(context.scene)
+    region_fields = apply_region_layers(
+        base_grid, region_specs, width=local_width, depth=local_depth,
+        origin_x=local_origin_x, origin_y=local_origin_z,
+        world_span=float(source.get("rblxterrain_world_span_studs", settings.world_span)),
+        vertical_range=height, seed=int(source.get("rblxterrain_seed", settings.seed)),
+        global_climate=str(source.get("rblxterrain_climate_profile", settings.biome)),
+    )
+    revised_grid = region_fields["height_grid"]
+    for global_y in range(y0, y1):
+        local_y = global_y - py0
+        for global_x in range(x0, x1):
+            local_x = global_x - px0
+            new_base = sea_level + float(revised_grid[local_y][local_x]) * height
+            delta = float(sculpt_delta[local_y][local_x])
+            index = global_y * nx + global_x
+            base_attr.data[index].value = new_base
+            source.data.vertices[index].co.z = new_base + delta - float(source.location.z)
+            elevation_attr.data[index].value = new_base + delta
+
+    surface_grid = [
+        [
+            float(revised_grid[local_y][local_x]) + float(sculpt_delta[local_y][local_x]) / height
+            for local_x in range(px1 - px0)
+        ]
+        for local_y in range(py1 - py0)
+    ]
+    morphology = compute_surface_morphology(surface_grid, dx, dy, height_scale=height)
+    slope_degrees = morphology["slope_degrees"]
+    slopes = [[float(value) / 90.0 for value in row] for row in slope_degrees]
+    manual_ids_attr = source.data.attributes.get("RBLX_ManualBiomeOverride")
+    manual_strength_attr = source.data.attributes.get("RBLX_ManualBiomeOverrideStrength")
+    if manual_ids_attr is None:
+        manual_ids_attr = source.data.attributes.get("RBLX_BiomeOverride")
+        manual_strength_attr = source.data.attributes.get("RBLX_BiomeOverrideStrength")
+    manual_ids, manual_strengths = [], []
+    for global_y in range(py0, py1):
+        ids, strengths = [], []
+        for global_x in range(px0, px1):
+            index = global_y * nx + global_x
+            ids.append(int(manual_ids_attr.data[index].value) if manual_ids_attr else 0)
+            strengths.append(float(manual_strength_attr.data[index].value) if manual_strength_attr else 0.0)
+        manual_ids.append(ids)
+        manual_strengths.append(strengths)
+    combined_ids, combined_strengths = combine_biome_overrides(
+        region_fields, manual_ids, manual_strengths
+    )
+    biome_fields = build_biome_fields(
+        surface_grid, slopes,
+        seed=int(source.get("rblxterrain_seed", settings.seed)),
+        world_span=float(source.get("rblxterrain_world_span_studs", settings.world_span)),
+        origin_x=local_origin_x, origin_z=local_origin_z,
+        width_studs=local_width, depth_studs=local_depth,
+        climate_profile=str(source.get("rblxterrain_climate_profile", settings.biome)),
+        biome_override_grid=combined_ids,
+        biome_override_strength_grid=combined_strengths,
+        temperature_bias_grid=region_fields["temperature_bias"],
+        moisture_bias_grid=region_fields["moisture_bias"],
+        snow_coverage_bias_grid=region_fields["snow_coverage_bias"],
+        slope_degrees_grid=morphology["slope_degrees"],
+        aspect_degrees_grid=morphology["aspect_degrees"],
+        curvature_index_grid=morphology["curvature_index"],
+        season=settings.surface_season,
+        geology_profile=settings.surface_geology_profile,
+        surface_variation_strength=settings.surface_variation_strength,
+        surface_blend_strength=settings.surface_blend_strength,
+        surface_water_proximity_studs=settings.surface_water_proximity_studs,
+        surface_topsoil_depth_studs=settings.topsoil_depth_studs,
+        height_range_studs=height,
+    )
+    attr_values = (
+        ("RBLX_Slope", "FLOAT", slopes),
+        ("RBLX_BiomeId", "FLOAT", biome_fields["biome_ids"]),
+        ("RBLX_Temperature", "FLOAT", biome_fields["temperature"]),
+        ("RBLX_Moisture", "FLOAT", biome_fields["moisture"]),
+        ("RBLX_SurfacePrimaryMaterialId", "FLOAT", biome_fields["surface_primary_material_ids"]),
+        ("RBLX_SurfaceSecondaryMaterialId", "FLOAT", biome_fields["surface_secondary_material_ids"]),
+        ("RBLX_SurfaceBlend", "FLOAT", biome_fields["surface_blend"]),
+        ("RBLX_VegetationCoverage", "FLOAT", biome_fields["vegetation_coverage"]),
+        ("RBLX_SoilDepthStuds", "FLOAT", biome_fields["soil_depth_studs"]),
+        ("RBLX_ErosionExposure", "FLOAT", biome_fields["erosion_exposure"]),
+        ("RBLX_WaterProximity", "FLOAT", biome_fields["water_proximity"]),
+        ("RBLX_GeologyId", "FLOAT", biome_fields["geology_id"]),
+        ("RBLX_BiomeOverride", "INT", combined_ids),
+        ("RBLX_BiomeOverrideStrength", "FLOAT", combined_strengths),
+    )
+    for attribute_name, data_type, values in attr_values:
+        _write_point_attribute_window(source.data, attribute_name, data_type, values, nx, px0, py0)
+
+    palette_path = bpy.path.abspath(settings.palette_file) if settings.palette_file else None
+    palette = load_palette(palette_path)
+    automatic_paint = paint_colors_from_surface_fields(biome_fields, palette)
+    old_auto_attr = source.data.color_attributes.get("RBLX_AutomaticMaterialPaint")
+    current_paint_attr = source.data.color_attributes.get("RBLX_MaterialPaint")
+    if old_auto_attr is not None and current_paint_attr is not None and (
+        len(old_auto_attr.data) == nx * ny and len(current_paint_attr.data) == nx * ny
+    ):
+        for local_y, global_y in enumerate(range(py0, py1)):
+            for local_x, global_x in enumerate(range(px0, px1)):
+                index = global_y * nx + global_x
+                current_color = current_paint_attr.data[index].color
+                previous_auto = old_auto_attr.data[index].color
+                new_auto = automatic_paint[local_y][local_x]
+                if max(abs(current_color[channel] - previous_auto[channel]) for channel in range(4)) <= 1e-4:
+                    current_paint_attr.data[index].color = new_auto
+                old_auto_attr.data[index].color = new_auto
+    elif current_paint_attr is None:
+        _write_point_color_window(source.data, "RBLX_MaterialPaint", automatic_paint, nx, px0, py0)
+        _write_point_color_window(source.data, "RBLX_AutomaticMaterialPaint", automatic_paint, nx, px0, py0)
+
+    if region_object is not None:
+        region_object["rblx_world_region_last_bounds"] = list(
+            polygon_bounds(_curve_world_polygon(region_object), region_object.rblx_world_region.transition_distance_studs)
+        )
+    source.data.update()
+    sync_region_water_surfaces(context.scene)
+    return (x0, x1, y0, y1)
+
+
+
 def _rebuild_region_area(context, source, region_object=None, bounds_override=None, force_local=False):
     settings = context.scene.rblx_terrain
+    if force_local:
+        return _rebuild_region_area_local(context, source, region_object, bounds_override)
     # The layered generator is now the source of truth for regional height,
     # erosion and biome stages. A local mask-only rebuild would bypass later
     # procedural layers and could produce a surface different from Generate.

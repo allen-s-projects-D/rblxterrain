@@ -597,6 +597,9 @@ try:
     # elevations outside the changed region window untouched.
     outside_index = 0
     outside_elevation = float(obj.data.vertices[outside_index].co.z)
+    outside_biome = float(obj.data.attributes.get("RBLX_BiomeId").data[outside_index].value)
+    outside_temperature = float(obj.data.attributes.get("RBLX_Temperature").data[outside_index].value)
+    outside_material_id = float(obj.data.attributes.get("RBLX_SurfacePrimaryMaterialId").data[outside_index].value)
     region_mesh = obj.data
     region.rblx_world_region.erosion_strength = 0.5
     region.rblx_world_region.snow_coverage_bias = 0.25
@@ -607,6 +610,9 @@ try:
     assert "FINISHED" in result, result
     assert obj.data is region_mesh
     assert abs(float(obj.data.vertices[outside_index].co.z) - outside_elevation) < 1e-6
+    assert abs(float(obj.data.attributes.get("RBLX_BiomeId").data[outside_index].value) - outside_biome) < 1e-7
+    assert abs(float(obj.data.attributes.get("RBLX_Temperature").data[outside_index].value) - outside_temperature) < 1e-7
+    assert abs(float(obj.data.attributes.get("RBLX_SurfacePrimaryMaterialId").data[outside_index].value) - outside_material_id) < 1e-7
 
     bpy.ops.object.select_all(action="DESELECT")
     region.select_set(True)

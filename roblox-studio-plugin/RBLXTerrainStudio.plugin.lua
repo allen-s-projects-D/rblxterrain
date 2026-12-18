@@ -2141,6 +2141,9 @@ local function placeEnvironmentInstances(data)
     local total = #manifest.instances
     local placed = 0
     local batchSize = 100
+    local spatialSectorSize = 256
+    local spatialSectors = {}
+    local spatialSectorCount = 0
     for index, placement in ipairs(manifest.instances) do
         if cancelRequested then
             importCancelled = true
@@ -2235,7 +2238,28 @@ local function placeEnvironmentInstances(data)
         if placement.collision_radius_studs then
             clone:SetAttribute("RBLXTerrainCollisionRadiusStuds", placement.collision_radius_studs)
         end
-        clone.Parent = tileFolder
+        local worldPosition = target.Position
+        local sectorX = math.floor(worldPosition.X / spatialSectorSize)
+        local sectorZ = math.floor(worldPosition.Z / spatialSectorSize)
+        local sectorKey = tostring(sectorX) .. ":" .. tostring(sectorZ)
+        local sector = spatialSectors[sectorKey]
+        if not sector then
+            sector = Instance.new("Model")
+            sector.Name = string.format("Sector_X%d_Z%d", sectorX, sectorZ)
+            sector:SetAttribute("RBLXTerrainGenerated", true)
+            sector:SetAttribute("RBLXTerrainSpatialSector", true)
+            sector:SetAttribute("RBLXTerrainSectorX", sectorX)
+            sector:SetAttribute("RBLXTerrainSectorZ", sectorZ)
+            sector:SetAttribute("RBLXTerrainSectorSizeStuds", spatialSectorSize)
+            pcall(function()
+                sector.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+                sector.LevelOfDetail = Enum.ModelLevelOfDetail.SLIM
+            end)
+            sector.Parent = tileFolder
+            spatialSectors[sectorKey] = sector
+            spatialSectorCount += 1
+        end
+        clone.Parent = sector
         placed += 1
         environmentWriteCount += 1
         if placed % batchSize == 0 then
@@ -2248,8 +2272,8 @@ local function placeEnvironmentInstances(data)
     end
     if not importCancelled then
         setStatus(string.format(
-            "Placed %d environment instances for %s (%d trees, %d rocks, %d vegetation).",
-            placed, tileName,
+            "Placed %d environment instances in %d stream sectors for %s (%d trees, %d rocks, %d vegetation).",
+            placed, spatialSectorCount, tileName,
             manifest.generation.counts.tree or 0,
             manifest.generation.counts.rock or 0,
             manifest.generation.counts.vegetation or 0

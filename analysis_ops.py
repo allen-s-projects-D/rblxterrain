@@ -54,6 +54,21 @@ class RBLX_PG_AnalysisSettings(bpy.types.PropertyGroup):
                ("GEOLOGY", "Geology", "Lithology and cave/overhang descriptors")),
         default="MATERIAL",
     )
+    world_preview_lod: EnumProperty(
+        name="Preview LOD",
+        description="Maximum preview mesh density; adaptive sampling spends more vertices around ridges and cliffs",
+        items=(
+            ("OVERVIEW", "Overview (128)", "Low-cost whole-world overview"),
+            ("BALANCED", "Balanced (256)", "Balanced inspection and responsiveness"),
+            ("DETAIL", "Detail (512)", "High-detail local inspection"),
+        ),
+        default="BALANCED",
+    )
+    world_preview_adaptive_sampling: BoolProperty(
+        name="Adaptive Curvature Sampling",
+        description="Concentrate preview samples around steep changes and curvature while preserving world coverage",
+        default=True,
+    )
     world_preview_samples: IntProperty(name="Samples per Axis", default=256, min=64, max=512)
     world_preview_tile_boundaries: BoolProperty(name="Show Export Tile Boundaries", default=True)
     world_preview_contours: BoolProperty(name="Show Elevation Contours", default=False)

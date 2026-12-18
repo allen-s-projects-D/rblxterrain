@@ -84,3 +84,10 @@ The plugin tracks imported Terrain in Workspace/RBLX_Terrain_ImportRegistry. A r
 Each native Terrain API call is bounded to 1,000,000 voxels and uses resolution 4 with grid-aligned regions, below Roblox's API maximum of 4,194,304 voxels per operation. A first-import target with more than 4,194,304 total voxels cannot be scanned exhaustively within the plugin's automatic empty-target safety budget. After verifying that the entire target is empty, explicitly set Workspace attribute RBLXTerrainAllowUnregisteredTerrainWrite=true and retry. This bypasses the empty-target scan; it does not validate that the target is empty. Remove/disable the attribute after successful first import. Exact registered replacements do not use this bypass.
 
 The exporter checks neighboring tile extents, elevation steps, material and biome edge changes, cave portal matching, water mesh payload/boundary edges and collision package integrity before writing the handoff. These are preflight diagnostics, not proof of runtime physics or every channel junction. Visually inspect water-to-bank contacts and use walk/raycast tests for native and MeshPart collision in Studio. See docs/STUDIO_VALIDATION.md for full-world and large-world acceptance.
+
+ 
+## Large-world vegetation sectors and streaming
+
+Environment instances are placed beneath `Workspace/RBLX_Environment/<TileName>`, grouped into spatial-sector Models on a 256-stud X/Z grid. Each sector records its cell coordinates and size, uses `ModelStreamingMode.Atomic`, and requests `ModelLevelOfDetail.SLIM`. This lets Roblox stream a nearby vegetation/rock cluster as a unit and simplify it at distance; authored per-asset custom LOD groups continue to work inside the sector.
+
+The contents remain authored Model/BasePart clones. Sector grouping is not GPU hardware instancing and does not reduce the number of authored placements in the package. Keep persistent models to an absolute minimum, keep each sector spatially local, and test with Workspace streaming enabled. Validate dense areas and repeated crossings on the lowest-spec client you support; see `docs/STUDIO_VALIDATION.md`.

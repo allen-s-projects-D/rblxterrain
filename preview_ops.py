@@ -9,6 +9,8 @@ from mathutils import Vector
 
 from .blender_compat import create_point_color_attribute
 from .rblxterrain.engine import generate_heightfield
+from .rblxterrain.performance import adaptive_sample_indices_flat
+from array import array
 from .rblxterrain.materials import classify_material_name, palette_color_linear
 from .rblxterrain.analysis import BIOME_COLORS, colorize_values, marching_squares_segments
 from .rblxterrain.caves import build_geology_features
@@ -518,17 +520,25 @@ class RBLX_OT_create_lightweight_preview(bpy.types.Operator):
             return {"CANCELLED"}
 
         analysis = context.scene.rblx_terrain_analysis
-        target_limit = min(self.max_samples_per_axis, int(analysis.world_preview_samples))
+        lod_limits = {"OVERVIEW": 128, "BALANCED": 256, "DETAIL": 512}
+        lod_limit = lod_limits.get(str(analysis.world_preview_lod), 256)
+        target_limit = min(self.max_samples_per_axis, int(analysis.world_preview_samples), lod_limit)
         target_x = min(target_limit, nx)
         target_z = min(target_limit, nz)
-        x_indices = [
-            int(round(index * (nx - 1) / float(max(1, target_x - 1))))
-            for index in range(target_x)
-        ]
-        z_indices = [
-            int(round(index * (nz - 1) / float(max(1, target_z - 1))))
-            for index in range(target_z)
-        ]
+        if analysis.world_preview_adaptive_sampling:
+            height_values = array("f", (float(vertex.co.z) for vertex in source.data.vertices))
+            x_indices = adaptive_sample_indices_flat(height_values, nx, nz, target_x, axis="X")
+            z_indices = adaptive_sample_indices_flat(height_values, nx, nz, target_z, axis="Z")
+            del height_values
+        else:
+            x_indices = [
+                int(round(index * (nx - 1) / float(max(1, target_x - 1))))
+                for index in range(target_x)
+            ]
+            z_indices = [
+                int(round(index * (nz - 1) / float(max(1, target_z - 1))))
+                for index in range(target_z)
+            ]
         vertices = []
         colors = _preview_colors(source, x_indices, z_indices, analysis.world_preview_visualization)
         for z in z_indices:
@@ -561,6 +571,8 @@ class RBLX_OT_create_lightweight_preview(bpy.types.Operator):
         preview["preview_samples_x"] = preview_nx
         preview["preview_samples_z"] = preview_nz
         preview["source_sample_reduction"] = max(nx / float(preview_nx), nz / float(preview_nz))
+        preview["preview_lod"] = str(analysis.world_preview_lod)
+        preview["adaptive_sampling"] = bool(analysis.world_preview_adaptive_sampling)
         preview["surface_preview_is_exact_export"] = False
         preview["water_geometry_source"] = "Existing Blender hydrology objects remain visible in the scene"
         tile_count = _add_preview_tile_boundaries(context, collection, source, nx, nz)
@@ -577,8 +589,8 @@ class RBLX_OT_create_lightweight_preview(bpy.types.Operator):
         preview["geology_preview_descriptors"] = geology_count
         self.report(
             {"INFO"},
-            "Created %s preview (%d vertices, %d export tiles, %d geology features)"
-            % (analysis.world_preview_visualization.title(), len(vertices), tile_count, geology_count),
+            "Created %s %s preview (%d vertices, %d export tiles, %d geology features)"
+            % (analysis.world_preview_visualization.title(), analysis.world_preview_lod.title(), len(vertices), tile_count, geology_count),
         )
         return {"FINISHED"}
 
