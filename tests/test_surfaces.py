@@ -18,7 +18,7 @@ def _grid(rows, columns, value):
 def _build_fields(
     heights, *, width=400.0, depth=400.0, origin_x=0.0,
     water_distance=None, season="SUMMER", geology="AUTO",
-    snow=0.15, moisture=0.62, slopes=None, aspect=0.0,
+    snow=0.15, moisture=0.62, slopes=None, aspect=None,
 ):
     rows, columns = len(heights), len(heights[0])
     palette = load_palette()
@@ -44,7 +44,9 @@ def _build_fields(
         slope_degrees_grid=[
             [float(value) * 90.0 for value in row] for row in slopes
         ],
-        aspect_degrees_grid=_grid(rows, columns, aspect),
+        aspect_degrees_grid=(
+            _grid(rows, columns, aspect) if aspect is not None else None
+        ),
         curvature_index_grid=_grid(rows, columns, 0.12),
         water_distance_grid=water_distance,
         season=season,
@@ -132,6 +134,18 @@ class SurfaceCompositionTests(unittest.TestCase):
             float(value) for row in south_facing["vegetation_coverage"] for value in row
         ) / 25.0
         self.assertGreater(north_vegetation, south_vegetation)
+
+    def test_missing_aspect_uses_neutral_exposure(self):
+        heights = _grid(5, 5, 0.38)
+        neutral = _build_fields(heights, aspect=None, snow=0.0)[0]
+        east_facing = _build_fields(heights, aspect=90.0, snow=0.0)[0]
+        for y in range(5):
+            for x in range(5):
+                self.assertAlmostEqual(
+                    float(neutral["vegetation_coverage"][y][x]),
+                    float(east_facing["vegetation_coverage"][y][x]),
+                    places=6,
+                )
 
     def test_season_changes_vegetation_and_geology_profile_is_selectable(self):
         heights = _grid(5, 5, 0.46)

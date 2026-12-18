@@ -308,11 +308,12 @@ def build_surface_material_fields(
             np.asarray(curvature_index_grid, dtype=np.float32)
             if curvature_index_grid is not None else np.zeros((rows, columns), dtype=np.float32)
         )
-        aspect = (
-            np.asarray(aspect_degrees_grid, dtype=np.float32)
-            if aspect_degrees_grid is not None else np.zeros((rows, columns), dtype=np.float32)
-        )
-        northness = np.cos(np.radians(aspect))
+        if aspect_degrees_grid is not None:
+            aspect = np.asarray(aspect_degrees_grid, dtype=np.float32)
+            northness = np.cos(np.radians(aspect))
+        else:
+            aspect = np.zeros((rows, columns), dtype=np.float32)
+            northness = np.zeros((rows, columns), dtype=np.float32)
         for field in (heights, physical_slope, temperatures, moistures, biome_ids, snow, ice, curvature, aspect):
             if field.shape != (rows, columns):
                 raise ValueError("Surface fields must have matching dimensions")
@@ -403,7 +404,10 @@ def build_surface_material_fields(
                 snow_cover, glacier = _clamp(snow_cover_grid[y][x]), _clamp(glacier_ice_grid[y][x])
                 curvature = float(curvature_index_grid[y][x]) if curvature_index_grid is not None else 0.0
                 aspect = float(aspect_degrees_grid[y][x]) if aspect_degrees_grid is not None else 0.0
-                northness = math.cos(math.radians(aspect))
+                northness = (
+                    math.cos(math.radians(aspect))
+                    if aspect_degrees_grid is not None else 0.0
+                )
                 exposure_moisture = _clamp(
                     moisture + max(northness, 0.0) * 0.08
                     - max(-northness, 0.0) * 0.04
