@@ -9,7 +9,8 @@ from dataclasses import asdict, is_dataclass
 def _generate_heightfield_worker(config_values, sender):
     """Spawn target: import only pure terrain code; never touch Blender data."""
     try:
-        from . import TerrainConfig, generate_heightfield_steps
+        from . import TerrainConfig
+        from .engine import generate_heightfield_steps
         steps = generate_heightfield_steps(TerrainConfig(**config_values))
         sender.send(("progress", {
             "stage": "heightfield",
