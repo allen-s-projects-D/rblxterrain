@@ -2058,7 +2058,7 @@ local function loadTier(state, tier, requestId)
     end
     local nextGroup = children[1]
     local transformOk, transformError = pcall(function()
-        assetModel:ScaleTo(state.scale)
+        assetModel:ScaleTo(state.model:GetScale())
         assetModel:PivotTo(state.model:GetPivot())
     end)
     if not transformOk then
@@ -2307,6 +2307,7 @@ local function tryCreateSeedling(parentModel, now)
     if count >= math.min(MAX_SEEDLINGS_PER_TILE, maximum) then return end
 
     local assetKey = parentModel:GetAttribute("RBLXTerrainAssetKey")
+    if type(assetKey) ~= "string" or assetKey == "" then return end
     local folder = ServerStorage:FindFirstChild("RBLXTerrainAssets")
     local template = folder and folder:FindFirstChild(assetKey)
     if not template or not template:IsA("Model") or not template.Archivable then return end
@@ -2317,11 +2318,16 @@ local function tryCreateSeedling(parentModel, now)
     local angle = random:NextNumber(0, math.pi * 2)
     local distance = random:NextNumber(8, 36)
     local candidate = sourcePart.Position + Vector3.new(math.cos(angle) * distance, 36, math.sin(angle) * distance)
+    local origin = parentModel:GetAttribute("RBLXTerrainSeedOrigin")
+    if typeof(origin) ~= "Vector3" then origin = sourcePart.Position end
+    local maximumDistance = math.max(8, tonumber(parentModel:GetAttribute("RBLXTerrainSeedDispersalDistance")) or 48)
     local rayParameters = RaycastParams.new()
     rayParameters.FilterType = Enum.RaycastFilterType.Exclude
     rayParameters.FilterDescendantsInstances = {parentModel}
     local hit = Workspace:Raycast(candidate, Vector3.new(0, -100, 0), rayParameters)
     if not hit or hit.Normal.Y < 0.45 then return end
+    local flatOffset = Vector3.new(hit.Position.X - origin.X, 0, hit.Position.Z - origin.Z)
+    if flatOffset.Magnitude > maximumDistance then return end
 
     local seedling = template:Clone()
     for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
@@ -2347,6 +2353,8 @@ local function tryCreateSeedling(parentModel, now)
     seedling:SetAttribute("RBLXTerrainSoilNutrient", tonumber(parentModel:GetAttribute("RBLXTerrainSoilNutrient")) or 0.5)
     seedling:SetAttribute("RBLXTerrainWaterAvailability", tonumber(parentModel:GetAttribute("RBLXTerrainWaterAvailability")) or 0.5)
     seedling:SetAttribute("RBLXTerrainRuntimeSeed", true)
+    seedling:SetAttribute("RBLXTerrainSeedOrigin", origin)
+    seedling:SetAttribute("RBLXTerrainSeedDispersalDistance", maximumDistance)
     seedling:SetAttribute("RBLXTerrainSeedDispersalProbability", probability)
     seedling:SetAttribute("RBLXTerrainSeedDispersalGenerations", maximumGenerations)
     seedling:SetAttribute("RBLXTerrainMaxSeedlings", maximum)
