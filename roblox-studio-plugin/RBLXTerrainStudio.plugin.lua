@@ -11,6 +11,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local StarterPlayer = game:GetService("StarterPlayer")
 local StudioService = game:GetService("StudioService")
 local ServerStorage = game:GetService("ServerStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
 local Terrain = workspace.Terrain
 
 -- These limits are shared with the Blender package exporter.
@@ -2067,6 +2068,290 @@ while true do
     task.wait(0.2)
 end
 ]==]
+
+
+local SERVER_LIVE_ECOLOGY_SOURCE = [==[
+local CollectionService = game:GetService("CollectionService")
+local ServerStorage = game:GetService("ServerStorage")
+local Workspace = game:GetService("Workspace")
+
+local TAG = "RBLXTerrainLiveEcology"
+local INTERVAL = 20
+local MAX_FIRE_SPREAD_TARGETS = 12
+local MAX_ACTIVE_FIRES = 8
+local MAX_SEEDLINGS_PER_TILE = 5000
+local liveFires = {}
+local tileSeedlingCounts = {}
+local randomByModel = {}
+
+local function clamp(value, minimum, maximum)
+    return math.max(minimum, math.min(maximum, value))
+end
+
+local function modelRandom(model)
+    local random = randomByModel[model]
+    if random then return random end
+    local id = tostring(model:GetAttribute("RBLXTerrainPlacementId") or model:GetDebugId(0))
+    local seed = 2166136261
+    for index = 1, #id do
+        seed = bit32.bxor(seed, string.byte(id, index))
+        seed = (seed * 16777619) % 2147483647
+    end
+    random = Random.new(math.max(1, seed))
+    randomByModel[model] = random
+    return random
+end
+
+local function findPart(model)
+    if model:IsA("BasePart") then return model end
+    if model:IsA("Model") then
+        if model.PrimaryPart then return model.PrimaryPart end
+        return model:FindFirstChildWhichIsA("BasePart", true)
+    end
+    return nil
+end
+
+local function setBurning(model, burning)
+    local part = findPart(model)
+    if not part then return end
+    local fire = part:FindFirstChild("RBLXTerrainRuntimeFire")
+    if burning and not fire then
+        fire = Instance.new("Fire")
+        fire.Name = "RBLXTerrainRuntimeFire"
+        fire.Heat = 7
+        fire.Size = math.max(3, math.min(12, part.Size.Magnitude * 0.25))
+        fire.Parent = part
+    elseif not burning and fire then
+        fire:Destroy()
+    end
+end
+
+local function taggedModelFromPart(part)
+    local current = part
+    while current and current ~= Workspace do
+        if current:IsA("Model") and CollectionService:HasTag(current, TAG) then
+            return current
+        end
+        current = current.Parent
+    end
+    return nil
+end
+
+local function trySpreadFire(source, now)
+    if #liveFires >= MAX_ACTIVE_FIRES then return end
+    local sourcePart = findPart(source)
+    if not sourcePart then return end
+    local parameters = OverlapParams.new()
+    parameters.FilterType = Enum.RaycastFilterType.Exclude
+    parameters.FilterDescendantsInstances = {source}
+    parameters.MaxParts = 256
+    local nearbyParts = Workspace:GetPartBoundsInRadius(sourcePart.Position, 18, parameters)
+    local seen = {}
+    local candidates = {}
+    for _, part in ipairs(nearbyParts) do
+        local target = taggedModelFromPart(part)
+        if target and target ~= source and not seen[target] then
+            seen[target] = true
+            local category = target:GetAttribute("RBLXTerrainCategory")
+            if (category == "tree" or category == "vegetation" or category == "riverbank")
+                and not target:GetAttribute("RBLXTerrainDead")
+                and not target:GetAttribute("RBLXTerrainBurning") then
+                table.insert(candidates, target)
+            end
+        end
+        if #candidates >= MAX_FIRE_SPREAD_TARGETS then break end
+    end
+    local random = modelRandom(source)
+    for _, target in ipairs(candidates) do
+        local moisture = clamp(tonumber(target:GetAttribute("RBLXTerrainWaterAvailability")) or 0.5, 0, 1)
+        local dryness = clamp(tonumber(Workspace:GetAttribute("RBLXTerrainClimateDryness")) or 0, 0, 1)
+        local pressure = clamp(tonumber(Workspace:GetAttribute("RBLXTerrainFirePressure")) or 0, 0, 1)
+        local probability = clamp((0.08 + 0.32 * dryness + 0.35 * pressure) * (1 - 0.55 * moisture), 0, 0.85)
+        if random:NextNumber() < probability then
+            target:SetAttribute("RBLXTerrainBurning", true)
+            target:SetAttribute("RBLXTerrainBurnUntil", now + random:NextNumber(18, 35))
+            table.insert(liveFires, target)
+            if #liveFires >= MAX_ACTIVE_FIRES then break end
+        end
+    end
+end
+
+local function tryCreateSeedling(parentModel, now)
+    if parentModel:GetAttribute("RBLXTerrainSeedling") == true then return end
+    local category = parentModel:GetAttribute("RBLXTerrainCategory")
+    if category ~= "tree" then return end
+    local generation = tonumber(parentModel:GetAttribute("RBLXTerrainSeedlingGeneration")) or 0
+    local maximumGenerations = tonumber(parentModel:GetAttribute("RBLXTerrainSeedDispersalGenerations")) or 3
+    if generation >= maximumGenerations then return end
+    local probability = clamp(tonumber(parentModel:GetAttribute("RBLXTerrainSeedDispersalProbability")) or 0.32, 0, 1)
+    if modelRandom(parentModel):NextNumber() >= probability * 0.015 then return end
+
+    local tile = parentModel:FindFirstAncestorWhichIsA("Folder")
+    if not tile then return end
+    local count = tileSeedlingCounts[tile]
+    if count == nil then
+        count = 0
+        for _, instance in ipairs(tile:GetDescendants()) do
+            if instance:GetAttribute("RBLXTerrainSeedling") == true then count += 1 end
+        end
+        tileSeedlingCounts[tile] = count
+    end
+    local maximum = tonumber(parentModel:GetAttribute("RBLXTerrainMaxSeedlings")) or MAX_SEEDLINGS_PER_TILE
+    if count >= math.min(MAX_SEEDLINGS_PER_TILE, maximum) then return end
+
+    local assetKey = parentModel:GetAttribute("RBLXTerrainAssetKey")
+    local folder = ServerStorage:FindFirstChild("RBLXTerrainAssets")
+    local template = folder and folder:FindFirstChild(assetKey)
+    if not template or not template:IsA("Model") or not template.Archivable then return end
+    local sourcePart = findPart(parentModel)
+    if not sourcePart then return end
+
+    local random = modelRandom(parentModel)
+    local angle = random:NextNumber(0, math.pi * 2)
+    local distance = random:NextNumber(8, 36)
+    local candidate = sourcePart.Position + Vector3.new(math.cos(angle) * distance, 36, math.sin(angle) * distance)
+    local rayParameters = RaycastParams.new()
+    rayParameters.FilterType = Enum.RaycastFilterType.Exclude
+    rayParameters.FilterDescendantsInstances = {parentModel}
+    local hit = Workspace:Raycast(candidate, Vector3.new(0, -100, 0), rayParameters)
+    if not hit or hit.Normal.Y < 0.45 then return end
+
+    local seedling = template:Clone()
+    for _, name in ipairs({"RBLXTerrainLOD1", "RBLXTerrainLOD2"}) do
+        local inactive = seedling:FindFirstChild(name)
+        if inactive then inactive:Destroy() end
+    end
+    local scale = math.max(0.15, (tonumber(parentModel:GetAttribute("RBLXTerrainBaseScale")) or 1) * 0.24)
+    seedling:ScaleTo(scale)
+    seedling:PivotTo(CFrame.new(hit.Position) * CFrame.Angles(0, random:NextNumber(0, math.pi * 2), 0))
+    seedling.Name = tostring(assetKey) .. "_RuntimeSeedling"
+    seedling:SetAttribute("RBLXTerrainGenerated", true)
+    seedling:SetAttribute("RBLXTerrainAssetKey", assetKey)
+    seedling:SetAttribute("RBLXTerrainCategory", "tree")
+    seedling:SetAttribute("RBLXTerrainSeedling", true)
+    seedling:SetAttribute("RBLXTerrainSeedlingGeneration", generation + 1)
+    seedling:SetAttribute("RBLXTerrainAgeYears", 0)
+    seedling:SetAttribute("RBLXTerrainGrowth", 0.02)
+    seedling:SetAttribute("RBLXTerrainHealth", 0.75)
+    seedling:SetAttribute("RBLXTerrainSoilNutrient", tonumber(parentModel:GetAttribute("RBLXTerrainSoilNutrient")) or 0.5)
+    seedling:SetAttribute("RBLXTerrainWaterAvailability", tonumber(parentModel:GetAttribute("RBLXTerrainWaterAvailability")) or 0.5)
+    seedling:SetAttribute("RBLXTerrainRuntimeSeed", true)
+    seedling:SetAttribute("RBLXTerrainSeedDispersalProbability", probability)
+    seedling:SetAttribute("RBLXTerrainSeedDispersalGenerations", maximumGenerations)
+    seedling:SetAttribute("RBLXTerrainMaxSeedlings", maximum)
+    for _, part in ipairs(seedling:GetDescendants()) do
+        if part:IsA("BasePart") then
+            part.Anchored = true
+            if part.Name ~= "RBLXTerrainLOD0" then
+                part.CanQuery = true
+            end
+        end
+    end
+    local parent = parentModel.Parent
+    seedling.Parent = parent
+    CollectionService:AddTag(seedling, TAG)
+    tileSeedlingCounts[tile] = count + 1
+end
+
+local function updateModel(model, now, dryness)
+    if not model.Parent then
+        randomByModel[model] = nil
+        return
+    end
+    local category = model:GetAttribute("RBLXTerrainCategory")
+    if category ~= "tree" and category ~= "vegetation" and category ~= "riverbank" then return end
+
+    local health = clamp(tonumber(model:GetAttribute("RBLXTerrainHealth")) or 0.75, 0, 1)
+    local growth = clamp(tonumber(model:GetAttribute("RBLXTerrainGrowth")) or 0, 0, 1)
+    local soil = clamp(tonumber(model:GetAttribute("RBLXTerrainSoilNutrient")) or 0.5, 0, 1)
+    local water = clamp(tonumber(model:GetAttribute("RBLXTerrainWaterAvailability")) or 0.5, 0, 1)
+    local stress = clamp(dryness * (1 - water) * (1.1 - soil * 0.45), 0, 1)
+    local previousTick = tonumber(model:GetAttribute("RBLXTerrainRuntimeLastTick")) or now
+    local elapsedMinutes = clamp((now - previousTick) / 60, 0, 10)
+    model:SetAttribute("RBLXTerrainRuntimeLastTick", now)
+
+    local healthDelta = (0.0025 * (soil + water) - 0.0035 * stress) * elapsedMinutes
+    if model:GetAttribute("RBLXTerrainBurning") == true then
+        healthDelta -= 0.08 * elapsedMinutes
+        if now >= (tonumber(model:GetAttribute("RBLXTerrainBurnUntil")) or now) then
+            model:SetAttribute("RBLXTerrainBurning", false)
+            model:SetAttribute("RBLXTerrainDead", true)
+            setBurning(model, false)
+            health = 0
+        end
+    end
+    health = clamp(health + healthDelta, 0, 1)
+    growth = clamp(growth + (0.0015 * soil * water - 0.001 * stress) * elapsedMinutes, 0, 1)
+    model:SetAttribute("RBLXTerrainHealth", health)
+    model:SetAttribute("RBLXTerrainGrowth", growth)
+    model:SetAttribute("RBLXTerrainDroughtStress", stress)
+    model:SetAttribute("RBLXTerrainAgeYears",
+        math.max(0, (tonumber(model:GetAttribute("RBLXTerrainAgeYears")) or 0) + elapsedMinutes / 525600))
+    local scale = tonumber(model:GetAttribute("RBLXTerrainBaseScale")) or 1
+    local currentScale = math.max(0.1, scale * (0.62 + 0.38 * growth))
+    if model:IsA("Model") then
+        pcall(function() model:ScaleTo(currentScale) end)
+    elseif model:IsA("BasePart") then
+        local ratio = currentScale / math.max(0.01, tonumber(model:GetAttribute("RBLXTerrainLastScale")) or currentScale)
+        model.Size = model.Size * ratio
+    end
+    model:SetAttribute("RBLXTerrainLastScale", currentScale)
+
+    if health <= 0.02 and model:GetAttribute("RBLXTerrainDead") ~= true then
+        model:SetAttribute("RBLXTerrainDead", true)
+        model:SetAttribute("RBLXTerrainFireEvent", false)
+        setBurning(model, false)
+    end
+
+    if model:GetAttribute("RBLXTerrainFireEvent") == true and model:GetAttribute("RBLXTerrainBurning") ~= true then
+        model:SetAttribute("RBLXTerrainBurning", true)
+        model:SetAttribute("RBLXTerrainBurnUntil", now + 25)
+        table.insert(liveFires, model)
+    end
+    if model:GetAttribute("RBLXTerrainBurning") == true then
+        setBurning(model, true)
+        trySpreadFire(model, now)
+    end
+    if health > 0.45 and growth > 0.45 and not model:GetAttribute("RBLXTerrainDead") then
+        tryCreateSeedling(model, now)
+    end
+end
+
+while true do
+    local now = os.clock()
+    local dryness = clamp(tonumber(Workspace:GetAttribute("RBLXTerrainClimateDryness")) or 0, 0, 1)
+    for _, model in ipairs(CollectionService:GetTagged(TAG)) do
+        updateModel(model, now, dryness)
+    end
+    local active = {}
+    for _, model in ipairs(liveFires) do
+        if model.Parent and model:GetAttribute("RBLXTerrainBurning") == true then
+            table.insert(active, model)
+        end
+    end
+    liveFires = active
+    task.wait(INTERVAL)
+end
+]==]
+
+local function ensureLiveEcologyController()
+    local existing = ServerScriptService:FindFirstChild("RBLXTerrainLiveEcology")
+    if existing and (
+        not existing:IsA("Script") or existing:GetAttribute("RBLXTerrainGenerated") ~= true
+    ) then
+        error("ServerScriptService.RBLXTerrainLiveEcology already exists and is not managed by RBLX Terrain Studio.")
+    end
+    local controller = existing
+    if not controller then
+        controller = Instance.new("Script")
+        controller.Name = "RBLXTerrainLiveEcology"
+        controller:SetAttribute("RBLXTerrainGenerated", true)
+        controller.Parent = ServerScriptService
+        environmentWriteCount += 1
+    end
+    controller.Source = SERVER_LIVE_ECOLOGY_SOURCE
+    return controller
+end
 
 local function ensureEnvironmentLodController()
     local scripts = StarterPlayer:FindFirstChildOfClass("StarterPlayerScripts")
