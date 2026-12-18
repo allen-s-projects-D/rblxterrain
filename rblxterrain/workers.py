@@ -11,6 +11,11 @@ def _generate_heightfield_worker(config_values, sender):
     try:
         from . import TerrainConfig, generate_heightfield_steps
         steps = generate_heightfield_steps(TerrainConfig(**config_values))
+        sender.send(("progress", {
+            "stage": "heightfield",
+            "progress": 0.0,
+            "message": "Starting isolated base heightfield generation",
+        }))
         while True:
             try:
                 update = next(steps)
