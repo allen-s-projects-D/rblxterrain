@@ -2245,8 +2245,8 @@ local MAX_FIRE_SPREAD_TARGETS = 12
 local MAX_ACTIVE_FIRES = 8
 local MAX_SEEDLINGS_PER_TILE = 5000
 local liveFires = {}
-local tileSeedlingCounts = {}
-local randomByModel = {}
+local tileSeedlingCounts = setmetatable({}, {__mode = "k"})
+local randomByModel = setmetatable({}, {__mode = "k"})
 
 local function clamp(value, minimum, maximum)
     return math.max(minimum, math.min(maximum, value))
