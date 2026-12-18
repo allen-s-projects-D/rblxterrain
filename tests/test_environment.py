@@ -44,6 +44,7 @@ def scatter(height, slope, biome, width, depth, origin_x, origin_z,
         sample_width_studs=sample_width, sample_depth_studs=sample_depth,
         interaction_buffer_studs=64.0,
         collision_enabled=options.pop("collision_enabled", True),
+        defer_collision_to_studio=options.pop("defer_collision_to_studio", False),
         ecology_enabled=options.pop("ecology_enabled", True),
         runtime_ecology_enabled=options.pop("runtime_ecology_enabled", False),
         ecology_years=options.pop("ecology_years", 30), lod_enabled=True,
@@ -322,6 +323,21 @@ class EnvironmentalGenerationTests(unittest.TestCase):
             "collision_footprint_half_extents_studs": [5.0, 1.0],
         }
         self.assertTrue(_footprints_overlap(rotated_parallel, along_local_x, 1.0))
+
+    def test_studio_3d_collision_mode_defers_offline_2d_rejection(self):
+        height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
+        offline = scatter(height, slope, biome, 32, 32, 0, 0, 192, 192)
+        deferred = scatter(
+            height, slope, biome, 32, 32, 0, 0, 192, 192,
+            defer_collision_to_studio=True,
+        )
+        self.assertEqual(
+            deferred["generation"]["collision"]["mode"],
+            "studio_3d_oriented_part_bounds",
+        )
+        self.assertTrue(deferred["generation"]["collision"]["deferred_to_studio"])
+        self.assertEqual(deferred["generation"]["collision"]["rejected_candidates"], 0)
+        self.assertGreaterEqual(len(deferred["instances"]), len(offline["instances"]))
 
     def test_ecology_can_be_disabled(self):
         height, slope, biome = sample_fields(0, 0, 192, 192, 48, 48)
