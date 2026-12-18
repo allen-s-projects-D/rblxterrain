@@ -49,7 +49,9 @@ def main():
                 task, grid, task_config.get("parameters", {})
             )
             _emit({
-                "kind": "progress", "stage": str(task), "progress": 0.0,
+                "kind": "progress",
+                "stage": "erosion" if task == "hydraulic_erosion" else "thermal",
+                "progress": 0.0,
                 "message": "Starting isolated %s terrain stage" % task,
             })
 
