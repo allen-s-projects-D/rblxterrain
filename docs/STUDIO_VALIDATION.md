@@ -75,7 +75,7 @@ This checklist covers the native Terrain heightmap route and the RBLX Terrain St
 
 ## Worker, UDIM and layered material validation
 
-1. Generate the same small deterministic terrain with **Use Isolated Generation Worker** on and off. Compare numeric heightfields and attributes. Cancel a large worker generation with Esc and verify the process stops and the prior terrain object remains intact. Repeat on each supported OS/Blender matrix entry.
+1. Generate the same deterministic test tile with **Use Isolated Generation Worker** on and off. Compare the base heightfield, hydraulic-erosion result and combined thermal/scree result. Verify row/droplet progress is monotonic and the final numeric grids are identical. Cancel during base generation, hydraulic erosion and thermal/scree processing with Esc; verify the child process stops and the prior terrain object remains intact. Repeat on each supported OS/Blender matrix entry. Benchmark startup and grid serialization overhead on small previews and large authoring tiles.
 2. Use a two- or four-tile external UDIM image set and matching normal/roughness/metalness/mask tile sets. Export and inspect tile placement, UV seam preservation and texture orientation at all three render LODs. Verify a missing tile, missing UV-referenced tile, mismatched image tile set or non-file-backed UDIM pattern is rejected.
 3. Verify Albedo Overlay 2–8 masks and opacity, plus separate masked normal/roughness/metalness overlays. Confirm scalar PBR blends are correct and normal vectors remain normalized after blending. Compare ordinary 0..1 and UDIM paths for identical results at corresponding UVs.
 
