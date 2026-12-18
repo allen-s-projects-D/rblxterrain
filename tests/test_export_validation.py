@@ -10,6 +10,7 @@ from rblxterrain.engine import TerrainConfig
 from rblxterrain.export_validation import (
     audit_export_package,
     audit_mesh_chunk_package,
+    audit_streaming_thin_features,
     estimate_export_size,
     plan_export_tiles,
     regions_for_tile,
@@ -18,7 +19,7 @@ from rblxterrain.export_validation import (
 )
 from rblxterrain.materials import load_palette
 from rblxterrain.mesh_export import encode_mesh_binary
-from rblxterrain.roblox_package import export_roblox_tiles
+from rblxterrain.roblox_package import export_roblox_tiles, export_roblox_tiles_steps
 
 
 class ExportPlanningTests(unittest.TestCase):
@@ -185,6 +186,83 @@ class PackageAuditTests(unittest.TestCase):
             self.assertIn("biome_mismatch_samples", seam)
             self.assertIn("cave_portals", seam)
             self.assertIn("hydrology", continuity)
+
+
+    def test_streaming_audit_warns_for_thin_overhangs_and_cave_roofs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = self._export(directory)
+            tile = manifest["tiles"][0]
+            geology_path = os.path.join(directory, tile["geology_json"])
+            metadata_path = os.path.join(directory, tile["metadata"])
+            with open(geology_path, "r", encoding="utf-8") as stream:
+                geology = json.load(stream)
+            with open(metadata_path, "r", encoding="utf-8") as stream:
+                metadata = json.load(stream)
+            min_x = tile["origin_x_studs"] - tile["width_studs"] * 0.5
+            min_z = tile["origin_z_studs"] - tile["depth_studs"] * 0.5
+            x, z = min_x + 2.0, min_z + 2.0
+            geology["overhangs"] = [{"thickness": 20.0}]
+            point = [x, float(metadata["heightmap_maximum_y_studs"]) + 80.0, z]
+            geology["cave_segments"] = [{
+                "start": point, "end": point, "radius": 4.0, "network": 1,
+            }]
+            with open(geology_path, "w", encoding="utf-8") as stream:
+                json.dump(geology, stream)
+            result = audit_streaming_thin_features(directory, [tile])
+            self.assertEqual(result["status"], "WARNING")
+            self.assertEqual(result["minimum_recommended_thickness_studs"], 64.0)
+            self.assertEqual(result["thin_overhang_count"], 1)
+            self.assertGreater(result["thin_cave_roof_sample_count"], 0)
+            audit = audit_export_package(directory, manifest)
+            self.assertTrue(audit["valid"], audit["errors"])
+            self.assertEqual(audit["streaming_integrity"]["thin_overhang_count"], 1)
+            self.assertTrue(any("streaming" in warning.lower() for warning in audit["warnings"]))
+
+    def test_export_checkpoint_resumes_completed_tiles_without_regenerating_them(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cfg = TerrainConfig(
+                width=16, depth=8, world_span=32, resolution=17,
+                height=128, seed=42,
+            )
+            checkpoint_path = os.path.join(directory, "ExportCheckpoint.json")
+            common = {
+                "tile_size_studs": 8,
+                "include_orientation_test": False,
+                "environment_enabled": False,
+                "cave_count": 0,
+                "overhang_density": 0.0,
+                "include_caves": False,
+                "checkpoint_path": checkpoint_path,
+                "checkpoint_signature": "stable-input-signature",
+            }
+            steps = export_roblox_tiles_steps(cfg, directory, **common)
+            first_update = next(steps)
+            self.assertEqual(first_update["stage"], "export_tile")
+            with open(checkpoint_path, "r", encoding="utf-8") as stream:
+                checkpoint = json.load(stream)
+            self.assertEqual(len(checkpoint["tiles"]), 1)
+            steps.close()
+
+            completed_names = set(checkpoint["completed_tile_names"])
+            remaining = [
+                name for name in checkpoint["expected_tile_names"]
+                if name not in completed_names
+            ]
+            resumed = export_roblox_tiles_steps(
+                cfg, directory,
+                resume_tiles=checkpoint["tiles"],
+                tile_names_to_export=remaining,
+                **common,
+            )
+            while True:
+                try:
+                    next(resumed)
+                except StopIteration as completed:
+                    manifest = completed.value
+                    break
+            self.assertEqual(manifest["tile_count"], manifest["expected_tile_count"])
+            self.assertTrue(os.path.isfile(os.path.join(directory, "StudioHandoff.json")))
+            self.assertTrue(os.path.isfile(checkpoint_path))
 
     def test_export_writes_report_handoff_and_validates_all_tiles(self):
         with tempfile.TemporaryDirectory() as directory:

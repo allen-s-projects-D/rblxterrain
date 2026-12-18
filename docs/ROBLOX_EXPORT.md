@@ -167,3 +167,8 @@ Before import, the package audit compares every adjacent tile pair in the select
 - mesh collision binary/piece integrity and the aligned native Terrain sample boundary.
 
 The report intentionally does not claim to prove Roblox physics contact or every water-to-bank/junction connection. Those require the Studio visual, walk/raycast and save/reopen acceptance checks in docs/STUDIO_VALIDATION.md. A legitimate material/biome transition is reported as a warning rather than being treated as corrupt geometry.
+
+
+## Streaming-thickness diagnostics
+
+`ExportReport.json`, `ExportReport.txt` and `StudioHandoff.json` include a `streaming_integrity` report. It checks authored overhang thickness and samples cave roof cover against the exported 16-bit height field. Features below 64 studs (16 native 4-stud voxels) are listed as warnings with tile, feature ID, measured thickness, voxel equivalent and risk band. These warnings do not invalidate the package automatically because actual visibility depends on the client streaming configuration. Use the low-end client and tile-boundary acceptance matrix in `docs/STUDIO_VALIDATION.md` before release.

@@ -87,3 +87,54 @@ The Blender compatibility workflow runs both on Blender 4.5 LTS, 5.2 and 5.3.
 The generator computes physical slope/aspect and curvature fields once per generated authoring mesh, then reuses those fields for biome, moisture and snow/ice classification. The working-memory estimate includes additional surface-analysis and talus arrays. The talus stage leaves the outer sample ring unchanged so its transport cannot independently perturb tile border samples.
 
 SRTM HGT and ESRI ASCII Grid files are downsampled to a maximum 2,048 samples on the longer axis before being stored as a packed Blender image. The source footprint remains based on the original raster dimensions and cell spacing, not the downsampled pixel count. DEM sampling is bilinear and validity-mask aware; locations outside the source footprint or inside NoData-only neighborhoods do not alter the procedural base. Use the coarsest reference resolution that still describes the landforms relevant to the current world scale.
+
+## Large-world generation, memory and caching
+
+### Local region regeneration
+
+**Update Region Locally (Fast)** now evaluates the stored world-base elevation only in the edited region's bounding window plus a two-sample analysis halo. It reapplies every enabled region overlay against that cropped world-coordinate window, recomputes morphology and biome/surface fields for the crop, and writes only the affected mesh vertices and point attributes. The two-sample halo keeps slope, aspect and curvature estimates stable at the write-window boundary. Existing sculpt offsets and hand-painted material samples are retained.
+
+This path deliberately uses the saved world-base field and skips the global procedural layer stack. Use **Update Selected Region** when changing a global base/continental/erosion layer; that operation runs the full ordered layer stack. Local fast updates do not make global layer edits local by silently skipping upstream dependencies.
+
+### Bounded content-addressed field cache
+
+Generation reuses cached results when both the upstream heightfield digest and every relevant operation setting match. Cached outputs include the base landmass/reference blend, continental mountain shaping, hydraulic erosion, river carving, thermal/scree transport, and biome/surface fields. The cache uses the same 48 MiB process-wide LRU ceiling and three-entry limit as the drainage cache. Oversized values are rejected instead of forcing the cache over its cap. Edits to seed, layer parameters, upstream height, region masks, palette, morphology or climate produce a different signature and cannot reuse stale fields.
+
+The cache is an optimization, not persistent project storage. It is intentionally cleared when Blender exits, and a cache miss always falls back to the deterministic calculation. Cache hit/miss/byte summaries are recorded after generation.
+
+### Memory estimate calibration
+
+The memory preflight starts with the conservative resolution-based estimate, then multiplies it by a per-user calibration ratio (bounded 0.5–8.0). Generation samples process RSS during modal progress and reads the OS process high-water mark where available. After a measured generation, the ratio moves gradually toward observed growth divided by the uncalibrated estimate; runs without a usable measurement do not change the ratio. The UI exposes the multiplier, estimated peak, observed RAM growth, elapsed generation time and last field-cache summary.
+
+RSS sampling is best-effort: psutil is used when installed, with the platform resource high-water API as a fallback. These measurements include the Blender process and its resident libraries, not only the terrain arrays. They are calibration evidence for future estimates, not a hard guarantee against OS memory pressure.
+
+### Adaptive preview LOD
+
+The whole-world preview has three maximum density presets: **Overview (128)**, **Balanced (256)** and **Detail (512)** samples per axis. Adaptive curvature sampling preserves the full preview bounds and concentrates samples near high gradients and second-difference curvature (ridges/cliffs), spending fewer vertices in broad flat regions. Disable adaptive sampling to use uniformly spaced samples. This only changes the inspection proxy; it does not alter the authoring mesh or exported tile samples.
+
+### Resumable Roblox tile export
+
+The Roblox package exporter now yields after each completed tile. The Blender export operator is modal and handles Escape between tile jobs. After each finished tile, it atomically writes **ExportCheckpoint.json** with the selected tile grid, input signature and completed tile descriptors. Run the same export again to resume in the same output directory. A checkpoint is accepted only when the terrain config, export settings, selected tile list, region settings, manual cave data, paint, sculpt and biome override inputs match. Completed tile payloads are checked for existence before reuse; the final package audit validates their contents.
+
+The checkpoint remains until water geometry, tile continuity, thin-feature streaming diagnostics and the final package report succeed. If the inputs changed, the operator rejects the stale checkpoint; select a fresh output directory or delete the old checkpoint to start over. Cancellation occurs between tiles rather than interrupting a partially written tile. The active tile is regenerated on retry if a previous process stopped before its checkpoint was committed.
+
+### Reproducible workstation benchmark
+
+Run the benchmark on the lowest-spec authoring computer you intend to support:
+
+```bash
+python scripts/benchmark_performance.py --resolution 257 --width 8192 --depth 8192 --erosion-iterations 32 --output low-end-257.json
+python scripts/benchmark_performance.py --resolution 385 --width 8192 --depth 8192 --erosion-iterations 64 --output low-end-385.json
+```
+
+The JSON records machine/OS/Python information, estimator output, measured RSS growth and process peak where available, stage timings for base generation, erosion, morphology and biome fields, and cache reuse. Repeat after a cold start and after a warm run; keep the benchmark output with the project when comparing hardware. For Blender-specific memory, run the normal modal Generate and Export operations and record their UI metrics separately. A standalone Python run is not a substitute for measuring Blender's own process footprint.
+
+## Roblox client performance and streaming
+
+Roblox memory and frame time must be measured in a real client. Use Studio **View → Performance Stats**, Developer Console **Memory** categories and MicroProfiler captures. Record client memory before loading the world, after entering a dense area, while crossing tile seams, after streaming out, and after revisiting the area. Track p50/p95 frame time, load/reload latency, GraphicsMeshParts/texture memory, physics cost and any persistent memory growth. Do not use the uncompressed export-size estimate as a proxy for client memory.
+
+Vegetation/environment placements are grouped under 256-stud spatial sector Models within each exported tile. The sector Models use atomic model streaming and SLIM model LOD, while authored per-asset LOD groups remain available. This improves coarse streaming/visibility organization; the payload remains individual authored Models/BaseParts inside the sector, not hardware-instanced foliage. Keep Persistent models rare and prefer the default streaming radii until device testing demonstrates a need to change them.
+
+The export report includes **streaming_integrity**. Terrain overhangs thinner than 64 studs and cave roof samples with less than 64 studs of cover are warnings, not automatic export failures. The threshold is 16 native Terrain voxels at 4 studs each. Increase vulnerable feature thickness or verify the feature under the intended StreamingMinRadius on a real client. The diagnostics are conservative geometric risk indicators, not a prediction of exact streaming behavior.
+
+For the Studio-side streaming acceptance matrix, see `docs/STUDIO_VALIDATION.md`.

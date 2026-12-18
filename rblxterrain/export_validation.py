@@ -672,6 +672,145 @@ def audit_tile_continuity(output_dir, tiles, hydrology=None, mesh_package=None):
     }
 
 
+
+STREAMING_MIN_FEATURE_THICKNESS_STUDS = 64.0
+STREAMING_MIN_FEATURE_VOXELS = 16
+
+
+def audit_streaming_thin_features(output_dir, tiles):
+    """Flag thin cave roofs and overhangs that may vanish while Terrain streams."""
+    root = os.path.abspath(output_dir)
+    threshold = STREAMING_MIN_FEATURE_THICKNESS_STUDS
+    diagnostics, warnings = [], []
+    thin_overhangs = thin_cave_roof_samples = 0
+    thinnest_overhang = thinnest_cave_roof = None
+
+    for tile in tiles:
+        geology_relative = tile.get("geology_json")
+        if not geology_relative:
+            continue
+        raw_view = None
+        raw_stream = None
+        try:
+            geology_path = _safe_package_path(root, geology_relative)
+            metadata_path = _safe_package_path(root, tile["metadata"])
+            raw_path = _safe_package_path(root, tile["height_raw16"])
+            with open(geology_path, "r", encoding="utf-8") as stream:
+                geology = json.load(stream)
+            with open(metadata_path, "r", encoding="utf-8") as stream:
+                metadata = json.load(stream)
+            width = int(tile["width_pixels"])
+            height = int(tile["height_pixels"])
+            if os.path.getsize(raw_path) != width * height * 2:
+                raise ValueError("Height.raw16 byte length does not match tile sample dimensions")
+            raw_stream = open(raw_path, "rb")
+            raw_view = mmap.mmap(raw_stream.fileno(), 0, access=mmap.ACCESS_READ)
+
+            def world_height_at(world_x, world_z):
+                min_x = float(tile["origin_x_studs"]) - float(tile["width_studs"]) * 0.5
+                min_z = float(tile["origin_z_studs"]) - float(tile["depth_studs"]) * 0.5
+                x = int(round((float(world_x) - (min_x + STUDS_PER_PIXEL * 0.5)) / STUDS_PER_PIXEL))
+                z = int(round((float(world_z) - (min_z + STUDS_PER_PIXEL * 0.5)) / STUDS_PER_PIXEL))
+                if not (0 <= x < width and 0 <= z < height):
+                    return None
+                offset = (z * width + x) * 2
+                sample = struct.unpack_from(">H", raw_view, offset)[0]
+                minimum = float(metadata["heightmap_minimum_y_studs"])
+                maximum = float(metadata["heightmap_maximum_y_studs"])
+                return minimum + (sample / 65535.0) * (maximum - minimum)
+
+            for index, shelf in enumerate(geology.get("overhangs", [])):
+                try:
+                    thickness = float(shelf["thickness"])
+                    if not math.isfinite(thickness) or thickness < 0:
+                        raise ValueError("invalid overhang thickness")
+                    thinnest_overhang = thickness if thinnest_overhang is None else min(thinnest_overhang, thickness)
+                    if thickness < threshold:
+                        thin_overhangs += 1
+                        diagnostics.append({
+                            "tile": tile.get("name"), "feature": "overhang",
+                            "feature_id": index,
+                            "minimum_thickness_studs": thickness,
+                            "minimum_thickness_voxels": thickness / STUDS_PER_PIXEL,
+                            "risk": "HIGH" if thickness < STUDS_PER_PIXEL * 4 else "ELEVATED",
+                        })
+                except (KeyError, TypeError, ValueError):
+                    warnings.append("%s overhang %d has no valid thickness metadata" % (tile.get("name"), index))
+
+            for feature_name in ("cave_segments", "cave_chambers"):
+                for index, feature in enumerate(geology.get(feature_name, [])):
+                    try:
+                        radius = float(feature["radius"])
+                        if not math.isfinite(radius) or radius < 0:
+                            raise ValueError("invalid cave feature radius")
+                        if feature_name == "cave_segments":
+                            start_point, end_point = feature["start"], feature["end"]
+                            positions = [
+                                (
+                                    float(start_point[0]) * (1.0 - fraction) + float(end_point[0]) * fraction,
+                                    float(start_point[1]) * (1.0 - fraction) + float(end_point[1]) * fraction,
+                                    float(start_point[2]) * (1.0 - fraction) + float(end_point[2]) * fraction,
+                                )
+                                for fraction in (0.25, 0.5, 0.75)
+                            ]
+                        else:
+                            center = feature["center"]
+                            positions = [(float(center[0]), float(center[1]), float(center[2]))]
+                        for sample_index, (world_x, center_y, world_z) in enumerate(positions):
+                            surface_y = world_height_at(world_x, world_z)
+                            if surface_y is None:
+                                continue
+                            roof = surface_y - (center_y + radius)
+                            thinnest_cave_roof = (
+                                roof if thinnest_cave_roof is None
+                                else min(thinnest_cave_roof, roof)
+                            )
+                            if roof < threshold:
+                                thin_cave_roof_samples += 1
+                                diagnostics.append({
+                                    "tile": tile.get("name"), "feature": "cave_roof",
+                                    "feature_type": feature_name, "feature_id": index,
+                                    "sample": sample_index,
+                                    "minimum_thickness_studs": roof,
+                                    "minimum_thickness_voxels": roof / STUDS_PER_PIXEL,
+                                    "risk": "HIGH" if roof < STUDS_PER_PIXEL * 4 else "ELEVATED",
+                                })
+                    except (KeyError, TypeError, ValueError, IndexError):
+                        warnings.append(
+                            "%s %s %d roof thickness could not be sampled"
+                            % (tile.get("name"), feature_name, index)
+                        )
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            warnings.append("%s streaming thickness could not be audited: %s" % (tile.get("name"), exc))
+        finally:
+            if raw_view is not None:
+                raw_view.close()
+            if raw_stream is not None:
+                raw_stream.close()
+
+    for item in diagnostics:
+        warnings.append(
+            "%s %s %s has %.1f studs (%.1f voxels) of cover/thickness; Roblox client streaming may omit thin terrain features below 16 voxels."
+            % (
+                item["tile"], item["feature"], item["feature_id"],
+                item["minimum_thickness_studs"], item["minimum_thickness_voxels"],
+            )
+        )
+    return {
+        "status": "WARNING" if diagnostics or warnings else "PASS",
+        "minimum_recommended_thickness_studs": threshold,
+        "minimum_recommended_thickness_voxels": STREAMING_MIN_FEATURE_VOXELS,
+        "thin_overhang_count": thin_overhangs,
+        "thin_cave_roof_sample_count": thin_cave_roof_samples,
+        "thinnest_overhang_studs": thinnest_overhang,
+        "thinnest_cave_roof_studs": thinnest_cave_roof,
+        "features_at_streaming_risk": diagnostics,
+        "warnings": warnings,
+        "recommendation": "Increase thin overhang and cave-roof thickness to at least 64 studs (16 native 4-stud voxels), or accept that streamed clients may not render the feature reliably. Test with the production StreamingMinRadius.",
+    }
+
+
+
 def _stage_mesh_package(root, relative_manifest, label):
     """Copy a package manifest and every referenced binary/texture to unique flat names."""
     manifest_path = _safe_package_path(root, relative_manifest)
@@ -1150,6 +1289,8 @@ def audit_export_package(output_dir, manifest=None):
     continuity = audit_tile_continuity(root, tiles, hydrology_result, mesh_package)
     errors.extend(continuity.get("errors", []))
     warnings.extend(continuity.get("warnings", []))
+    streaming_integrity = audit_streaming_thin_features(root, tiles)
+    warnings.extend(streaming_integrity.get("warnings", []))
 
     if not tiles:
         errors.append("The package contains no exported terrain tiles")
@@ -1171,6 +1312,7 @@ def audit_export_package(output_dir, manifest=None):
         "hydrology": hydrology_result,
         "mesh_package": mesh_package,
         "tile_continuity": continuity,
+        "streaming_integrity": streaming_integrity,
     }
 
 
@@ -1280,6 +1422,7 @@ def write_export_artifacts(output_dir, manifest, audit, estimate,
         },
         "material_compatibility": manifest.get("material_compatibility", {}),
         "tile_continuity": audit.get("tile_continuity", {}),
+        "streaming_integrity": audit.get("streaming_integrity", {}),
         "mesh_package_payload": (
             {
                 "mesh_bytes": audit["mesh_package"].get("mesh_payload_bytes", 0),
@@ -1359,6 +1502,7 @@ def write_export_artifacts(output_dir, manifest, audit, estimate,
         "terrain_package": "package.json",
         "export_report": "ExportReport.json",
         "tile_continuity": audit.get("tile_continuity", {}),
+        "streaming_integrity": audit.get("streaming_integrity", {}),
         "partial_export": bool(manifest.get("partial_export", False)),
         "expected_tile_count": manifest.get("expected_tile_count", len(tiles)),
         "exported_tile_count": len(tiles),

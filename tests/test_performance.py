@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 import math
 import os
+from pathlib import Path
 import sys
 import unittest
 
@@ -10,6 +11,10 @@ from rblxterrain.performance import (
     resolve_resolution,
     estimate_generation_memory,
     validate_tile_boundaries,
+    ProcessMemorySampler,
+    calibrate_memory_ratio,
+    adaptive_sample_indices,
+    adaptive_sample_indices_flat,
 )
 
 
@@ -42,6 +47,120 @@ class ResolutionAndMemoryTests(unittest.TestCase):
         self.assertEqual(large["vertices"], 257 * 257)
         self.assertTrue(math.isfinite(large["estimated_peak_mb"]))
 
+
+
+    def test_calibrated_memory_estimate_uses_observed_multiplier(self):
+        baseline = estimate_generation_memory(129, 129, numpy_available=True)
+        calibrated = estimate_generation_memory(
+            129, 129, numpy_available=True, calibration_ratio=2.0
+        )
+        self.assertAlmostEqual(
+            calibrated["calibrated_peak_bytes"],
+            baseline["estimated_peak_bytes"] * 2.0,
+            delta=1,
+        )
+        with self.assertRaisesRegex(ValueError, "calibration ratio"):
+            estimate_generation_memory(33, 33, calibration_ratio=0.1)
+
+    def test_calibration_moves_toward_measured_growth_and_ignores_missing_samples(self):
+        self.assertAlmostEqual(
+            calibrate_memory_ratio(1.0, 1000, 2000, smoothing=0.5), 1.5
+        )
+        self.assertEqual(calibrate_memory_ratio(1.75, 1000, None), 1.75)
+        self.assertEqual(calibrate_memory_ratio(1.75, 1000, 0), 1.75)
+
+    def test_process_memory_sampler_records_peak_growth(self):
+        from unittest.mock import patch
+        snapshots = [
+            {"rss_bytes": 1000, "peak_rss_bytes": 1500, "measurement_source": "psutil+resource"},
+            {"rss_bytes": 1500, "peak_rss_bytes": 1800, "measurement_source": "psutil+resource"},
+            {"rss_bytes": 1200, "peak_rss_bytes": 2200, "measurement_source": "psutil+resource"},
+        ]
+        with patch("rblxterrain.performance.process_memory_snapshot", side_effect=snapshots):
+            sampler = ProcessMemorySampler()
+            sampler.sample()
+            result = sampler.finish()
+        self.assertTrue(result["is_measurement"])
+        self.assertEqual(result["baseline_rss_bytes"], 1000)
+        self.assertEqual(result["peak_rss_bytes"], 2200)
+        self.assertEqual(result["observed_growth_bytes"], 700)
+        self.assertEqual(result["sampled_rss_growth_bytes"], 500)
+        self.assertEqual(result["high_water_growth_bytes"], 700)
+        self.assertEqual(result["peak_sampled_rss_bytes"], 1500)
+        self.assertEqual(result["peak_process_high_water_bytes"], 2200)
+        self.assertGreaterEqual(result["elapsed_seconds"], 0.0)
+
+    def test_adaptive_preview_indices_preserve_bounds_and_sample_budget(self):
+        rows, columns = 40, 80
+        grid = [
+            [0.0 if x < 39 else (1.0 if x < 41 else 0.0) for x in range(columns)]
+            for _ in range(rows)
+        ]
+        x_indices = adaptive_sample_indices(grid, 16, axis="X")
+        z_indices = adaptive_sample_indices(grid, 12, axis="Z")
+        from array import array
+        flat = array("f", (value for row in grid for value in row))
+        flat_x_indices = adaptive_sample_indices_flat(flat, columns, rows, 16, axis="X")
+        self.assertEqual(x_indices[0], 0)
+        self.assertEqual(x_indices[-1], columns - 1)
+        self.assertEqual(z_indices[0], 0)
+        self.assertEqual(z_indices[-1], rows - 1)
+        self.assertLessEqual(len(x_indices), 16)
+        self.assertLessEqual(len(z_indices), 12)
+        self.assertEqual(sorted(set(x_indices)), x_indices)
+        self.assertEqual(flat_x_indices, x_indices)
+        self.assertTrue(any(38 <= index <= 42 for index in x_indices))
+
+
+class LargeWorldIntegrationContractTests(unittest.TestCase):
+    def test_generation_uses_field_cache_and_memory_measurement(self):
+        root = Path(__file__).resolve().parents[1]
+        source = (root / "operators.py").read_text(encoding="utf-8")
+        self.assertIn("ProcessMemorySampler()", source)
+        self.assertIn("calibrate_memory_ratio(", source)
+        self.assertIn('get_cached_key("terrain-base"', source)
+        self.assertIn('get_cached_key("terrain-layer"', source)
+        self.assertIn('get_cached_key("terrain-biome"', source)
+        self.assertIn('store_cached_key("terrain-layer"', source)
+        self.assertIn('"world_base_elevation": _world_base_elevation_signature(source)', source)
+
+    def test_local_region_rebuild_uses_a_cropped_window_and_partial_attribute_writes(self):
+        root = Path(__file__).resolve().parents[1]
+        source = (root / "world_designer.py").read_text(encoding="utf-8")
+        self.assertIn("def _rebuild_region_area_local(", source)
+        self.assertIn("if force_local:", source)
+        self.assertIn("_write_point_attribute_window(", source)
+        self.assertIn("padding = 2", source)
+
+    def test_preview_uses_three_lods_and_curvature_adaptive_sampling(self):
+        root = Path(__file__).resolve().parents[1]
+        analysis = (root / "analysis_ops.py").read_text(encoding="utf-8")
+        preview = (root / "preview_ops.py").read_text(encoding="utf-8")
+        ui = (root / "ui.py").read_text(encoding="utf-8")
+        self.assertIn('("OVERVIEW", "Overview (128)"', analysis)
+        self.assertIn('("BALANCED", "Balanced (256)"', analysis)
+        self.assertIn('("DETAIL", "Detail (512)"', analysis)
+        self.assertIn("adaptive_sample_indices_flat(", preview)
+        self.assertIn('column.prop(settings, "world_preview_lod")', ui)
+
+    def test_export_is_tile_modal_and_checkpoint_resumable(self):
+        root = Path(__file__).resolve().parents[1]
+        operators = (root / "operators.py").read_text(encoding="utf-8")
+        exporter = (root / "rblxterrain" / "roblox_package.py").read_text(encoding="utf-8")
+        self.assertIn("def modal(self, context, event):", operators)
+        self.assertIn("yield from export_roblox_tiles_steps(", operators)
+        self.assertIn("ExportCheckpoint.json", operators)
+        self.assertIn("def export_roblox_tiles_steps(", exporter)
+        self.assertIn("RBLX Terrain Export Checkpoint", exporter)
+        self.assertIn("if bpy.app.background or context.window is None:", operators)
+
+    def test_environment_placements_are_grouped_into_atomic_stream_sectors(self):
+        root = Path(__file__).resolve().parents[1]
+        plugin = (root / "roblox-studio-plugin" / "RBLXTerrainStudio.plugin.lua").read_text(encoding="utf-8")
+        self.assertIn("spatialSectorSize = 256", plugin)
+        self.assertIn("RBLXTerrainSpatialSector", plugin)
+        self.assertIn("sector.ModelStreamingMode = Enum.ModelStreamingMode.Atomic", plugin)
+        self.assertIn("sector.LevelOfDetail = Enum.ModelLevelOfDetail.SLIM", plugin)
 
 class TileBoundaryValidationTests(unittest.TestCase):
     def tile(self, name, grid, origin_x, origin_y):

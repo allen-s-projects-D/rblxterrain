@@ -79,3 +79,8 @@ A preset collection uses logical keys from `rblxterrain/environment.py`, not arb
 ## Surface vegetation and soil fields
 
 The surface-quality solver exposes a continuous vegetation-coverage estimate, local topsoil depth, erosion exposure and water-influence index as terrain point attributes. These values are driven by biome, moisture, slope, curvature, seasonal snow and soil retention. They are available to Blender workflows and mesh tooling as a material/ground-cover signal; they do not replace the separate environmental-instance scatter density and ecology simulation controls.
+
+ 
+## Runtime spatial grouping
+
+The Studio companion places exported trees, rocks and vegetation into 256-stud spatial-sector Models beneath each tile's environment folder. Sector Models use atomic streaming and SLIM LOD; individual asset templates can still provide the existing RBLXTerrainLOD0/1/2 custom LOD chain. Sector grouping improves stream-in/out coherence and distance simplification without converting source assets into a merged mesh or claiming a native instancing API. Test sector boundaries and rapid stream-out/stream-in on low-end clients before changing production streaming radii.

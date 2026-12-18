@@ -221,11 +221,20 @@ The native voxel workflow remains the supported route for non-heightfield caves,
 
 ## Large-world performance
 
-Terrain generation is cancellable in the interactive Blender UI and reports progress while building heightfields, running hydraulic/thermal erosion, assembling mesh rows and writing attributes. **Esc** cancels before commit and retains the previously generated terrain. The synchronous engine APIs remain available for scripts and tests.
+Terrain generation is cancellable in the interactive Blender UI and reports progress while building heightfields, running erosion, assembling mesh rows and writing attributes. **Esc** cancels before commit and retains the previously generated terrain. World Designer's **Update Region Locally (Fast)** recalculates elevation and surface fields only in the changed region plus a two-sample analysis halo; use the ordered full-stack update after changing global procedural layers.
 
-World Dimensions includes adaptive preview, authoring and detail resolution strategies, a configurable RAM guard and an **Estimate Generation Memory** preflight. **Preview & Analysis** creates a separate decimated full-world proxy with final material, biome, elevation, slope, hydrology and geology views, plus tile-boundary and contour overlays. World Designer supports a fast region-only update for local iteration as well as a full procedural-stack rebuild. Noise lattice hashes and unchanged Priority-Flood/MFD fields use bounded caches. Connected multi-tile edits automatically validate shared edges and warn about elevation mismatches.
+A bounded content-addressed cache reuses the base landmass/reference blend, mountain shaping, erosion, river, thermal/scree and biome/surface fields when their upstream grid and settings match. It shares the 48 MiB / three-entry process-wide LRU cap with drainage analysis. Generation records process RSS and elapsed time, then gradually calibrates the memory estimate from observed growth. **Preview & Analysis** offers Overview (128), Balanced (256) and Detail (512) LOD presets with adaptive curvature sampling; these are inspection meshes and never change authoring resolution.
 
-See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for resolution targets, cache budgets, memory-estimate limits, modal behavior, tile-seam validation and the large-world preview workflow.
+Roblox export runs tile-by-tile, supports Escape between completed tiles and writes an atomic **ExportCheckpoint.json**. Re-running the same export in the same directory resumes only when its terrain, region, material and export signature matches. The checkpoint is retained until final hydrology, seam, streaming-thickness and package audits complete.
+
+For a reproducible workstation benchmark, run:
+
+```bash
+python scripts/benchmark_performance.py --resolution 257 --width 8192 --depth 8192 --erosion-iterations 32 --output low-end-257.json
+python scripts/benchmark_performance.py --resolution 385 --width 8192 --depth 8192 --erosion-iterations 64 --output low-end-385.json
+```
+
+Run these commands on the lowest-spec authoring PC you intend to support, and keep their JSON output with release testing. The benchmark records machine details, stage timings and observed process memory. Roblox client memory and rendering must still be measured in the running client with Performance Stats, Developer Console and MicroProfiler; export package size is not a memory measurement. Environment placements are grouped into 256-stud atomic streaming sectors with SLIM LOD, but remain individual authored Models/BaseParts rather than GPU-instanced foliage. Export reports warn about cave roofs and overhangs thinner than 64 studs (16 native Terrain voxels), which may disappear for streamed clients. See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) and [docs/STUDIO_VALIDATION.md](docs/STUDIO_VALIDATION.md) for the benchmark methodology and low-end streaming acceptance matrix.
 
 ## License
 

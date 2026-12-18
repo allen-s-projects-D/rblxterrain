@@ -424,7 +424,7 @@ try:
     except RuntimeError as exc:
         # Blender raises RuntimeError for an operator that reports ERROR and
         # returns CANCELLED in background mode.
-        assert "Estimated peak memory" in str(exc), str(exc)
+        assert "Calibrated peak estimate" in str(exc), str(exc)
     else:
         assert "CANCELLED" in result, result
     assert bpy.data.objects[settings.output_name].data is original_source_mesh
@@ -597,6 +597,9 @@ try:
     # elevations outside the changed region window untouched.
     outside_index = 0
     outside_elevation = float(obj.data.vertices[outside_index].co.z)
+    outside_biome = float(obj.data.attributes.get("RBLX_BiomeId").data[outside_index].value)
+    outside_temperature = float(obj.data.attributes.get("RBLX_Temperature").data[outside_index].value)
+    outside_material_id = float(obj.data.attributes.get("RBLX_SurfacePrimaryMaterialId").data[outside_index].value)
     region_mesh = obj.data
     region.rblx_world_region.erosion_strength = 0.5
     region.rblx_world_region.snow_coverage_bias = 0.25
@@ -607,6 +610,9 @@ try:
     assert "FINISHED" in result, result
     assert obj.data is region_mesh
     assert abs(float(obj.data.vertices[outside_index].co.z) - outside_elevation) < 1e-6
+    assert abs(float(obj.data.attributes.get("RBLX_BiomeId").data[outside_index].value) - outside_biome) < 1e-7
+    assert abs(float(obj.data.attributes.get("RBLX_Temperature").data[outside_index].value) - outside_temperature) < 1e-7
+    assert abs(float(obj.data.attributes.get("RBLX_SurfacePrimaryMaterialId").data[outside_index].value) - outside_material_id) < 1e-7
 
     bpy.ops.object.select_all(action="DESELECT")
     region.select_set(True)
@@ -710,6 +716,20 @@ try:
 
     # Export capture must read the same edit field used by regeneration.
     operator_module = importlib.import_module("rblx_terrain_studio.operators")
+    signature_array = np.arange(16, dtype=np.float32).reshape((2, 2, 4))
+    signature = operator_module._stable_json_digest(signature_array)
+    assert signature == operator_module._stable_json_digest(signature_array.copy())
+    changed_signature_array = signature_array.copy()
+    changed_signature_array[0, 0, 0] += 1.0
+    assert signature != operator_module._stable_json_digest(changed_signature_array)
+    material_names = np.asarray(
+        [["Grass", "Rock"], ["Sand", "Mud"]], dtype=object
+    )
+    material_signature = operator_module._stable_json_digest(material_names)
+    assert material_signature == operator_module._stable_json_digest(material_names.copy())
+    changed_material_names = material_names.copy()
+    changed_material_names[0, 0] = "Snow"
+    assert material_signature != operator_module._stable_json_digest(changed_material_names)
     captured = operator_module._capture_sculpt_delta_grid(obj, 33, 33)
     assert abs(float(captured[0][0]) - 12.5) < 1e-4
 

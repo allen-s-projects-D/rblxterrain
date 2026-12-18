@@ -16,7 +16,7 @@ from .rblxterrain.engine import (
 )
 from .rblxterrain.hydrology import iter_river_carving
 from .rblxterrain.export import write_heightmap_png, write_heightmap_metadata
-from .rblxterrain.roblox_package import export_roblox_tiles, MAX_TILE_STUDS
+from .rblxterrain.roblox_package import export_roblox_tiles, export_roblox_tiles_steps, MAX_TILE_STUDS
 from .rblxterrain.export_validation import (
     plan_export_tiles, estimate_export_size, audit_export_package,
     write_export_artifacts, validate_roblox_material_compatibility,
@@ -34,7 +34,13 @@ from .rblxterrain.mesh_chunks import MAX_MESH_TRIANGLES, MAX_MESH_SIDE_STUDS, MA
 from .blender_compat import create_point_float_attribute, copy_point_float_attribute, create_point_color_attribute, copy_point_attribute
 from .layer_ops import RBLX_PG_TerrainLayer, ensure_default_layer_stack, serialize_layer_stack
 from .rblxterrain.layers import evaluate_layer_stack_steps, build_region_mask_grid, clone_grid
-from .rblxterrain.performance import resolve_resolution, estimate_generation_memory
+from .rblxterrain.performance import (
+    resolve_resolution, estimate_generation_memory, ProcessMemorySampler,
+    calibrate_memory_ratio,
+)
+from .rblxterrain.cache import (
+    grid_digest, get_cached_key, store_cached_key, cache_info as field_cache_info,
+)
 from .rblxterrain.overrides import apply_sculpt_delta, resample_color_grid, resample_delta_grid
 from .rblxterrain.materials import (
     load_palette, classify_material_name, palette_color_linear,
@@ -116,6 +122,101 @@ def _terrain_generation_field_signature(settings, scene):
     return hashlib.sha256(
         (base_signature + ":" + layer_stack_sha256 + ":" + region_state_sha256 + ":" + surface_signature).encode("ascii")
     ).hexdigest()
+
+
+
+def _field_cache_key(namespace, input_grid, parameters):
+    """Hash complete upstream data and operation settings before reusing a field."""
+    payload = {
+        "namespace": str(namespace),
+        "input": grid_digest(input_grid),
+        "parameters": parameters,
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _stable_json_default(value):
+    """Represent NumPy values deterministically without expanding full arrays."""
+    module = type(value).__module__.split(".", 1)[0]
+    if module == "numpy" and hasattr(value, "dtype") and hasattr(value, "shape"):
+        payload_digest = hashlib.sha256()
+        if getattr(value.dtype, "hasobject", False):
+            # Material-name grids use NumPy object dtype. Hash the values as
+            # length-prefixed canonical JSON, never the process-local pointer
+            # bytes stored in an object array.
+            for item in value.flat:
+                if type(item).__module__.split(".", 1)[0] == "numpy" and callable(getattr(item, "item", None)):
+                    item = item.item()
+                encoded = json.dumps(
+                    item, sort_keys=True, separators=(",", ":"),
+                    ensure_ascii=True, allow_nan=False,
+                ).encode("utf-8")
+                payload_digest.update(len(encoded).to_bytes(8, "big"))
+                payload_digest.update(encoded)
+        else:
+            contiguous = value if value.flags.c_contiguous else value.copy(order="C")
+            byte_view = memoryview(contiguous).cast("B")
+            block_size = 1024 * 1024
+            for offset in range(0, len(byte_view), block_size):
+                payload_digest.update(byte_view[offset:offset + block_size])
+        return {
+            "__ndarray__": True,
+            "dtype": value.dtype.str,
+            "shape": [int(dimension) for dimension in value.shape],
+            "sha256": payload_digest.hexdigest(),
+        }
+    if module == "numpy" and callable(getattr(value, "item", None)):
+        return value.item()
+    raise TypeError("Object of type %s is not JSON serializable" % type(value).__name__)
+
+
+def _stable_json_digest(value):
+    """Hash structured authoring data incrementally without building one large JSON string."""
+    digest = hashlib.sha256()
+    encoder = json.JSONEncoder(
+        sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        allow_nan=False, default=_stable_json_default,
+    )
+    for part in encoder.iterencode(value):
+        digest.update(part.encode("utf-8"))
+    return digest.hexdigest()
+
+
+
+def _world_base_elevation_signature(source):
+    """Hash the actual stored pre-sculpt elevation samples for resume safety."""
+    if source is None or source.type != "MESH":
+        return None
+    attribute = source.data.attributes.get("RBLX_WorldBaseElevation")
+    if (
+        attribute is None or attribute.domain != "POINT"
+        or attribute.data_type != "FLOAT"
+        or len(attribute.data) != len(source.data.vertices)
+    ):
+        return None
+    values = array("f", [0.0]) * len(attribute.data)
+    attribute.data.foreach_get("value", values)
+    return hashlib.sha256(values.tobytes()).hexdigest()
+
+
+
+def _reference_field_cache_signature(settings):
+    image = settings.reference_image
+    if image is None or settings.reference_blend_strength <= 0.0:
+        return None
+    values, masks = _reference_image_fields(image)
+    return {
+        "image": image.name,
+        "width": int(image.size[0]),
+        "height": int(image.size[1]),
+        "values": grid_digest(values),
+        "masks": grid_digest(masks),
+        "blend": float(settings.reference_blend_strength),
+        "scale": float(settings.reference_height_scale),
+        "offset": float(settings.reference_elevation_offset_studs),
+    }
+
 
 
 def _paint_material_enum_items(settings, context):
@@ -358,8 +459,25 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     )
     generation_memory_limit_mb: IntProperty(
         name="Generation RAM Limit (MiB)",
-        description="Refuse generation when the conservative estimated peak exceeds this limit",
+        description="Refuse generation when the calibrated peak estimate exceeds this limit",
         default=4096, min=256, max=65536,
+    )
+    generation_memory_calibration_ratio: FloatProperty(
+        name="Measured RAM Calibration",
+        description="Per-user multiplier learned from observed process RSS during completed generations",
+        default=1.0, min=0.5, max=8.0, precision=2,
+    )
+    generation_last_estimated_peak_mb: FloatProperty(
+        name="Last Estimated Peak (MiB)", default=0.0, min=0.0, precision=1,
+    )
+    generation_last_observed_growth_mb: FloatProperty(
+        name="Last Observed RAM Growth (MiB)", default=0.0, min=0.0, precision=1,
+    )
+    generation_last_elapsed_seconds: FloatProperty(
+        name="Last Generation Time (s)", default=0.0, min=0.0, precision=1,
+    )
+    generation_last_cache_summary: StringProperty(
+        name="Last Field Cache Result", default="not measured",
     )
     resolution: IntProperty(name="Grid Resolution", default=257, min=17, max=1025)
     seed: IntProperty(name="Random Seed", default=42, min=0, max=2147483647)
@@ -1605,6 +1723,21 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
                 detail_amplitude=float(layer.get("detail_amplitude", base_config.detail_amplitude)),
             )
         def base_steps():
+            base_key = _field_cache_key(
+                "base-landmass-v2",
+                [[float(base_config.seed), float(base_config.width), float(base_config.depth)]],
+                {
+                    "config": _terrain_config_signature(base_config, settings.sea_level_y),
+                    "reference": _reference_field_cache_signature(settings),
+                },
+            )
+            cached = get_cached_key("terrain-base", base_key)
+            if cached is not None:
+                yield {
+                    "stage": "layer", "progress": 1.0,
+                    "message": "Reused cached base landmass field",
+                }
+                return cached
             generated = yield from generate_heightfield_steps(base_config)
             if settings.reference_image is not None and settings.reference_blend_strength > 0.0:
                 generated = _blend_imported_reference(generated, settings, base_config)
@@ -1612,35 +1745,68 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
                     "stage": "layer", "progress": 1.0,
                     "message": "Blended reference elevation into the base landmass",
                 }
+            store_cached_key("terrain-base", base_key, generated)
             return generated
         return base_steps()
 
     def continental_mountains(current, layer):
         candidate = clone_grid(current)
         use_scene = bool(layer.get("use_scene_settings", True))
-        return apply_continental_mountains(
-            candidate, cfg,
-            strength=1.0 if use_scene else float(layer.get("strength", 1.0)),
-            frequency=1.0 if use_scene else float(layer.get("frequency", 1.0)),
-            seed_offset=0 if use_scene else int(layer.get("seed_offset", 0)),
-        )
+        parameters = {
+            "strength": 1.0 if use_scene else float(layer.get("strength", 1.0)),
+            "frequency": 1.0 if use_scene else float(layer.get("frequency", 1.0)),
+            "seed_offset": 0 if use_scene else int(layer.get("seed_offset", 0)),
+            "seed": int(cfg.seed),
+            "config": _terrain_config_signature(cfg, settings.sea_level_y),
+            "width": float(cfg.width), "depth": float(cfg.depth),
+            "origin_x": float(cfg.origin_x), "origin_z": float(cfg.origin_y),
+            "mountain_amplitude": float(cfg.mountain_amplitude),
+            "mountain_scale": float(cfg.mountain_scale),
+            "mountain_ridge_width": float(cfg.mountain_ridge_width),
+            "range_angle": float(cfg.range_angle),
+            "range_frequency": float(cfg.range_frequency),
+            "valley_strength": float(cfg.valley_strength),
+        }
+        key = _field_cache_key("continental-mountains-v1", current, parameters)
+        cached = get_cached_key("terrain-layer", key)
+        if cached is not None:
+            return cached
+        result = apply_continental_mountains(candidate, cfg, **{
+            "strength": parameters["strength"],
+            "frequency": parameters["frequency"],
+            "seed_offset": parameters["seed_offset"],
+        })
+        store_cached_key("terrain-layer", key, result)
+        return result
 
     def hydraulic_erosion(current, layer):
         candidate = clone_grid(current)
         use_scene = bool(layer.get("use_scene_settings", True))
         iterations = settings.erosion_iterations if use_scene else int(layer.get("iterations", 2500))
         if iterations:
+            parameters = {
+                "iterations": int(iterations),
+                "rain": float(settings.erosion_rain if use_scene else layer.get("rain", 0.035)),
+                "capacity": float(settings.erosion_capacity if use_scene else layer.get("sediment_capacity", 3.0)),
+                "deposition": float(settings.erosion_deposition if use_scene else layer.get("deposition", 0.3)),
+                "seed": int(settings.seed + (0 if use_scene else int(layer.get("seed_offset", 0)))),
+                "inertia": float(settings.erosion_inertia if use_scene else layer.get("inertia", 0.32)),
+                "evaporation": float(settings.erosion_evaporation if use_scene else layer.get("evaporation", 0.015)),
+                "minimum_slope": float(settings.erosion_min_slope if use_scene else layer.get("minimum_slope", 0.01)),
+            }
+            key = _field_cache_key("hydraulic-erosion-v1", current, parameters)
             def erosion_steps():
+                cached = get_cached_key("terrain-layer", key)
+                if cached is not None:
+                    candidate[:] = cached
+                    yield {"stage": "erosion", "progress": 1.0, "message": "Reused cached hydraulic erosion field"}
+                    return candidate
                 yield from iter_hydraulic_erosion(
-                    candidate, iterations,
-                    settings.erosion_rain if use_scene else float(layer.get("rain", 0.035)),
-                    settings.erosion_capacity if use_scene else float(layer.get("sediment_capacity", 3.0)),
-                    settings.erosion_deposition if use_scene else float(layer.get("deposition", 0.3)),
-                    settings.seed + (0 if use_scene else int(layer.get("seed_offset", 0))),
-                    settings.erosion_inertia if use_scene else float(layer.get("inertia", 0.32)),
-                    settings.erosion_evaporation if use_scene else float(layer.get("evaporation", 0.015)),
-                    settings.erosion_min_slope if use_scene else float(layer.get("minimum_slope", 0.01)),
+                    candidate, parameters["iterations"], parameters["rain"],
+                    parameters["capacity"], parameters["deposition"], parameters["seed"],
+                    parameters["inertia"], parameters["evaporation"], parameters["minimum_slope"],
                 )
+                store_cached_key("terrain-layer", key, candidate)
                 return candidate
             return erosion_steps()
         return candidate
@@ -1651,8 +1817,16 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
         strength = cfg.river_strength if use_scene else float(layer.get("river_strength", 0.025))
         threshold = settings.river_threshold if use_scene else float(layer.get("threshold", 0.002))
         if strength:
+            parameters = {"strength": float(strength), "threshold": float(threshold)}
+            key = _field_cache_key("river-valleys-v1", current, parameters)
             def river_steps():
+                cached = get_cached_key("terrain-layer", key)
+                if cached is not None:
+                    candidate[:] = cached
+                    yield {"stage": "layer", "progress": 1.0, "message": "Reused cached river-valley field"}
+                    return candidate
                 yield from iter_river_carving(candidate, strength, threshold)
+                store_cached_key("terrain-layer", key, candidate)
                 return candidate
             return river_steps()
         return candidate
@@ -1669,24 +1843,37 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
         iterations = settings.thermal_iterations if use_scene else int(layer.get("thermal_iterations", 2))
         scree_iterations = cfg.scree_iterations if use_scene else 0
         if iterations or scree_iterations:
+            parameters = {
+                "iterations": int(iterations), "scree_iterations": int(scree_iterations),
+                "talus": float(settings.thermal_talus if use_scene else layer.get("talus", 0.035)),
+                "strength": float(settings.thermal_strength if use_scene else layer.get("thermal_strength", 0.18)),
+                "scree_angle": float(cfg.scree_talus_angle_degrees),
+                "scree_strength": float(cfg.scree_strength), "height_scale": float(cfg.height),
+            }
+            key = _field_cache_key("thermal-scree-v1", current, parameters)
             def thermal_steps():
+                cached = get_cached_key("terrain-layer", key)
+                if cached is not None:
+                    candidate[:] = cached
+                    yield {"stage": "thermal", "progress": 1.0, "message": "Reused cached thermal/scree field"}
+                    return candidate
                 if iterations:
                     yield from iter_thermal_erosion(
-                        candidate, iterations,
-                        settings.thermal_talus if use_scene else float(layer.get("talus", 0.035)),
-                        settings.thermal_strength if use_scene else float(layer.get("thermal_strength", 0.18)),
+                        candidate, iterations, parameters["talus"], parameters["strength"],
                     )
                 if scree_iterations:
                     candidate_result = yield from iter_scree_transport(
                         candidate,
                         float(cfg.width) / max(1, len(candidate[0]) - 1),
                         float(cfg.depth) / max(1, len(candidate) - 1),
-                        talus_angle_degrees=cfg.scree_talus_angle_degrees,
-                        strength=cfg.scree_strength,
+                        talus_angle_degrees=parameters["scree_angle"],
+                        strength=parameters["scree_strength"],
                         iterations=scree_iterations,
-                        height_scale=cfg.height,
+                        height_scale=parameters["height_scale"],
                     )
+                    store_cached_key("terrain-layer", key, candidate_result)
                     return candidate_result
+                store_cached_key("terrain-layer", key, candidate)
                 return candidate
             return thermal_steps()
         return candidate
@@ -1728,6 +1915,39 @@ class RBLX_OT_generate(bpy.types.Operator):
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 
+    def _finish_memory_measurement(self, context):
+        sampler = getattr(self, "_memory_sampler", None)
+        if sampler is None or getattr(self, "_memory_measurement_finished", False):
+            return
+        self._memory_measurement_finished = True
+        metrics = sampler.finish()
+        settings = context.scene.rblx_terrain
+        estimated_bytes = int(getattr(self, "_generation_estimated_bytes", 0))
+        observed_growth = metrics.get("observed_growth_bytes")
+        settings.generation_last_elapsed_seconds = float(metrics["elapsed_seconds"])
+        settings.generation_last_estimated_peak_mb = (
+            estimated_bytes / (1024.0 * 1024.0)
+        )
+        if observed_growth is not None:
+            settings.generation_last_observed_growth_mb = (
+                float(observed_growth) / (1024.0 * 1024.0)
+            )
+            settings.generation_memory_calibration_ratio = calibrate_memory_ratio(
+                settings.generation_memory_calibration_ratio,
+                estimated_bytes,
+                observed_growth,
+            )
+        cache_metrics = field_cache_info()
+        settings.generation_last_cache_summary = (
+            "hits %d / misses %d / %.1f MiB"
+            % (
+                cache_metrics["hits"], cache_metrics["misses"],
+                cache_metrics["bytes"] / (1024.0 * 1024.0),
+            )
+        )
+        print("RBLX Terrain generation measurements:", metrics)
+        print("RBLX Terrain generation cache:", cache_metrics)
+
     def _discard_pending_generation(self):
         obj = getattr(self, "_pending_generation_object", None)
         if obj is not None:
@@ -1758,6 +1978,7 @@ class RBLX_OT_generate(bpy.types.Operator):
             if steps is not None:
                 steps.close()
             self._discard_pending_generation()
+            self._finish_memory_measurement(context)
             self._finish_modal(context)
             self.report({"INFO"}, "Terrain generation cancelled; the previous terrain was left unchanged")
             return {"CANCELLED"}
@@ -1765,11 +1986,16 @@ class RBLX_OT_generate(bpy.types.Operator):
             return {"PASS_THROUGH"}
         try:
             update = next(self._generation_steps)
+            sampler = getattr(self, "_memory_sampler", None)
+            if sampler is not None:
+                sampler.sample()
         except StopIteration as completed:
+            self._finish_memory_measurement(context)
             self._finish_modal(context)
             return completed.value if isinstance(completed.value, set) else {"FINISHED"}
         except Exception as exc:
             self._discard_pending_generation()
+            self._finish_memory_measurement(context)
             self._finish_modal(context)
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
@@ -1794,34 +2020,49 @@ class RBLX_OT_generate(bpy.types.Operator):
     def execute(self, context):
         # Preserve deterministic synchronous execution for scripts, background Blender and tests.
         steps = self._generate_steps(context)
-        while True:
-            try:
-                next(steps)
-            except StopIteration as completed:
-                return completed.value if isinstance(completed.value, set) else {"FINISHED"}
+        try:
+            while True:
+                try:
+                    next(steps)
+                    sampler = getattr(self, "_memory_sampler", None)
+                    if sampler is not None:
+                        sampler.sample()
+                except StopIteration as completed:
+                    self._finish_memory_measurement(context)
+                    return completed.value if isinstance(completed.value, set) else {"FINISHED"}
+        except Exception:
+            self._finish_memory_measurement(context)
+            raise
 
     def _generate_steps(self, context):
         s = context.scene.rblx_terrain
+        self._memory_sampler = ProcessMemorySampler()
+        self._memory_measurement_finished = False
         n = _resolved_generation_resolution(s)
         try:
             import numpy  # noqa: F401
             numpy_available = True
         except ImportError:
             numpy_available = False
-        estimate = estimate_generation_memory(n, n, numpy_available=numpy_available)
+        estimate = estimate_generation_memory(
+            n, n, numpy_available=numpy_available,
+            calibration_ratio=s.generation_memory_calibration_ratio,
+        )
+        self._generation_estimated_bytes = int(estimate["estimated_peak_bytes"])
+        calibrated_peak_mb = float(estimate["calibrated_peak_mb"])
         if estimate["vertices"] > 1100000:
             self.report({"ERROR"}, "Resolution exceeds the safe 1.1-million-vertex mesh budget")
             return {"CANCELLED"}
-        if estimate["estimated_peak_mb"] > float(s.generation_memory_limit_mb):
+        if calibrated_peak_mb > float(s.generation_memory_limit_mb):
             self.report(
                 {"ERROR"},
-                "Estimated peak memory is %.0f MiB, above the %.0f MiB generation limit. Reduce resolution or choose a coarser adaptive strategy."
-                % (estimate["estimated_peak_mb"], s.generation_memory_limit_mb),
+                "Calibrated peak estimate is %.0f MiB (measured factor %.2f), above the %.0f MiB generation limit. Reduce resolution or choose a coarser adaptive strategy."
+                % (calibrated_peak_mb, s.generation_memory_calibration_ratio, s.generation_memory_limit_mb),
             )
             return {"CANCELLED"}
         yield {
             "stage": "prepare", "progress": 0.01,
-            "message": "Preparing terrain generation (estimated peak %.0f MiB)" % estimate["estimated_peak_mb"],
+            "message": "Preparing terrain generation (calibrated peak estimate %.0f MiB)" % calibrated_peak_mb,
         }
         # A generated mesh stores its unsculpted base elevations. The difference
         # between current vertex Z and that attribute is the user's persistent edit.
@@ -2133,30 +2374,52 @@ class RBLX_OT_generate(bpy.types.Operator):
             s.biome_moisture_offset if biome_layer is None or biome_layer["use_scene_settings"]
             else float(biome_layer["moisture_offset"])
         ) * biome_opacity
-        biome_fields = build_biome_fields(
-            grid, slope_grid, seed=s.seed, world_span=s.world_span,
-            origin_x=s.origin_x, origin_z=s.origin_y,
-            width_studs=s.width, depth_studs=s.depth,
-            climate_profile=s.biome,
-            temperature_offset=biome_temperature_offset,
-            moisture_offset=biome_moisture_offset,
-            palette=palette,
-            biome_override_grid=combined_ids,
-            biome_override_strength_grid=combined_strengths,
-            temperature_bias_grid=biome_region_fields["temperature_bias"],
-            moisture_bias_grid=biome_region_fields["moisture_bias"],
-            snow_coverage_bias_grid=biome_region_fields["snow_coverage_bias"],
-            slope_degrees_grid=slope_degrees_grid,
-            aspect_degrees_grid=aspect_degrees_grid,
-            curvature_index_grid=curvature_index_grid,
-            season=s.surface_season,
-            geology_profile=s.surface_geology_profile,
-            surface_variation_strength=s.surface_variation_strength,
-            surface_blend_strength=s.surface_blend_strength,
-            surface_water_proximity_studs=s.surface_water_proximity_studs,
-            surface_topsoil_depth_studs=s.topsoil_depth_studs,
-            height_range_studs=s.height,
-        )
+        biome_parameters = {
+            "seed": int(s.seed), "world_span": float(s.world_span),
+            "origin_x": float(s.origin_x), "origin_z": float(s.origin_y),
+            "width": float(s.width), "depth": float(s.depth),
+            "climate": str(s.biome), "temperature_offset": float(biome_temperature_offset),
+            "moisture_offset": float(biome_moisture_offset),
+            "season": str(s.surface_season), "geology": str(s.surface_geology_profile),
+            "variation": float(s.surface_variation_strength),
+            "blend": float(s.surface_blend_strength),
+            "water_proximity": float(s.surface_water_proximity_studs),
+            "topsoil": float(s.topsoil_depth_studs), "height_range": float(s.height),
+            "palette": _stable_json_digest(palette),
+            "overrides": grid_digest(combined_ids) + grid_digest(combined_strengths),
+            "region_fields": grid_digest(biome_region_fields["temperature_bias"]) + grid_digest(biome_region_fields["moisture_bias"]) + grid_digest(biome_region_fields["snow_coverage_bias"]),
+            "morphology": grid_digest(slope_degrees_grid) + grid_digest(aspect_degrees_grid) + grid_digest(curvature_index_grid),
+        }
+        biome_key = _field_cache_key("biome-surface-fields-v1", grid, biome_parameters)
+        biome_fields = get_cached_key("terrain-biome", biome_key)
+        if biome_fields is None:
+            biome_fields = build_biome_fields(
+                grid, slope_grid, seed=s.seed, world_span=s.world_span,
+                origin_x=s.origin_x, origin_z=s.origin_y,
+                width_studs=s.width, depth_studs=s.depth,
+                climate_profile=s.biome,
+                temperature_offset=biome_temperature_offset,
+                moisture_offset=biome_moisture_offset,
+                palette=palette,
+                biome_override_grid=combined_ids,
+                biome_override_strength_grid=combined_strengths,
+                temperature_bias_grid=biome_region_fields["temperature_bias"],
+                moisture_bias_grid=biome_region_fields["moisture_bias"],
+                snow_coverage_bias_grid=biome_region_fields["snow_coverage_bias"],
+                slope_degrees_grid=slope_degrees_grid,
+                aspect_degrees_grid=aspect_degrees_grid,
+                curvature_index_grid=curvature_index_grid,
+                season=s.surface_season,
+                geology_profile=s.surface_geology_profile,
+                surface_variation_strength=s.surface_variation_strength,
+                surface_blend_strength=s.surface_blend_strength,
+                surface_water_proximity_studs=s.surface_water_proximity_studs,
+                surface_topsoil_depth_studs=s.topsoil_depth_studs,
+                height_range_studs=s.height,
+            )
+            store_cached_key("terrain-biome", biome_key, biome_fields)
+        else:
+            yield {"stage": "attributes", "progress": 0.58, "message": "Reused cached biome and surface material fields"}
         yield {"stage": "attributes", "progress": 0.58, "message": "Calculated biome and material fields"}
 
         snow_cover_suitability_grid = biome_fields["snow_cover"]
@@ -2448,14 +2711,16 @@ class RBLX_OT_estimate_generation(bpy.types.Operator):
         except ImportError:
             numpy_available = False
         estimate = estimate_generation_memory(
-            resolution, resolution, numpy_available=numpy_available
+            resolution, resolution, numpy_available=numpy_available,
+            calibration_ratio=settings.generation_memory_calibration_ratio,
         )
         self.report(
             {"INFO"},
-            "%d × %d (%s) | estimated peak %.0f MiB | limit %d MiB"
+            "%d × %d (%s) | estimated %.0f MiB | calibrated %.0f MiB (factor %.2f) | limit %d MiB"
             % (
                 resolution, resolution, settings.resolution_mode,
-                estimate["estimated_peak_mb"], settings.generation_memory_limit_mb,
+                estimate["estimated_peak_mb"], estimate["calibrated_peak_mb"],
+                settings.generation_memory_calibration_ratio, settings.generation_memory_limit_mb,
             ),
         )
         print("RBLX Terrain generation memory estimate:", estimate)
@@ -2810,6 +3075,67 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
         context.window_manager.fileselect_add(self)
         return {"RUNNING_MODAL"}
     def execute(self, context):
+        # Background Blender has no event loop to advance a modal operator.
+        # Do not infer background mode from context.window: background builds
+        # can still expose a window object.
+        if bpy.app.background or context.window is None:
+            steps = self._export_steps(context)
+            while True:
+                try:
+                    next(steps)
+                except StopIteration as completed:
+                    return completed.value if isinstance(completed.value, set) else {"FINISHED"}
+        self._export_steps_iterator = self._export_steps(context)
+        self._export_timer = context.window_manager.event_timer_add(0.02, window=context.window)
+        self._export_progress_open = False
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def _finish_export_modal(self, context):
+        timer = getattr(self, "_export_timer", None)
+        if timer is not None:
+            context.window_manager.event_timer_remove(timer)
+            self._export_timer = None
+        if getattr(self, "_export_progress_open", False):
+            context.window_manager.progress_end()
+            self._export_progress_open = False
+        if context.workspace is not None:
+            context.workspace.status_text_set(None)
+
+    def modal(self, context, event):
+        if event.type == "ESC":
+            steps = getattr(self, "_export_steps_iterator", None)
+            if steps is not None:
+                steps.close()
+            self._finish_export_modal(context)
+            self.report({"INFO"}, "Export cancelled between tiles. Completed tiles were checkpointed; run Export Complete Roblox World Package again to resume.")
+            return {"CANCELLED"}
+        if event.type != "TIMER":
+            return {"PASS_THROUGH"}
+        try:
+            update = next(self._export_steps_iterator)
+        except StopIteration as completed:
+            self._finish_export_modal(context)
+            return completed.value if isinstance(completed.value, set) else {"FINISHED"}
+        except Exception as exc:
+            steps = getattr(self, "_export_steps_iterator", None)
+            if steps is not None:
+                try:
+                    steps.close()
+                except Exception:
+                    pass
+            self._finish_export_modal(context)
+            self.report({"ERROR"}, "Roblox export failed: %s" % exc)
+            return {"CANCELLED"}
+        if isinstance(update, dict):
+            fraction = max(0.0, min(1.0, float(update.get("progress", 0.0))))
+            if self._export_progress_open:
+                context.window_manager.progress_update(fraction)
+            if context.workspace is not None:
+                context.workspace.status_text_set(str(update.get("message", "Exporting Roblox world")))
+        return {"RUNNING_MODAL"}
+
+    def _export_steps(self, context):
         s = context.scene.rblx_terrain
         wm = context.window_manager
         try:
@@ -2908,11 +3234,77 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     raise ValueError("Select at least one tile in the Roblox export preview")
 
             wm.progress_begin(0.0, 1.0)
+            self._export_progress_open = True
             try:
                 def update_progress(value, message):
                     wm.progress_update(float(value))
+                output_directory = bpy.path.abspath(self.directory)
+                os.makedirs(output_directory, exist_ok=True)
                 manual_cave_segments, manual_cave_chambers = _collect_manual_cave_descriptors(context.scene)
-                manifest = export_roblox_tiles(
+                export_plan = plan_export_tiles(
+                    cfg.width, cfg.depth, cfg.origin_x, cfg.origin_y,
+                    s.tile_size_studs, s.environment_enabled, selected_tile_names,
+                )
+                scalar_settings = {}
+                for property_definition in s.bl_rna.properties:
+                    if property_definition.type in {"BOOLEAN", "INT", "FLOAT", "ENUM", "STRING"}:
+                        identifier = property_definition.identifier
+                        if identifier == "rna_type":
+                            continue
+                        value = getattr(s, identifier)
+                        if isinstance(value, (bool, int, float, str)):
+                            scalar_settings[identifier] = value
+                signature_payload = {
+                    "config": _terrain_config_signature(cfg, s.sea_level_y),
+                    "settings": scalar_settings,
+                    "tile_names": export_plan["selected_tile_names"],
+                    "regions": region_specs,
+                    "manual_caves": [manual_cave_segments, manual_cave_chambers],
+                    "palette": hashlib.sha256(json.dumps(palette, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest(),
+                    "sculpt": grid_digest(sculpt_delta_grid) if sculpt_delta_grid is not None else None,
+                    "world_base_elevation": _world_base_elevation_signature(source),
+                    "biome_overrides": grid_digest(biome_override_grid) if biome_override_grid is not None else None,
+                    "biome_strengths": grid_digest(biome_override_strength_grid) if biome_override_strength_grid is not None else None,
+                    "paint": _stable_json_digest(painted_material_grid) if painted_material_grid is not None else None,
+                    "paint_mask": grid_digest(painted_material_mask_grid) if painted_material_mask_grid is not None else None,
+                    "reference": _reference_field_cache_signature(s),
+                }
+                resume_signature = hashlib.sha256(
+                    json.dumps(signature_payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+                ).hexdigest()
+                checkpoint_path = os.path.join(output_directory, "ExportCheckpoint.json")
+                resume_tiles = []
+                completed_names = set()
+                if os.path.isfile(checkpoint_path):
+                    with open(checkpoint_path, "r", encoding="utf-8") as stream:
+                        checkpoint = json.load(stream)
+                    if (
+                        checkpoint.get("format") != "RBLX Terrain Export Checkpoint"
+                        or checkpoint.get("format_version") != 1
+                        or checkpoint.get("signature") != resume_signature
+                        or checkpoint.get("expected_tile_names") != export_plan["selected_tile_names"]
+                    ):
+                        raise ValueError(
+                            "ExportCheckpoint.json does not match the current terrain, region, material or export settings. "
+                            "Choose a new output folder or remove the stale checkpoint to start a fresh export."
+                        )
+                    for tile in checkpoint.get("tiles", []):
+                        required = (
+                            "heightmap", "heightmap_8bit_fallback", "colormap",
+                            "height_raw16", "colormap_raw24", "biome_raw8",
+                            "geology_json", "studio_instructions", "metadata",
+                        )
+                        if all(os.path.isfile(os.path.join(output_directory, tile.get(key, ""))) for key in required):
+                            resume_tiles.append(tile)
+                            completed_names.add(tile["name"])
+                    if completed_names:
+                        self.report({"INFO"}, "Resuming Roblox export: %d/%d tiles already complete" % (
+                            len(completed_names), len(export_plan["selected_tile_names"])
+                        ))
+                remaining_tile_names = [
+                    name for name in export_plan["selected_tile_names"] if name not in completed_names
+                ]
+                manifest = yield from export_roblox_tiles_steps(
                     cfg, bpy.path.abspath(self.directory), s.tile_size_studs,
                     s.sea_level_y, (bpy.path.abspath(s.palette_file) if s.palette_file else None),
                     update_progress, True, painted_material_grid,
@@ -2968,6 +3360,10 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                         [key.strip() for key in s.environment_asset_keys.split(",") if key.strip()]
                         if s.environment_asset_keys.strip() else None
                     ),
+                    resume_tiles=resume_tiles,
+                    tile_names_to_export=remaining_tile_names,
+                    checkpoint_path=checkpoint_path,
+                    checkpoint_signature=resume_signature,
                 )
 
                 water_result = None
@@ -2980,6 +3376,7 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                         fail_if_empty=False,
                     )
                 output_directory = bpy.path.abspath(self.directory)
+                yield {"stage": "export_post", "progress": 0.90, "message": "Exporting water and waterfalls"}
                 water_manifest_path = None
                 if water_result is not None:
                     water_manifest_path = os.path.relpath(
@@ -3002,6 +3399,7 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     )
                     manifest["export_estimate"] = estimate
 
+                yield {"stage": "export_post", "progress": 0.96, "message": "Auditing tile seams, streaming thickness and package integrity"}
                 audit = audit_export_package(output_directory, manifest)
                 artifact_paths = write_export_artifacts(
                     output_directory, manifest, audit,
@@ -3039,6 +3437,8 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                         "Export was written but validation found %d error(s); inspect ExportReport.json"
                         % len(audit["errors"])
                     )
+                if os.path.isfile(checkpoint_path):
+                    os.remove(checkpoint_path)
                 if manifest.get("partial_export"):
                     self.report(
                         {"WARNING"},
@@ -3057,7 +3457,9 @@ class RBLX_OT_export_roblox_package(bpy.types.Operator):
                     )
                 return {"FINISHED"}
             finally:
-                wm.progress_end()
+                if getattr(self, "_export_progress_open", False):
+                    wm.progress_end()
+                    self._export_progress_open = False
         except (OSError, ValueError, MemoryError, RuntimeError) as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}

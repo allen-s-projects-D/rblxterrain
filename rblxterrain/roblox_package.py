@@ -280,7 +280,7 @@ def write_orientation_test(output_dir, palette):
         )
     return {"heightmap": height_path, "heightmap_8bit_fallback": fallback_height_path, "colormap": color_path}
 
-def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_level_y=0.0,
+def export_roblox_tiles_steps(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_level_y=0.0,
                         palette_path=None, progress=None, include_orientation_test=True,
                         painted_material_grid=None, sculpt_delta_grid=None,
                         biome_override_grid=None, biome_override_strength_grid=None,
@@ -315,7 +315,9 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                         environment_lod_low_distance=900.0,
                         environment_lod_hysteresis=40.0,
                         environment_asset_keys=None, selected_tile_names=None,
-                        region_specs=None, include_caves=True):
+                        region_specs=None, include_caves=True,
+                        resume_tiles=None, tile_names_to_export=None,
+                        checkpoint_path=None, checkpoint_signature=None):
     """Generate a tiled, fixed-scale, 4-stud-per-pixel Roblox import package.
 
     cfg.width/depth describe the full map; cfg.origin_x/origin_y are its world-space
@@ -373,14 +375,27 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
     planned_by_position = {
         (tile["row"], tile["column"]): tile for tile in export_plan["tiles"]
     }
-    tiles = []
+    tiles = [dict(item) for item in (resume_tiles or [])]
+    completed_names = {str(item.get("name", "")) for item in tiles}
+    selected_order = list(export_plan["selected_tile_names"])
+    if completed_names - set(selected_order):
+        raise ValueError("Resume checkpoint contains tiles outside the current selection")
+    if len(completed_names) != len(tiles):
+        raise ValueError("Resume checkpoint contains duplicate tile descriptors")
+    requested_work = (
+        set(str(name) for name in tile_names_to_export)
+        if tile_names_to_export is not None
+        else set(selected_order) - completed_names
+    )
+    if requested_work - set(selected_order) or requested_work.intersection(completed_names):
+        raise ValueError("Resume tile work list contains unknown or already completed tile names")
     total = export_plan["selected_tile_count"]
-    completed = 0
+    completed = len(completed_names)
     for row in range(rows):
         for col in range(cols):
             tile_spec = planned_by_position[(row, col)]
             tile_name = tile_spec["name"]
-            if tile_name not in selected_names:
+            if tile_name not in selected_names or tile_name not in requested_work:
                 continue
             tile_x0 = tile_spec["min_x_studs"]
             tile_z0 = tile_spec["min_z_studs"]
@@ -713,8 +728,39 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
                 tile_info["environment_counts"] = environment["generation"]["counts"]
             tiles.append(tile_info)
             completed += 1
+            if checkpoint_path:
+                checkpoint_directory = os.path.dirname(os.path.abspath(checkpoint_path))
+                os.makedirs(checkpoint_directory, exist_ok=True)
+                checkpoint = {
+                    "format": "RBLX Terrain Export Checkpoint",
+                    "format_version": 1,
+                    "signature": str(checkpoint_signature or ""),
+                    "expected_tile_names": list(selected_order),
+                    "completed_tile_names": [
+                        name for name in selected_order
+                        if name in {item["name"] for item in tiles}
+                    ],
+                    "tiles": tiles,
+                    "world": {
+                        "width_studs": cfg.width, "depth_studs": cfg.depth,
+                        "origin_x_studs": cfg.origin_x, "origin_z_studs": cfg.origin_y,
+                        "seed": cfg.seed,
+                    },
+                }
+                temporary_path = checkpoint_path + ".tmp"
+                with open(temporary_path, "w", encoding="utf-8") as stream:
+                    json.dump(checkpoint, stream, indent=2, allow_nan=False)
+                    stream.write("\n")
+                os.replace(temporary_path, checkpoint_path)
             if progress:
                 progress(completed / float(total), "Exported " + tile_name)
+            yield {
+                "stage": "export_tile",
+                "progress": completed / float(max(1, total)),
+                "message": "Exported %s (%d/%d tiles); checkpoint saved" % (
+                    tile_name, completed, total
+                ),
+            }
     if include_orientation_test:
         write_orientation_test(os.path.join(output_dir, "OrientationTest"), palette)
     environment_asset_file = None
@@ -812,3 +858,13 @@ def export_roblox_tiles(cfg, output_dir, tile_size_studs=MAX_TILE_STUDS, sea_lev
              if environment_enabled else "")
         )
     return manifest
+
+def export_roblox_tiles(*args, **kwargs):
+    """Synchronous compatibility wrapper around the resumable tile iterator."""
+    steps = export_roblox_tiles_steps(*args, **kwargs)
+    while True:
+        try:
+            next(steps)
+        except StopIteration as completed:
+            return completed.value
+

@@ -77,7 +77,10 @@ _SECTIONS = (
         "properties": (
             "width", "depth", "world_span", "origin_x", "origin_y",
             "height", "sea_level_y", "ocean_depth", "resolution_mode",
-            "resolution", "generation_memory_limit_mb", "seed",
+            "resolution", "generation_memory_limit_mb",
+            "generation_memory_calibration_ratio", "generation_last_estimated_peak_mb",
+            "generation_last_observed_growth_mb", "generation_last_elapsed_seconds",
+            "generation_last_cache_summary", "seed",
         ),
     },
     {
@@ -867,7 +870,9 @@ def _draw_world_preview_controls(layout, context):
     column = box.column(align=True)
     column.use_property_split = True
     column.prop(settings, "world_preview_visualization")
+    column.prop(settings, "world_preview_lod")
     column.prop(settings, "world_preview_samples")
+    column.prop(settings, "world_preview_adaptive_sampling")
     column.prop(settings, "world_preview_tile_boundaries")
     column.prop(settings, "world_preview_contours")
     if settings.world_preview_contours:
