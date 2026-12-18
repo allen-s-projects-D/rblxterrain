@@ -561,6 +561,85 @@ def pack_udim_tiles_rgba8(tile_payloads, columns, rows, cell_size):
     return bytes(output), width, height
 
 
+
+def map_udim_uv_to_atlas(uv, layout, *, face_center=None, face_uvs=None):
+    """Map UDIM UVs into a packed atlas while resolving exact tile edges per face.
+
+    Exact integer UV coordinates are shared by two tiles. The polygon's UV
+    center determines which side owns that edge, preventing a face in tile
+    1002 from being rejected because its left edge is exactly U=1.0.
+    """
+    u, v = float(uv[0]), float(uv[1])
+    columns = int(layout["columns"])
+    rows = int(layout["rows"])
+    tiles = {int(number) for number in layout["tiles"]}
+    if columns < 1 or rows < 1:
+        raise ValueError("UDIM atlas dimensions must be positive")
+    if not math.isfinite(u) or not math.isfinite(v) or u < -1e-6 or v < -1e-6:
+        raise ValueError("UDIM UV coordinates must be finite and non-negative")
+    center_u, center_v = (
+        (float(face_center[0]), float(face_center[1]))
+        if face_center is not None else (u, v)
+    )
+    if not math.isfinite(center_u) or not math.isfinite(center_v):
+        raise ValueError("UDIM face UV center must be finite")
+
+    def tile_at(value, center, maximum):
+        nearest = round(value)
+        if value > 0.0 and abs(value - nearest) <= 1e-7:
+            if center > nearest + 1e-7:
+                tile = int(nearest)
+            else:
+                tile = int(nearest) - 1
+        else:
+            tile = int(math.floor(value))
+        if tile < 0 or tile >= maximum:
+            raise ValueError("UDIM UV coordinate lies outside the declared atlas grid")
+        return tile
+
+    tile_u = tile_at(u, center_u, columns)
+    tile_v = tile_at(v, center_v, rows)
+    tile_number = 1001 + tile_u + 10 * tile_v
+    if tile_number not in tiles:
+        raise ValueError(
+            "Active UV map references missing UDIM tile %d. Add that tile or adjust the UV islands."
+            % tile_number
+        )
+
+    # A quad can cross more than one tile without placing a vertex inside each
+    # one. Validate the face's conservative UV bounding rectangle too, so a
+    # missing intermediate tile cannot silently become a transparent atlas hole.
+    if face_uvs:
+        face_values = [(float(point[0]), float(point[1])) for point in face_uvs]
+        if not all(
+            math.isfinite(point[0]) and math.isfinite(point[1])
+            and point[0] >= -1e-6 and point[1] >= -1e-6
+            for point in face_values
+        ):
+            raise ValueError("UDIM face UV coordinates must be finite and non-negative")
+        min_u = min(point[0] for point in face_values)
+        max_u = max(point[0] for point in face_values)
+        min_v = min(point[1] for point in face_values)
+        max_v = max(point[1] for point in face_values)
+        first_u = tile_at(min_u, center_u, columns)
+        last_u = tile_at(max_u, center_u, columns)
+        first_v = tile_at(min_v, center_v, rows)
+        last_v = tile_at(max_v, center_v, rows)
+        for row in range(first_v, last_v + 1):
+            for column in range(first_u, last_u + 1):
+                number = 1001 + column + 10 * row
+                if number not in tiles:
+                    raise ValueError(
+                        "UDIM face spans missing tile %d. Add the tile or split/adjust the UV island."
+                        % number
+                    )
+
+    mapped = (u / float(columns), v / float(rows))
+    if any(value < -1e-6 or value > 1.000001 for value in mapped):
+        raise ValueError("Packed UDIM UV coordinates lie outside the normalized atlas")
+    return tuple(max(0.0, min(1.0, value)) for value in mapped)
+
+
 def write_image_texture_rgba(
     path, pixels, source_width, source_height, *,
     output_size=None, max_dimension=TEXTURE_MAX_DIMENSION,
