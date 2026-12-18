@@ -33,19 +33,154 @@ def _generate_heightfield_worker(config_values, sender):
         sender.close()
 
 
-def generate_heightfield_process_steps(config, poll_seconds=0.1):
-    """Yield modal progress while an isolated process computes the base field.
+def _generate_heightfield_blender_steps(config_values, interval):
+    """Run pure numerical work in a second background Blender executable.
 
-    The returned field has the same list/NumPy representation as the synchronous
-    engine API. Closing the generator terminates the worker, which makes Blender's
-    Escape cancellation effective even while numerical code is still running.
+    multiprocessing.spawn re-executes Blender as generic Python and cannot load
+    its compiled _bpy module. Starting a second Blender executable gives the
+    isolated child its own embedded Python runtime, while worker_entry.py itself
+    imports no bpy APIs or accesses scene data.
     """
-    if not is_dataclass(config):
-        raise TypeError("Process generation requires a serializable TerrainConfig dataclass")
-    interval = float(poll_seconds)
-    if interval < 0.02 or interval > 2.0:
-        raise ValueError("Worker poll interval must be between 0.02 and 2 seconds")
-    config_values = asdict(config)
+    import bpy
+    import json
+    import os
+    import pickle
+    import queue
+    import subprocess
+    import tempfile
+    import threading
+
+    blender_binary = getattr(bpy.app, "binary_path", "")
+    if not blender_binary or not os.path.isfile(blender_binary):
+        raise RuntimeError("Blender's executable path is unavailable for isolated generation")
+    worker_script = os.path.join(os.path.dirname(__file__), "worker_entry.py")
+    if not os.path.isfile(worker_script):
+        raise RuntimeError(
+            "The isolated worker entry script is missing from the installed extension: "
+            + worker_script
+        )
+
+    with tempfile.TemporaryDirectory(prefix="rblxterrain-worker-") as temp_directory:
+        config_path = os.path.join(temp_directory, "terrain-config.json")
+        result_path = os.path.join(temp_directory, "heightfield.pickle")
+        with open(config_path, "w", encoding="utf-8") as stream:
+            json.dump(config_values, stream, allow_nan=False)
+
+        command = [
+            blender_binary, "--background", "--factory-startup",
+            "--python", worker_script, "--", config_path, result_path,
+        ]
+        try:
+            process = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, bufsize=1,
+            )
+        except OSError as exc:
+            raise RuntimeError("Could not start the isolated Blender worker: %s" % exc) from exc
+
+        messages = queue.Queue()
+        output_tail = []
+
+        def collect_output():
+            try:
+                for line in process.stdout:
+                    messages.put(line.rstrip("\r\n"))
+            finally:
+                messages.put(None)
+
+        reader = threading.Thread(
+            target=collect_output, name="RBLXTerrainWorkerOutput", daemon=True
+        )
+        reader.start()
+        reader_finished = False
+        last_progress = 0.0
+        started_at = time.monotonic()
+        result_announced = False
+        try:
+            while True:
+                try:
+                    line = messages.get(timeout=interval)
+                except queue.Empty:
+                    if process.poll() is not None and reader_finished:
+                        raise RuntimeError(
+                            "Isolated Blender worker exited with code %s without a result. Output: %s"
+                            % (process.returncode, "\n".join(output_tail[-20:]))
+                        )
+                    elapsed = time.monotonic() - started_at
+                    yield {
+                        "stage": "base", "progress": last_progress,
+                        "message": "Isolated Blender worker running (%.0f s)" % elapsed,
+                    }
+                    continue
+
+                if line is None:
+                    reader_finished = True
+                    if process.poll() is not None and not result_announced:
+                        raise RuntimeError(
+                            "Isolated Blender worker exited with code %s without a result. Output: %s"
+                            % (process.returncode, "\n".join(output_tail[-20:]))
+                        )
+                    continue
+
+                prefix = "RBLX_TERRAIN_WORKER:"
+                if not line.startswith(prefix):
+                    output_tail.append(line)
+                    if len(output_tail) > 40:
+                        del output_tail[:-40]
+                    continue
+
+                try:
+                    message = json.loads(line[len(prefix):])
+                except (TypeError, ValueError) as exc:
+                    raise RuntimeError("Isolated worker returned malformed progress JSON") from exc
+
+                message_type = message.get("kind")
+                if message_type == "progress":
+                    last_progress = max(
+                        0.0, min(1.0, float(message.get("progress", last_progress)))
+                    )
+                    yield {
+                        "stage": "base", "progress": last_progress,
+                        "message": str(message.get("message", "Generating base terrain")),
+                    }
+                elif message_type == "error":
+                    process.wait(timeout=10.0)
+                    raise RuntimeError(
+                        "Isolated Blender worker failed:\n"
+                        + str(message.get("traceback", "unknown error"))
+                    )
+                elif message_type == "result":
+                    result_announced = True
+                    process.wait(timeout=10.0)
+                    if process.returncode != 0:
+                        raise RuntimeError(
+                            "Isolated Blender worker returned a field but exited with code %s"
+                            % process.returncode
+                        )
+                    if not os.path.isfile(result_path):
+                        raise RuntimeError("Isolated Blender worker did not write its result file")
+                    with open(result_path, "rb") as stream:
+                        return pickle.load(stream)
+                else:
+                    raise RuntimeError("Isolated Blender worker returned an unknown message type")
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            if process.stdout is not None:
+                try:
+                    process.stdout.close()
+                except (OSError, ValueError):
+                    pass
+            reader.join(timeout=1.0)
+
+
+def _generate_heightfield_spawn_steps(config_values, interval):
+    """Use multiprocessing spawn when running in standalone Python."""
     context = multiprocessing.get_context("spawn")
     receiver, sender = context.Pipe(duplex=False)
     process = context.Process(
@@ -62,7 +197,14 @@ def generate_heightfield_process_steps(config, poll_seconds=0.1):
         started_at = time.monotonic()
         while True:
             if receiver.poll(interval):
-                message_type, payload = receiver.recv()
+                try:
+                    message_type, payload = receiver.recv()
+                except EOFError as exc:
+                    process.join()
+                    raise RuntimeError(
+                        "Isolated terrain worker closed its pipe with exit code %s"
+                        % process.exitcode
+                    ) from exc
                 if message_type == "progress":
                     yield {
                         "stage": "base",
@@ -84,9 +226,6 @@ def generate_heightfield_process_steps(config, poll_seconds=0.1):
             if not process.is_alive():
                 process.join()
                 if receiver.poll():
-                    # The last progress or result message can arrive as the
-                    # process exits. Keep draining instead of treating progress
-                    # as a completed field.
                     continue
                 raise RuntimeError(
                     "Isolated terrain worker exited with code %s without returning a field"
@@ -94,8 +233,7 @@ def generate_heightfield_process_steps(config, poll_seconds=0.1):
                 )
             elapsed = time.monotonic() - started_at
             yield {
-                "stage": "base",
-                "progress": 0.0,
+                "stage": "base", "progress": 0.0,
                 "message": "Starting isolated base terrain worker (%.0f s)" % elapsed,
             }
     finally:
@@ -110,3 +248,27 @@ def generate_heightfield_process_steps(config, poll_seconds=0.1):
         receiver.close()
         if not sender.closed:
             sender.close()
+
+
+def generate_heightfield_process_steps(config, poll_seconds=0.1):
+    """Yield progress while an isolated process calculates the base heightfield.
+
+    Blender starts a separate background Blender executable because Python's
+    spawn re-exec path cannot import the embedded _bpy module. Standalone Python
+    callers use multiprocessing.spawn. Closing this generator terminates the
+    child, making Escape cancellation effective while the numerical stage runs.
+    """
+    if not is_dataclass(config):
+        raise TypeError("Process generation requires a serializable TerrainConfig dataclass")
+    interval = float(poll_seconds)
+    if interval < 0.02 or interval > 2.0:
+        raise ValueError("Worker poll interval must be between 0.02 and 2 seconds")
+    config_values = asdict(config)
+    try:
+        import bpy
+    except ImportError:
+        bpy = None
+    if bpy is not None and getattr(bpy.app, "binary_path", None):
+        yield from _generate_heightfield_blender_steps(config_values, interval)
+    else:
+        yield from _generate_heightfield_spawn_steps(config_values, interval)
