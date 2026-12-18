@@ -43,6 +43,31 @@ try:
 
     # Exercise the NumPy DEM path with NaN-marked NoData samples. Blender
     # bundles NumPy, while the pure suite also verifies the scalar fallback.
+    from rblx_terrain_studio.rblxterrain import TerrainConfig, generate_heightfield
+    from rblx_terrain_studio.rblxterrain.workers import generate_heightfield_process_steps
+
+    worker_config = TerrainConfig(resolution=17, seed=43)
+    synchronous_field = generate_heightfield(worker_config)
+    worker_steps = generate_heightfield_process_steps(worker_config, poll_seconds=0.02)
+    worker_updates = []
+    while True:
+        try:
+            worker_updates.append(next(worker_steps))
+        except StopIteration as completed:
+            worker_field = completed.value
+            break
+    if hasattr(synchronous_field, "tolist"):
+        synchronous_field = synchronous_field.tolist()
+        worker_field = worker_field.tolist()
+    assert worker_field == synchronous_field
+    assert worker_updates and all(
+        update.get("stage") == "base"
+        and 0.0 <= update.get("progress", -1.0) <= 1.0
+        for update in worker_updates
+    )
+    worker_progress = [update["progress"] for update in worker_updates]
+    assert worker_progress == sorted(worker_progress)
+
     import numpy as np
     from rblx_terrain_studio.rblxterrain.reference import (
         downsample_reference_grid,
