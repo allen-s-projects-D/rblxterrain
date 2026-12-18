@@ -2473,10 +2473,14 @@ local function ensureLiveEcologyController()
         controller = Instance.new("Script")
         controller.Name = "RBLXTerrainLiveEcology"
         controller:SetAttribute("RBLXTerrainGenerated", true)
+        controller.Enabled = false
+        controller.Source = SERVER_LIVE_ECOLOGY_SOURCE
         controller.Parent = ServerScriptService
+        controller.Enabled = true
         environmentWriteCount += 1
+    else
+        controller.Source = SERVER_LIVE_ECOLOGY_SOURCE
     end
-    controller.Source = SERVER_LIVE_ECOLOGY_SOURCE
     return controller
 end
 
@@ -2496,10 +2500,12 @@ local function ensureEnvironmentLodController()
         controller = Instance.new("LocalScript")
         controller.Name = "RBLXTerrainEnvironmentLODController"
         controller:SetAttribute("RBLXTerrainGenerated", true)
+        controller.Source = CLIENT_ENVIRONMENT_LOD_CONTROLLER_SOURCE
         controller.Parent = scripts
         environmentWriteCount += 1
+    else
+        controller.Source = CLIENT_ENVIRONMENT_LOD_CONTROLLER_SOURCE
     end
-    controller.Source = CLIENT_ENVIRONMENT_LOD_CONTROLLER_SOURCE
     return controller
 end
 
