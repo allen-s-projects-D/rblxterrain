@@ -5,7 +5,7 @@ import colorsys
 import math
 
 import bpy
-from bpy.props import EnumProperty, FloatProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
@@ -44,6 +44,20 @@ class RBLX_PG_AnalysisSettings(bpy.types.PropertyGroup):
         ),
         default="ELEVATION",
     )
+    world_preview_visualization: EnumProperty(
+        name="World Preview Style", description="Color the generated landscape using stored terrain fields",
+        items=(("MATERIAL", "Export Materials", "Final blended Roblox material colors"),
+               ("BIOME", "Biomes", "Biome and climate distribution"),
+               ("ELEVATION", "Elevation", "World-space height heatmap"),
+               ("SLOPE", "Slope", "Slope steepness"),
+               ("HYDROLOGY", "Hydrology", "Flow accumulation and water proximity"),
+               ("GEOLOGY", "Geology", "Lithology and cave/overhang descriptors")),
+        default="MATERIAL",
+    )
+    world_preview_samples: IntProperty(name="Samples per Axis", default=256, min=64, max=512)
+    world_preview_tile_boundaries: BoolProperty(name="Show Export Tile Boundaries", default=True)
+    world_preview_contours: BoolProperty(name="Show Elevation Contours", default=False)
+    world_preview_geology_features: BoolProperty(name="Show Caves & Overhangs", default=True)
     contour_interval: FloatProperty(
         name="Contour Interval (studs)", default=25.0, min=0.25, max=4096.0,
         description="Vertical elevation spacing between contour lines",

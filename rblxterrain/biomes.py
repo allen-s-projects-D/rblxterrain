@@ -143,6 +143,7 @@ def build_biome_fields(
     biome_override_strength_grid=None,
     temperature_bias_grid=None,
     moisture_bias_grid=None,
+    snow_coverage_bias_grid=None,
     slope_degrees_grid=None,
     aspect_degrees_grid=None,
     curvature_index_grid=None,
@@ -192,6 +193,7 @@ def build_biome_fields(
     for label, field in (
         ("Temperature bias", temperature_bias_grid),
         ("Moisture bias", moisture_bias_grid),
+        ("Snow coverage bias", snow_coverage_bias_grid),
         ("Slope degrees", slope_degrees_grid),
         ("Aspect degrees", aspect_degrees_grid),
         ("Curvature index", curvature_index_grid),
@@ -355,11 +357,16 @@ def build_biome_fields(
             curvature_index if morphology_available else None,
         )
         snow_cover = snow_fields["snow_cover"]
+        if snow_coverage_bias_grid is not None:
+            snow_cover = np.clip(snow_cover + np.asarray(snow_coverage_bias_grid, dtype=np.float64), 0.0, 1.0)
         glacier_ice = snow_fields["glacier_ice"]
-        snow_mask = (temperature < 0.18) & (heights > 0.48) & (ids != BIOME_IDS["VOLCANIC"])
-        cold_tundra_mask = (ids == BIOME_IDS["TUNDRA"]) & ((heights >= 0.56) | (temperature < 0.16))
+        snow_present = snow_cover >= 0.10
+        if snow_coverage_bias_grid is not None:
+            materials[ids == BIOME_IDS["ALPINE"]] = "Ground" if "Ground" in available else fallback
+        snow_mask = (temperature < 0.18) & (heights > 0.48) & (ids != BIOME_IDS["VOLCANIC"]) & snow_present
+        cold_tundra_mask = (ids == BIOME_IDS["TUNDRA"]) & ((heights >= 0.56) | (temperature < 0.16)) & snow_present
         if "Snow" in available:
-            materials[snow_mask | cold_tundra_mask | (ids == BIOME_IDS["ALPINE"])] = "Snow"
+            materials[snow_mask | cold_tundra_mask | ((ids == BIOME_IDS["ALPINE"]) & snow_present)] = "Snow"
         rock_mask = (slopes >= float(rules.get("rock_slope_above", 0.56))) & (ids != BIOME_IDS["COASTAL"]) & (ids != BIOME_IDS["VOLCANIC"])
         materials[rock_mask] = "Rock" if "Rock" in available else fallback
         if morphology_available:
@@ -533,6 +540,18 @@ def build_biome_fields(
             curvature_values if morphology_available else None,
         )
         snow_cover = snow_fields["snow_cover"]
+        if snow_coverage_bias_grid is not None:
+            for y in range(rows):
+                for x in range(columns):
+                    snow_cover[y][x] = _clamp(float(snow_cover[y][x]) + float(snow_coverage_bias_grid[y][x]))
+                    if snow_cover[y][x] < 0.10 and material_grid[y][x] == "Snow":
+                        material_grid[y][x] = {
+                            BIOME_IDS["GRASSLAND"]: "Grass", BIOME_IDS["TEMPERATE_FOREST"]: "LeafyGrass",
+                            BIOME_IDS["TROPICAL_FOREST"]: "LeafyGrass", BIOME_IDS["WETLAND"]: "Mud",
+                            BIOME_IDS["DESERT"]: "Sand", BIOME_IDS["ALPINE"]: "Ground",
+                            BIOME_IDS["TUNDRA"]: "Ground", BIOME_IDS["VOLCANIC"]: "Basalt",
+                            BIOME_IDS["COASTAL"]: "Sand",
+                        }.get(int(biome_ids[y][x]), "Ground")
         glacier_ice = snow_fields["glacier_ice"]
         if morphology_available:
             convex_threshold = float(rules.get("convex_rock_above", 0.38))

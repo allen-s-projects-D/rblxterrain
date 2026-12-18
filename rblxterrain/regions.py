@@ -38,6 +38,7 @@ DEFAULT_REGION = {
     "mountain_relief": 1.0, "ridge_frequency": 4.5,
     "range_direction": 30.0, "ridge_sharpness": 0.7,
     "valley_strength": 0.5, "seed_offset": 0,
+    "erosion_strength": 0.0, "snow_coverage_bias": 0.0,
 }
 
 
@@ -161,6 +162,7 @@ def _normalize_region(source):
         "noise_frequency", "macro_relief", "hill_relief", "mountain_relief",
         "ridge_frequency", "range_direction", "ridge_sharpness", "valley_strength",
         "lake_level_offset", "lake_depth", "feature_elevation", "flatten_strength",
+        "erosion_strength", "snow_coverage_bias",
     ):
         values[key] = _finite(values[key], "Region %s" % key)
     values["transition_distance"] = max(0.0, values["transition_distance"])
@@ -172,6 +174,8 @@ def _normalize_region(source):
     values["ridge_frequency"] = max(0.05, values["ridge_frequency"])
     values["ridge_sharpness"] = max(0.25, min(1.5, values["ridge_sharpness"]))
     values["valley_strength"] = max(0.0, min(1.0, values["valley_strength"]))
+    values["erosion_strength"] = max(0.0, min(3.0, values["erosion_strength"]))
+    values["snow_coverage_bias"] = max(-1.0, min(1.0, values["snow_coverage_bias"]))
     values["profile"] = str(values["profile"]).upper()
     values["climate"] = str(values["climate"]).upper()
     values["biome"] = str(values["biome"]).upper()
@@ -278,6 +282,20 @@ def _profile_noise_scalar(x_norm, y_norm, region, seed):
     )
 
 
+def _apply_region_hydraulic_erosion(grid, strength, seed):
+    """Run deterministic, bounded erosion on a regional height window."""
+    from .engine import apply_hydraulic_erosion
+
+    candidate = [list(map(float, row)) for row in grid]
+    iterations = max(1, min(144, int(round(48.0 * float(strength)))))
+    apply_hydraulic_erosion(
+        candidate, iterations=iterations, rain=0.035, capacity=3.0,
+        deposition=0.3, seed=int(seed), inertia=0.32,
+        evaporation=0.015, min_slope=0.01,
+    )
+    return candidate
+
+
 def apply_region_layers(
     height_grid, regions, *, width, depth, origin_x=0.0, origin_y=0.0,
     world_span=None, vertical_range=900.0, seed=42,
@@ -336,6 +354,7 @@ def apply_region_layers(
         biome_strengths = np.zeros((rows, columns), dtype=np.float32)
         temperature_bias = np.zeros((rows, columns), dtype=np.float32)
         moisture_bias = np.zeros((rows, columns), dtype=np.float32)
+        snow_coverage_bias = np.zeros((rows, columns), dtype=np.float32)
         for region in normalized:
             polygon = region["polygon"]
             min_x, max_x, min_y, max_y = polygon_bounds(polygon, region["transition_distance"])
@@ -350,6 +369,7 @@ def apply_region_layers(
             target_temperature, target_moisture = CLIMATE_BASELINES[region["climate"]]
             temperature_delta = target_temperature-global_temperature
             moisture_delta = target_moisture-global_moisture
+            erosion_mask = np.zeros((y1 - y0, x1 - x0), dtype=np.float32)
             for row in range(y0, y1):
                 world_y = origin_y-depth*0.5+row*depth/(rows-1)
                 mask = _row_mask_numpy(xs, world_y, polygon, region["transition_distance"], np)
@@ -384,6 +404,11 @@ def apply_region_layers(
                 moisture_bias[row, x0:x1] = (
                     moisture_bias[row, x0:x1]*(1.0-mask)+moisture_delta*mask
                 )
+                snow_coverage_bias[row, x0:x1] = (
+                    snow_coverage_bias[row, x0:x1] * (1.0 - mask)
+                    + region["snow_coverage_bias"] * mask
+                )
+                erosion_mask[row - y0, :] = mask
                 if region["biome"] != "AUTO":
                     strength = biome_strengths[row, x0:x1]
                     # Regions are applied in ascending priority order;
@@ -393,10 +418,19 @@ def apply_region_layers(
                         wins, BIOME_IDS[region["biome"]], biome_ids[row, x0:x1]
                     )
                     biome_strengths[row, x0:x1] = np.where(wins, mask, strength)
+            if region["erosion_strength"] > 0.0 and (y1 - y0) >= 3 and (x1 - x0) >= 3:
+                original = result[y0:y1, x0:x1].copy()
+                candidate = _apply_region_hydraulic_erosion(
+                    original.tolist(), region["erosion_strength"],
+                    int(seed) + int(region["seed_offset"]) + 7919,
+                )
+                candidate = np.asarray(candidate, dtype=np.float64)
+                result[y0:y1, x0:x1] = original + (candidate - original) * erosion_mask
         return {
             "height_grid": result.astype(np.float32, copy=False),
             "biome_ids": biome_ids, "biome_strengths": biome_strengths,
             "temperature_bias": temperature_bias, "moisture_bias": moisture_bias,
+            "snow_coverage_bias": snow_coverage_bias,
         }
     except ImportError:
         result = [[float(v) for v in row] for row in height_grid]
@@ -404,6 +438,7 @@ def apply_region_layers(
         biome_strengths = [[0.0 for _ in range(columns)] for _ in range(rows)]
         temperature_bias = [[0.0 for _ in range(columns)] for _ in range(rows)]
         moisture_bias = [[0.0 for _ in range(columns)] for _ in range(rows)]
+        snow_coverage_bias = [[0.0 for _ in range(columns)] for _ in range(rows)]
         dx, dy = width/(columns-1), depth/(rows-1)
         for region in normalized:
             polygon = region["polygon"]
@@ -417,6 +452,7 @@ def apply_region_layers(
             target_temperature, target_moisture = CLIMATE_BASELINES[region["climate"]]
             temperature_delta = target_temperature-global_temperature
             moisture_delta = target_moisture-global_moisture
+            erosion_mask = [[0.0 for _ in range(x1 - x0)] for _ in range(y1 - y0)]
             for row in range(y0, y1):
                 world_y = origin_y-depth*0.5+row*dy
                 y_norm = world_y/(world_span*0.5)
@@ -450,13 +486,31 @@ def apply_region_layers(
                     moisture_bias[row][column] = (
                         moisture_bias[row][column]*(1.0-mask)+moisture_delta*mask
                     )
+                    snow_coverage_bias[row][column] = (
+                        snow_coverage_bias[row][column] * (1.0 - mask)
+                        + region["snow_coverage_bias"] * mask
+                    )
+                    erosion_mask[row - y0][column - x0] = mask
                     if region["biome"] != "AUTO" and mask >= 0.5:
                         biome_ids[row][column] = BIOME_IDS[region["biome"]]
                         biome_strengths[row][column] = mask
+            if region["erosion_strength"] > 0.0 and (y1 - y0) >= 3 and (x1 - x0) >= 3:
+                original = [list(row) for row in result[y0:y1]]
+                candidate = _apply_region_hydraulic_erosion(
+                    original, region["erosion_strength"],
+                    int(seed) + int(region["seed_offset"]) + 7919,
+                )
+                for local_y in range(y1 - y0):
+                    for local_x in range(x1 - x0):
+                        weight = erosion_mask[local_y][local_x]
+                        result[y0 + local_y][x0 + local_x] = (
+                            original[local_y][local_x]
+                            + (candidate[local_y][local_x] - original[local_y][local_x]) * weight
+                        )
         return {
             "height_grid": result, "biome_ids": biome_ids,
             "biome_strengths": biome_strengths, "temperature_bias": temperature_bias,
-            "moisture_bias": moisture_bias,
+            "moisture_bias": moisture_bias, "snow_coverage_bias": snow_coverage_bias,
         }
 
 
