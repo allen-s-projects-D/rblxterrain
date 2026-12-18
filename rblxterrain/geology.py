@@ -235,10 +235,14 @@ def iter_scree_transport(
             amount = np.minimum(total_excess * strength, movable)
             delta = np.zeros_like(source)
             for dy, dx in _NEIGHBORS:
-                y0 = max(0, -dy)
-                y1 = min(rows, rows - dy)
-                x0 = max(0, -dx)
-                x1 = min(columns, columns - dx)
+                # Restrict both donors and receivers to the interior. The
+                # scalar implementation applies the same tile-edge lock.
+                y0 = max(1, 1 - dy)
+                y1 = min(rows - 1, rows - 1 - dy)
+                x0 = max(1, 1 - dx)
+                x1 = min(columns - 1, columns - 1 - dx)
+                if y0 >= y1 or x0 >= x1:
+                    continue
                 ny0, ny1 = y0 + dy, y1 + dy
                 nx0, nx1 = x0 + dx, x1 + dx
                 center = source[y0:y1, x0:x1]

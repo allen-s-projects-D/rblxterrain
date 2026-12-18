@@ -655,21 +655,32 @@ def read_geospatial_dem_sources(
                 dataset, src_crs=source_crs, crs=destination_crs,
                 resampling=Resampling.bilinear,
             ))
-        native_resolution = min(
-            min(abs(float(vrt.transform.a)), abs(float(vrt.transform.e)))
-            for vrt in virtual_datasets
+        native_resolution_x = min(
+            abs(float(vrt.transform.a)) for vrt in virtual_datasets
         )
-        if not math.isfinite(native_resolution) or native_resolution <= 0.0:
+        native_resolution_y = min(
+            abs(float(vrt.transform.e)) for vrt in virtual_datasets
+        )
+        if (
+            not math.isfinite(native_resolution_x)
+            or not math.isfinite(native_resolution_y)
+            or native_resolution_x <= 0.0
+            or native_resolution_y <= 0.0
+        ):
             raise ValueError("Could not determine a valid projected DEM resolution")
-        output_resolution = max(
-            native_resolution,
-            width_units / float(limit - 1),
-            height_units / float(limit - 1),
+        # Preserve projected X/Y pixel scales independently. Geographic
+        # rasters naturally have anisotropic ground spacing after projection,
+        # and forcing square pixels can collapse a small raster below 3 rows.
+        output_resolution_x = max(
+            native_resolution_x, width_units / float(limit - 1)
+        )
+        output_resolution_y = max(
+            native_resolution_y, height_units / float(limit - 1)
         )
         mosaic, transform = merge(
             virtual_datasets,
             bounds=(left, bottom, right, top),
-            res=(output_resolution, output_resolution),
+            res=(output_resolution_x, output_resolution_y),
             nodata=float("nan"),
             dtype="float32",
             method="first",
@@ -716,7 +727,8 @@ def read_geospatial_dem_sources(
                 "target_crs": destination_crs.to_string(),
                 "target_crs_wkt": destination_crs.to_wkt(),
                 "bounds_projected": [left, bottom, right, top],
-                "projected_resolution": output_resolution,
+                "projected_resolution_x": output_resolution_x,
+                "projected_resolution_y": output_resolution_y,
                 "cell_spacing_x_projected": abs(float(transform.a)),
                 "cell_spacing_y_projected": abs(float(transform.e)),
                 "vertical_units_to_studs": vertical_scale,
