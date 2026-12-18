@@ -464,6 +464,11 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         description="Refuse generation when the calibrated peak estimate exceeds this limit",
         default=4096, min=256, max=65536,
     )
+    generation_use_process_worker: BoolProperty(
+        name="Use Isolated Generation Worker",
+        description="Compute the base heightfield in a spawned process; Blender data is only touched on the main thread",
+        default=False,
+    )
     generation_memory_calibration_ratio: FloatProperty(
         name="Measured RAM Calibration",
         description="Per-user multiplier learned from observed process RSS during completed generations",
@@ -1806,7 +1811,11 @@ def _evaluate_procedural_layer_stack(settings, cfg, region_specs):
                     "message": "Reused cached base landmass field",
                 }
                 return cached
-            generated = yield from generate_heightfield_steps(base_config)
+            if settings.generation_use_process_worker:
+                from .rblxterrain.workers import generate_heightfield_process_steps
+                generated = yield from generate_heightfield_process_steps(base_config)
+            else:
+                generated = yield from generate_heightfield_steps(base_config)
             if settings.reference_image is not None and settings.reference_blend_strength > 0.0:
                 generated = _blend_imported_reference(generated, settings, base_config)
                 yield {
