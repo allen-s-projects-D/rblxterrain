@@ -245,11 +245,14 @@ _SECTIONS = (
         "actions": (
             ("rblx_terrain.set_paint_brush", "Set Material Paint Brush", "BRUSH_DATA",
              ("material", "paint", "vertex color", "palette")),
+            ("rblx_terrain.set_pbr_paint_brush", "Use PBR Paint Layer", "SHADING_TEXTURE",
+             ("pbr", "roughness", "metalness", "normal strength", "material properties", "vertex paint")),
         ),
         "notes": (
             "Automatic surfaces blend two palette materials from elevation, slope, aspect, curvature, moisture, geology, soil, erosion, vegetation and season.",
             "Blender mesh exports use continuous color and PBR blends. Native Terrain uses deterministic dithering between exact Roblox palette colors.",
-            "Paint in Vertex Paint Mode to override automatic surface composition at selected vertices.",
+            "Use the PBR Paint Layer to independently paint roughness (R), metalness (G) and normal strength (B); the automatic palette-derived values remain the starting point and artist edits survive compatible terrain regeneration.",
+            "Material paint controls the albedo palette key; PBR paint affects MeshPart texture sidecars only and does not change native Terrain materials.",
         ),
     },
     {
