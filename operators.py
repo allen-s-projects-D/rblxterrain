@@ -4738,48 +4738,77 @@ class RBLX_OT_export_mesh_package(bpy.types.Operator):
                     blend_weights=pbr_blend_weights,
                     pbr_paint_colors=pbr_paint_values,
                 )
-                authored_pbr_modes = {
-                    "normal": "RGB",
-                    "roughness": "GRAY",
-                    "metalness": "GRAY",
+                pbr_modes = {
+                    "normal": ("RGB", "NORMAL"),
+                    "roughness": ("GRAY", "GRAY"),
+                    "metalness": ("GRAY", "GRAY"),
                 }
                 pbr_records = {}
                 for map_name, (map_payload, map_width, map_height) in pbr_maps.items():
+                    channel_mode, blend_mode = pbr_modes[map_name]
                     authored_image = authored_image_pixels[map_name]
-                    authored_mode = authored_pbr_modes[map_name]
                     if authored_image is not None:
-                        pixels, image_width, image_height = authored_image
-                        authored_stats = write_image_texture_rgba(
-                            os.path.join(
-                                self.directory,
-                                "%s_Chunk_%04d_%s.rgba" % (
-                                    safe_prefix, index, map_name.title()
-                                ),
-                            ),
-                            pixels, image_width, image_height,
-                            output_size=(texture_stats["width"], texture_stats["height"]),
-                            color_space="DATA", channel_mode=authored_mode,
+                        composed_map = _encode_blender_image_source(
+                            authored_image, (texture_width, texture_height),
+                            "DATA", channel_mode,
                         )
-                        map_width, map_height = authored_stats["width"], authored_stats["height"]
-                        map_filename = "%s_Chunk_%04d_%s.rgba" % (
-                            safe_prefix, index, map_name.title()
+                    elif udim_layout is None:
+                        composed_map = resize_rgba8_image(
+                            map_payload, map_width, map_height,
+                            (texture_width, texture_height),
                         )
-                        map_size = authored_stats["bytes"]
                     else:
-                        map_filename = "%s_Chunk_%04d_%s.rgba" % (
-                            safe_prefix, index, map_name.title()
+                        cell_map = resize_rgba8_image(
+                            map_payload, map_width, map_height,
+                            (cell_size, cell_size),
                         )
-                        with open(os.path.join(self.directory, map_filename), "wb") as map_stream:
-                            map_stream.write(map_payload)
-                        map_size = len(map_payload)
+                        composed_map, _, _ = pack_udim_tiles_rgba8(
+                            {tile: cell_map for tile in udim_layout["tiles"]},
+                            udim_layout["columns"], udim_layout["rows"], cell_size,
+                        )
+
+                    overlay_image = authored_image_pixels[map_name + "_overlay"]
+                    overlay_mask = authored_image_pixels[map_name + "_overlay_mask"]
+                    overlay_opacity = float(getattr(s, "mesh_%s_overlay_opacity" % map_name))
+                    if overlay_mask is not None and overlay_image is None:
+                        raise ValueError(
+                            "Authored %s overlay mask is set but no overlay image is assigned"
+                            % map_name
+                        )
+                    if overlay_image is not None:
+                        overlay_payload = _encode_blender_image_source(
+                            overlay_image, (texture_width, texture_height),
+                            "DATA", channel_mode,
+                        )
+                        mask_payload = (
+                            _encode_blender_image_source(
+                                overlay_mask, (texture_width, texture_height),
+                                "DATA", "GRAY",
+                            )
+                            if overlay_mask is not None else None
+                        )
+                        composed_map = blend_pbr_rgba8_layers(
+                            composed_map, overlay_payload,
+                            texture_width, texture_height,
+                            mode=blend_mode, mask_rgba=mask_payload,
+                            opacity=overlay_opacity,
+                        )
+
+                    map_filename = "%s_Chunk_%04d_%s.rgba" % (
+                        safe_prefix, index, map_name.title()
+                    )
+                    map_path = os.path.join(self.directory, map_filename)
+                    with open(map_path, "wb") as map_stream:
+                        map_stream.write(composed_map)
+                    map_size = len(composed_map)
                     total_texture_payload_bytes += map_size
                     validate_mesh_package_budgets(
                         total_mesh_payload_bytes, total_texture_payload_bytes
                     )
                     pbr_records[map_name] = {
                         "file": map_filename,
-                        "width": map_width,
-                        "height": map_height,
+                        "width": texture_width,
+                        "height": texture_height,
                         "bytes": map_size,
                         "format": "RGBA8",
                         "origin": "top-left",
