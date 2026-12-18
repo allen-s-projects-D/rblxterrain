@@ -190,6 +190,16 @@ class MeshExportTests(unittest.TestCase):
         )
         vector = tuple(component / 127.5 - 1.0 for component in normal[:3])
         self.assertAlmostEqual(sum(component * component for component in vector), 1.0, places=2)
+        # Multiple overlays can be composed serially without losing the
+        # unit-length tangent-space invariant.
+        second_normal = bytes((127, 255, 127, 255))
+        multilayer = blend_pbr_rgba8_layers(
+            normal, second_normal, 1, 1, mode="NORMAL",
+            mask_rgba=full_mask, opacity=0.35,
+        )
+        multilayer_vector = tuple(component / 127.5 - 1.0 for component in multilayer[:3])
+        multilayer_length = sum(component * component for component in multilayer_vector)
+        self.assertAlmostEqual(multilayer_length, 1.0, places=2)
         with self.assertRaisesRegex(ValueError, "mode"):
             blend_pbr_rgba8_layers(base_gray, overlay_gray, 1, 1, mode="BAD")
 
