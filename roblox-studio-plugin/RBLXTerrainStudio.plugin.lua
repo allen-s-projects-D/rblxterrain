@@ -4447,6 +4447,52 @@ end
 
 generateAssetsButton.Activated:Connect(generateMissingStarterAssets)
 
+publishEnvironmentLodButton.Activated:Connect(function()
+    if importing then return end
+    importing = true
+    cancelRequested = false
+    environmentWriteCount = 0
+    publishEnvironmentLodButton.Active = false
+    generateAssetsButton.Active = false
+    environmentButton.Active = false
+    importButton.Active = false
+    buildButton.Active = false
+    local recording = ChangeHistoryService:TryBeginRecording(
+        "RBLXTerrainStudioEnvironmentLODAssets",
+        "Publish RBLX Terrain Environment LOD Assets"
+    )
+    if not recording then
+        importing = false
+        publishEnvironmentLodButton.Active = true
+        generateAssetsButton.Active = true
+        environmentButton.Active = imported ~= nil and imported.environment ~= nil
+        importButton.Active = true
+        buildButton.Active = imported ~= nil
+        setStatus("Could not start a Studio Undo recording. No environment LOD assets were published.")
+        return
+    end
+    local ok, err = pcall(publishEnvironmentLodAssets)
+    local finishOperation = environmentWriteCount > 0
+        and Enum.FinishRecordingOperation.Commit
+        or Enum.FinishRecordingOperation.Cancel
+    local finishOk, finishError = pcall(function()
+        ChangeHistoryService:FinishRecording(recording, finishOperation)
+    end)
+    if not finishOk then
+        setStatus("Environment LOD publishing finished, but Studio could not finalize its Undo record: " .. tostring(finishError))
+    elseif not ok then
+        setStatus("Environment LOD publishing stopped after " .. tostring(environmentWriteCount) ..
+            " registry change(s): " .. tostring(err) ..
+            ". Any uploaded Models remain in the creator inventory.")
+    end
+    importing = false
+    publishEnvironmentLodButton.Active = true
+    generateAssetsButton.Active = true
+    environmentButton.Active = imported ~= nil and imported.environment ~= nil
+    importButton.Active = true
+    buildButton.Active = imported ~= nil
+end)
+
 
 local function indexSelectedFiles(files)
     local byName = {}
