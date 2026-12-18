@@ -8,7 +8,7 @@ from array import array
 from dataclasses import replace
 
 import bpy
-from bpy.props import IntProperty, FloatProperty, EnumProperty, StringProperty, BoolProperty, CollectionProperty, PointerProperty
+from bpy.props import IntProperty, FloatProperty, FloatVectorProperty, EnumProperty, StringProperty, BoolProperty, CollectionProperty, PointerProperty
 from .rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion, apply_river_carving
 from .rblxterrain.engine import (
     apply_continental_mountains, generate_heightfield_steps,
@@ -24,6 +24,7 @@ from .rblxterrain.export_validation import (
 from .rblxterrain.mesh_chunks import plan_grid_chunks, triangle_count, preflight_mesh_metrics
 from .rblxterrain.mesh_export import (
     grid_lod_indices, write_mesh_binary, write_texture_rgba,
+    write_image_texture_rgba,
     MAX_MESH_PACKAGE_BYTES, MAX_MESH_PACKAGE_TEXTURE_BYTES,
     validate_mesh_package_budgets,
 )
@@ -607,6 +608,27 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         ("AUTOMATIC", "Automatic", "Use Roblox distance-based mesh render fidelity")
     ], default="PERFORMANCE")
     mesh_cast_shadows: BoolProperty(name="Terrain Meshes Cast Shadows", default=True)
+    mesh_albedo_image: PointerProperty(
+        name="Authored Albedo Image", type=bpy.types.Image,
+        description="Optional artist-authored base-color image sampled with the active chunk UV map",
+    )
+    mesh_normal_image: PointerProperty(
+        name="Authored Tangent Normal Image", type=bpy.types.Image,
+        description="Optional tangent-space normal image in Roblox OpenGL convention; set its color space to Non-Color",
+    )
+    mesh_roughness_image: PointerProperty(
+        name="Authored Roughness Image", type=bpy.types.Image,
+        description="Optional non-color roughness image; its red channel is exported",
+    )
+    mesh_metalness_image: PointerProperty(
+        name="Authored Metalness Image", type=bpy.types.Image,
+        description="Optional non-color metalness image; its red channel is exported",
+    )
+    albedo_paint_color: FloatVectorProperty(
+        name="Free Albedo Brush Color", subtype="COLOR", size=3,
+        min=0.0, max=1.0, default=(0.58, 0.40, 0.23),
+        description="sRGB brush color for painting any base color independently of the Roblox material palette",
+    )
     thermal_iterations: IntProperty(name="Thermal Passes", default=0, min=0, max=100)
     thermal_talus: FloatProperty(name="Talus Threshold", default=0.035, min=0, max=0.5)
     thermal_strength: FloatProperty(name="Thermal Strength", default=0.18, min=0, max=1)
@@ -3625,6 +3647,54 @@ class RBLX_OT_set_pbr_paint_brush(bpy.types.Operator):
             return {"CANCELLED"}
 
 
+class RBLX_OT_set_albedo_paint_brush(bpy.types.Operator):
+    bl_idname = "rblx_terrain.set_albedo_paint_brush"
+    bl_label = "Use Free Albedo Brush"
+    bl_description = "Paint arbitrary RGB base color independently of the Roblox material palette"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        settings = context.scene.rblx_terrain
+        obj = context.active_object
+        if obj is None or obj.type != "MESH":
+            obj = bpy.data.objects.get(settings.output_name)
+        if obj is None or obj.type != "MESH":
+            self.report({"ERROR"}, "Generate terrain before painting albedo")
+            return {"CANCELLED"}
+        attribute = obj.data.color_attributes.get("RBLX_MaterialPaint")
+        if attribute is None or attribute.domain != "POINT" or attribute.data_type != "FLOAT_COLOR":
+            self.report({"ERROR"}, "Selected mesh has no RBLX_MaterialPaint layer")
+            return {"CANCELLED"}
+        try:
+            if context.view_layer.objects.active is not obj:
+                bpy.ops.object.select_all(action="DESELECT")
+                obj.select_set(True)
+                context.view_layer.objects.active = obj
+            if obj.mode != "VERTEX_PAINT":
+                bpy.ops.object.mode_set(mode="VERTEX_PAINT")
+            vertex_paint = context.tool_settings.vertex_paint
+            brush = vertex_paint.brush
+            if brush is None:
+                bpy.ops.paint.brush_select(vertex_tool="DRAW", create_missing=True)
+                brush = vertex_paint.brush
+            if brush is None:
+                raise ValueError("Blender could not activate a Vertex Paint brush")
+            brush.color = tuple(
+                srgb_channel_to_linear(value)
+                for value in settings.albedo_paint_color
+            )
+            brush.blend = "MIX"
+            obj.data.color_attributes.active_color = attribute
+            self.report(
+                {"INFO"},
+                "Painting arbitrary albedo RGB; exported colors are not quantized to palette keys",
+            )
+            return {"FINISHED"}
+        except (ValueError, RuntimeError, AttributeError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+
 class RBLX_OT_chunk_mesh(bpy.types.Operator):
     bl_idname = "rblx_terrain.chunk_mesh"
     bl_label = "Create Roblox Mesh Chunks"
@@ -4378,4 +4448,4 @@ class RBLX_OT_preflight(bpy.types.Operator):
 from .preview_ops import CLASSES as PREVIEW_CLASSES
 from .shaping_ops import CLASSES as SHAPING_CLASSES
 
-CLASSES = (RBLX_PG_ExportTile, RBLXTerrainSettings, RBLX_OT_import_reference_dem, RBLX_OT_generate_scree_fans, RBLX_OT_generate, RBLX_OT_estimate_generation, RBLX_OT_export_heightmap, RBLX_OT_preview_roblox_export, RBLX_OT_set_export_tile_selection, RBLX_OT_validate_export_package, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_set_pbr_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight, RBLX_OT_add_manual_cave_graph, RBLX_OT_add_manual_cave_chamber, RBLX_OT_paint_biome_transition) + PREVIEW_CLASSES + SHAPING_CLASSES
+CLASSES = (RBLX_PG_ExportTile, RBLXTerrainSettings, RBLX_OT_import_reference_dem, RBLX_OT_generate_scree_fans, RBLX_OT_generate, RBLX_OT_estimate_generation, RBLX_OT_export_heightmap, RBLX_OT_preview_roblox_export, RBLX_OT_set_export_tile_selection, RBLX_OT_validate_export_package, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_set_pbr_paint_brush, RBLX_OT_set_albedo_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight, RBLX_OT_add_manual_cave_graph, RBLX_OT_add_manual_cave_chamber, RBLX_OT_paint_biome_transition) + PREVIEW_CLASSES + SHAPING_CLASSES
