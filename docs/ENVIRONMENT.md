@@ -70,6 +70,22 @@ The package root contains EnvironmentAssets.json, including each key's category,
 
 The placement stage can run separately from voxel Terrain writing. The native Heightmap/Colormap importer does not read the instance manifest.
 
+
+## Runtime ecology controller
+
+Enable **Enable Live Runtime Ecology** in Blender when exporting a tile to include the optional runtime behavior flag in `Instances.json`. During Studio placement, the companion creates or updates the managed `ServerScriptService.RBLXTerrainLiveEcology` Script and tags eligible placed trees, ground vegetation and riparian plants. The controller runs on the server and updates health, growth, age and drought stress; it can process an explicit `RBLXTerrainFireEvent` and bounded spontaneous/local fire spread; and healthy mature trees can create bounded generations of seedlings. Seedling creation uses a downward raycast, a per-tile cap and the configured maximum distance from the original source tree.
+
+The runtime model is intentionally lightweight and heuristic. It is not a calibrated growth, combustion or climate solver, and it does not implement continuous species competition, wind-driven fire fronts, or precise soil-water physics. `Workspace.RBLXTerrainClimateDryness` and `Workspace.RBLXTerrainFirePressure` are optional numeric attributes in the range 0–1; absent attributes default to zero. A server script or game system can update them to drive drought and fire pressure over time. Disable the Blender option to retain the existing deterministic offline snapshot without installing a runtime controller. The companion only replaces its own script marked `RBLXTerrainGenerated`; an unmarked same-name script is protected and causes a placement error.
+
+Runtime ecology runs only when the place contains imported environment instances with the opt-in flag. It is not automatically installed by ordinary mesh or voxel import. Validate server performance, script permissions, model growth scaling and seedling counts in a published test experience before production use.
+
+## Publishing custom environment LOD assets
+
+When **Use Environment LOD** is enabled and templates provide all three `RBLXTerrainLOD0/1/2` groups, use the Studio companion's **Publish custom environment LOD assets** action before placing the tile. The action publishes each tier as an independent plain Model asset and stores the numeric IDs as `RBLXTerrainEnvironmentLODAsset0/1/2` attributes on the source templates. Publishing is explicit and uploads assets to the selected User or Group creator; undo only restores local template attributes and does not delete already uploaded inventory assets.
+
+The local Studio plugin must be permitted to create assets in Studio settings, and the selected creator must have upload permission. At runtime, the experience must be allowed to load third-party assets if the Models are not owned by or shared with the experience creator. The environment LOD LocalScript loads the next tier, aligns it to the existing placement and destroys the old tier only after a successful load. Failed loads preserve the visible tier. Only the active custom group is resident for each placed Model. `LoadAssetAsync` may require `LoadUnownedAsset` when used from a sandboxed script. The `StarterPlayerScripts` container must already exist.
+
+
 ## Remaining limitations
 
 The 3D environment collision filter uses oriented BasePart bounding boxes, not exact triangle/physics queries; it can still conservatively reject non-intersecting shapes and does not resolve arbitrary concave surface contact. The offline 2D footprint mode remains available. Runtime ecology is optional and uses server-side heuristic rates, not calibrated biological or climate models. Custom LOD uses separately published Model assets and depends on experience ownership/third-party loading permissions. Reference templates remain replaceable parametric geometry rather than production art.
