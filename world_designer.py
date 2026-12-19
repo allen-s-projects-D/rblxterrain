@@ -421,13 +421,32 @@ def _water_material():
     return material
 
 
+def _world_designer_water_collection(scene):
+    """Return the managed water collection, migrating legacy tagged objects once."""
+    collection = scene.collection.children.get("RBLX World Designer Water")
+    if collection is None:
+        collection = bpy.data.collections.new("RBLX World Designer Water")
+        scene.collection.children.link(collection)
+    if not collection.get("rblxterrain_water_collection_migrated", False):
+        # Older releases linked these meshes directly to the scene root. Pay
+        # the full-scene migration cost once per scene, not on every update.
+        for obj in tuple(scene.objects):
+            if (
+                obj.get("rblx_world_designer_water", False)
+                or obj.get("rblxterrain_water_kind") == "LAKE_ISLAND"
+            ):
+                if obj.name not in collection.objects:
+                    collection.objects.link(obj)
+        collection["rblxterrain_water_collection_migrated"] = True
+    return collection
+
+
 def sync_region_water_surfaces(scene):
     """Create/update separate editable water meshes for enabled lake regions."""
     valid_regions = {}
-    for region_object in scene.objects:
-        settings = getattr(region_object, "rblx_world_region", None)
-        if region_object.type != "CURVE" or settings is None or not settings.is_region:
-            continue
+    water_collection = _world_designer_water_collection(scene)
+    for region_object in iter_world_region_objects(scene):
+        settings = region_object.rblx_world_region
         water_name = "RBLX_WaterSurface_" + region_object.name
         terrain_settings = getattr(scene, "rblx_terrain", None)
         layer_stack = getattr(terrain_settings, "layers", ()) if terrain_settings is not None else ()
@@ -509,7 +528,7 @@ def sync_region_water_surfaces(scene):
             water_object = old
         else:
             water_object = bpy.data.objects.new(water_name, mesh)
-            scene.collection.objects.link(water_object)
+            water_collection.objects.link(water_object)
         water_object.location = (0.0, 0.0, 0.0)
         water_object.rotation_euler = (0.0, 0.0, 0.0)
         water_object.scale = (1.0, 1.0, 1.0)
@@ -547,7 +566,7 @@ def sync_region_water_surfaces(scene):
                 island_object = old_islands
             else:
                 island_object = bpy.data.objects.new(island_name, island_mesh)
-                scene.collection.objects.link(island_object)
+                water_collection.objects.link(island_object)
             island_object.location = (0.0, 0.0, 0.0)
             island_object.color = (0.16, 0.27, 0.13, 1.0)
             island_object["rblxterrain_water_kind"] = "LAKE_ISLAND"
@@ -565,7 +584,7 @@ def sync_region_water_surfaces(scene):
         valid_regions[region_object.name] = water_object
 
     # Remove orphaned water surfaces if a boundary object was renamed or deleted.
-    for obj in list(scene.objects):
+    for obj in tuple(water_collection.all_objects):
         if not obj.get("rblx_world_designer_water", False):
             continue
         region_name = str(obj.get("rblx_world_designer_region", ""))
@@ -574,7 +593,7 @@ def sync_region_water_surfaces(scene):
             bpy.data.objects.remove(obj, do_unlink=True)
             if old_mesh is not None and old_mesh.users == 0:
                 bpy.data.meshes.remove(old_mesh)
-    for obj in list(scene.objects):
+    for obj in tuple(water_collection.all_objects):
         if obj.get("rblxterrain_water_kind") != "LAKE_ISLAND":
             continue
         region_name = str(obj.get("rblxterrain_lake_region", ""))
@@ -585,14 +604,22 @@ def sync_region_water_surfaces(scene):
                 bpy.data.meshes.remove(old_mesh)
 
 
+def iter_world_region_objects(scene):
+    """Yield region curves from their dedicated collection, avoiding full-scene scans."""
+    collection = scene.collection.children.get("RBLX World Regions")
+    candidates = collection.all_objects if collection is not None else scene.objects
+    for obj in candidates:
+        settings = getattr(obj, "rblx_world_region", None)
+        if obj.type == "CURVE" and settings is not None and settings.is_region:
+            yield obj
+
+
 def collect_world_region_specs(scene):
     """Collect enabled scene regions in stable name order."""
     specs = []
-    for obj in scene.objects:
-        if obj.type != "CURVE" or not getattr(obj, "rblx_world_region", None):
-            continue
+    for obj in iter_world_region_objects(scene):
         settings = obj.rblx_world_region
-        if not settings.is_region or not settings.enabled:
+        if not settings.enabled:
             continue
         polygon = _curve_world_polygon(obj)
         specs.append({
@@ -632,11 +659,8 @@ def collect_world_export_specs(scene):
     """Collect export-only region policies without changing terrain generation signatures."""
     specs = collect_world_region_specs(scene)
     objects = {
-        obj.name: obj for obj in scene.objects
-        if obj.type == "CURVE"
-        and getattr(obj, "rblx_world_region", None)
-        and obj.rblx_world_region.is_region
-        and obj.rblx_world_region.enabled
+        obj.name: obj for obj in iter_world_region_objects(scene)
+        if obj.rblx_world_region.enabled
     }
     for spec in specs:
         obj = objects.get(spec["name"])
@@ -651,10 +675,8 @@ def collect_world_export_specs(scene):
 
 def stamp_region_bounds(scene):
     """Remember the last generated bounds so region edits can restore old coverage."""
-    for obj in scene.objects:
-        settings = getattr(obj, "rblx_world_region", None)
-        if obj.type != "CURVE" or settings is None or not settings.is_region:
-            continue
+    for obj in iter_world_region_objects(scene):
+        settings = obj.rblx_world_region
         try:
             padding = settings.transition_distance_studs
             obj["rblx_world_region_last_bounds"] = list(

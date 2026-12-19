@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Small bounded cache for deterministic world-space analysis fields."""
+from array import array as numeric_array
 from collections import OrderedDict
 import hashlib
 import pickle
@@ -17,16 +18,19 @@ def grid_digest(grid):
     """Hash a rectangular numeric grid without retaining a duplicate field."""
     try:
         import numpy as np
-        array = np.ascontiguousarray(grid, dtype=np.float64)
+        array = np.ascontiguousarray(grid, dtype=np.dtype(">f8"))
         rows, columns = array.shape
         payload = array.tobytes(order="C")
     except (ImportError, TypeError, ValueError):
         rows = len(grid)
         columns = len(grid[0]) if rows else 0
-        payload = b"".join(
-            pickle.dumps(float(value), protocol=4)
-            for row in grid for value in row
-        )
+        values = numeric_array("d")
+        for row in grid:
+            values.extend(float(value) for value in row)
+        # Normalize byte order so cache signatures match the NumPy path.
+        if sys.byteorder != "big":
+            values.byteswap()
+        payload = values.tobytes()
     digest = hashlib.sha256()
     digest.update(("%d:%d:" % (rows, columns)).encode("ascii"))
     digest.update(payload)

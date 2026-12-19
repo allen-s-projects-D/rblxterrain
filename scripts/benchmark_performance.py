@@ -132,7 +132,10 @@ def main():
         ),
     )
 
-    cache_key = grid_digest(grid)
+    cache_key = run_stage(
+        "heightfield_content_digest",
+        lambda: grid_digest(grid),
+    )
     run_stage(
         "bounded_field_cache_store",
         lambda: store_cached_key("benchmark-heightfield", cache_key, grid),
