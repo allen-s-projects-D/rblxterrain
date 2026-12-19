@@ -4,8 +4,11 @@ import hashlib
 import json
 import math
 import os
+import secrets
 from array import array
 from dataclasses import replace
+
+_DEFAULT_RANDOM_SEED = secrets.randbelow(2_147_483_648)
 
 import bpy
 from bpy.props import IntProperty, FloatProperty, FloatVectorProperty, EnumProperty, StringProperty, BoolProperty, CollectionProperty, PointerProperty
@@ -284,12 +287,12 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         description="Unique name used when saving or restoring a procedural layer version",
         default="baseline",
     )
-    width: FloatProperty(name="World Width (studs)", default=36864, min=64, max=65536)
-    depth: FloatProperty(name="World Depth (studs)", default=36864, min=64, max=65536)
-    world_span: FloatProperty(name="World Envelope (studs)", default=36864, min=64, max=262144)
+    width: FloatProperty(name="World Width (studs)", default=2048, min=64, max=65536)
+    depth: FloatProperty(name="World Depth (studs)", default=2048, min=64, max=65536)
+    world_span: FloatProperty(name="World Envelope (studs)", default=2048, min=64, max=262144)
     origin_x: FloatProperty(name="Tile Origin X", default=0, min=-131072, max=131072)
     origin_y: FloatProperty(name="Tile Origin Y", default=0, min=-131072, max=131072)
-    height: FloatProperty(name="Vertical Range (studs)", default=900, min=1, max=16384)
+    height: FloatProperty(name="Vertical Range (studs)", default=512, min=1, max=16384)
     ocean_depth: FloatProperty(name="Ocean Depth (fraction of range)", default=0.15, min=0.0, max=1.0)
     sea_level_y: FloatProperty(name="Sea Level Y (studs)", default=0, min=-16384, max=16384)
     tile_size_studs: IntProperty(name="Maximum Export Tile (studs)", default=8192, min=8, max=16384)
@@ -464,7 +467,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     generation_memory_limit_mb: IntProperty(
         name="Generation RAM Limit (MiB)",
         description="Refuse generation when the calibrated peak estimate exceeds this limit",
-        default=4096, min=256, max=65536,
+        default=512, min=256, max=65536,
     )
     generation_use_process_worker: BoolProperty(
         name="Use Isolated Generation Worker",
@@ -488,8 +491,8 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     generation_last_cache_summary: StringProperty(
         name="Last Field Cache Result", default="not measured",
     )
-    resolution: IntProperty(name="Grid Resolution", default=257, min=17, max=1025)
-    seed: IntProperty(name="Random Seed", default=42, min=0, max=2147483647)
+    resolution: IntProperty(name="Grid Resolution", default=129, min=17, max=1025)
+    seed: IntProperty(name="Random Seed", default=_DEFAULT_RANDOM_SEED, min=0, max=2147483647)
     landmass: FloatProperty(name="Land Coverage", default=0.48, min=0.05, max=1.0)
     continent_scale: FloatProperty(name="Continent Scale", default=1.25, min=0.1, max=8)
     continent_power: FloatProperty(name="Continent Shape", default=1.7, min=0.2, max=4)
@@ -3013,6 +3016,25 @@ class RBLX_OT_generate(bpy.types.Operator):
             self.report({"INFO"}, "Generated %s x %s terrain grid" % (n,n))
         return {"FINISHED"}
 
+class RBLX_OT_randomize_seed(bpy.types.Operator):
+    """Replace the active scene's seed with a fresh random 31-bit value."""
+
+    bl_idname = "rblx_terrain.randomize_seed"
+    bl_label = "Randomize Seed"
+    bl_description = "Generate a new random seed for this scene"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        settings = context.scene.rblx_terrain
+        previous_seed = int(settings.seed)
+        new_seed = secrets.randbelow(2_147_483_648)
+        if new_seed == previous_seed:
+            new_seed = (new_seed + 1) % 2_147_483_648
+        settings.seed = new_seed
+        self.report({"INFO"}, "Random seed set to %d" % new_seed)
+        return {"FINISHED"}
+
+
 class RBLX_OT_estimate_generation(bpy.types.Operator):
     bl_idname = "rblx_terrain.estimate_generation"
     bl_label = "Estimate Generation Memory"
@@ -5455,4 +5477,4 @@ class RBLX_OT_preflight(bpy.types.Operator):
 from .preview_ops import CLASSES as PREVIEW_CLASSES
 from .shaping_ops import CLASSES as SHAPING_CLASSES
 
-CLASSES = (RBLX_PG_ExportTile, RBLXTerrainSettings, RBLX_OT_import_reference_dem, RBLX_OT_generate_scree_fans, RBLX_OT_generate, RBLX_OT_estimate_generation, RBLX_OT_export_heightmap, RBLX_OT_preview_roblox_export, RBLX_OT_set_export_tile_selection, RBLX_OT_validate_export_package, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_set_pbr_paint_brush, RBLX_OT_set_albedo_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight, RBLX_OT_add_manual_cave_graph, RBLX_OT_add_manual_cave_chamber, RBLX_OT_paint_biome_transition) + PREVIEW_CLASSES + SHAPING_CLASSES
+CLASSES = (RBLX_PG_ExportTile, RBLXTerrainSettings, RBLX_OT_import_reference_dem, RBLX_OT_generate_scree_fans, RBLX_OT_generate, RBLX_OT_randomize_seed, RBLX_OT_estimate_generation, RBLX_OT_export_heightmap, RBLX_OT_preview_roblox_export, RBLX_OT_set_export_tile_selection, RBLX_OT_validate_export_package, RBLX_OT_export_roblox_package, RBLX_OT_export_mesh_package, RBLX_OT_set_paint_brush, RBLX_OT_set_pbr_paint_brush, RBLX_OT_set_albedo_paint_brush, RBLX_OT_chunk_mesh, RBLX_OT_preflight, RBLX_OT_add_manual_cave_graph, RBLX_OT_add_manual_cave_chamber, RBLX_OT_paint_biome_transition) + PREVIEW_CLASSES + SHAPING_CLASSES

@@ -1,20 +1,21 @@
 # SPDX-License-Identifier: MIT
 """Multi-scale terrain synthesis and erosion. Operates on row-major float grids."""
 import math
-from dataclasses import dataclass
+import secrets
+from dataclasses import dataclass, field
 from .noise import fbm, ridged, domain_warp
 
 @dataclass
 class TerrainConfig:
-    width: float = 36864.0
-    depth: float = 36864.0
-    world_span: float = 36864.0
+    width: float = 2048.0
+    depth: float = 2048.0
+    world_span: float = 2048.0
     origin_x: float = 0.0
     origin_y: float = 0.0
     sample_spacing: float = 0.0
-    height: float = 900.0
-    resolution: int = 257
-    seed: int = 42
+    height: float = 512.0
+    resolution: int = 129
+    seed: int = field(default_factory=lambda: secrets.randbelow(2_147_483_648))
     landmass: float = 0.48
     continent_scale: float = 1.25
     continent_power: float = 1.7

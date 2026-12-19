@@ -36,6 +36,16 @@ def grid(rows=5, columns=5, value=0.25):
 
 
 class LayerStackValidationTests(unittest.TestCase):
+    def test_default_water_layer_uses_generic_lake_basin_name(self):
+        lake_layer = next(
+            item for item in DEFAULT_LAYER_STACK
+            if item["kind"] == "LAKE_BASIN"
+        )
+        from rblxterrain.layers import LAYER_TYPES
+        self.assertEqual(lake_layer["name"], "Lake Basins")
+        self.assertEqual(LAYER_TYPES["LAKE_BASIN"]["label"], "Lake Basins")
+
+
     def test_default_stack_has_required_generation_stages(self):
         self.assertEqual(DEFAULT_LAYER_STACK[0]["kind"], "BASE_LANDMASS")
         self.assertEqual(

@@ -10,6 +10,10 @@ The synchronous `generate_heightfield()`, `apply_hydraulic_erosion()` and `apply
 
 Blender data-block access and mesh commits remain on Blender's main thread. The optional **Use Isolated Generation Worker** setting runs the initial pure-Python/NumPy base heightfield calculation in a separate background Blender process and returns the result to the main process; the worker script imports no `bpy` APIs and does not access scene data. The modal operator receives row-batch progress and terminates the child when cancelled. The default remains the existing cooperative in-process path. The worker covers base heightfield generation plus the hydraulic erosion and combined thermal/scree numerical stages. Other layers (continental shaping, river carving, region masks), mesh creation, UV transfer and export continue on the foreground Blender process. Benchmark both modes for the target world sizes because process startup and result serialization can outweigh parallel execution for small previews.
 
+## Starter generation defaults
+
+New scenes begin with a 2,048 × 2,048-stud footprint, a 129 × 129 authoring grid, a 512-stud vertical range and a 512 MiB generation-memory guard. This is a deliberately modest first-generation setup (16,641 vertices) rather than a preconfigured large world. The seed is generated for the add-on session and can be replaced at any time with the refresh button beside Seed in Quick Access. Increase dimensions, resolution and the memory budget deliberately as the project and hardware allow. The memory estimate is a planning bound, not a guarantee for every computer.
+
 ## Resolution strategies
 
 **World Dimensions → Resolution Strategy** selects the sample density:

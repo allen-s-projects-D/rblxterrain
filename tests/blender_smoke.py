@@ -42,6 +42,13 @@ addon.register()
 try:
     scene = bpy.context.scene
     settings = scene.rblx_terrain
+    assert settings.width == 2048.0
+    assert settings.depth == 2048.0
+    assert settings.world_span == 2048.0
+    assert settings.height == 512.0
+    assert settings.resolution == 129
+    assert 0 <= settings.seed <= 2147483647
+    assert settings.generation_memory_limit_mb == 512
     ui_module = importlib.import_module("rblx_terrain_studio.ui")
     world_designer_module = importlib.import_module("rblx_terrain_studio.world_designer")
     analysis_ops = importlib.import_module("rblx_terrain_studio.analysis_ops")
@@ -130,7 +137,14 @@ try:
     assert set(ui_module._QUICK_SETUP_PROPERTIES).issubset(quick_properties)
     assert {
         "rblx_terrain.generate", "rblx_terrain.estimate_generation",
+        "rblx_terrain.randomize_seed",
     }.issubset(quick_operators)
+
+    settings.seed = 12345
+    result = bpy.ops.rblx_terrain.randomize_seed()
+    assert "FINISHED" in result, result
+    assert 0 <= settings.seed <= 2147483647
+    assert settings.seed != 12345
 
     # Analysis tools render as native nested panels inside the Export workspace.
     analysis_start = len(_layout_probes)

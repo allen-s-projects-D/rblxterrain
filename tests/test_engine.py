@@ -4,10 +4,33 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from rblxterrain import TerrainConfig, generate_heightfield, apply_hydraulic_erosion, apply_thermal_erosion, apply_river_carving
 from rblxterrain.export import write_heightmap_png, write_heightmap_metadata
 from rblxterrain.engine import generate_heightfield_steps, iter_hydraulic_erosion, iter_thermal_erosion
+
+class TerrainConfigDefaultTests(unittest.TestCase):
+    def test_starter_config_is_modest_and_uses_a_random_seed(self):
+        with patch(
+            "rblxterrain.engine.secrets.randbelow",
+            side_effect=[123456, 654321],
+        ) as random_seed:
+            first = TerrainConfig()
+            second = TerrainConfig()
+
+        self.assertEqual((first.width, first.depth, first.world_span), (2048.0, 2048.0, 2048.0))
+        self.assertEqual(first.height, 512.0)
+        self.assertEqual(first.resolution, 129)
+        self.assertEqual((first.seed, second.seed), (123456, 654321))
+        random_seed.assert_any_call(2_147_483_648)
+        self.assertEqual(random_seed.call_count, 2)
+
+    def test_explicit_seed_overrides_random_default(self):
+        with patch("rblxterrain.engine.secrets.randbelow", return_value=999):
+            config = TerrainConfig(seed=42)
+        self.assertEqual(config.seed, 42)
+
 
 class TerrainEngineTests(unittest.TestCase):
     def test_deterministic_and_dimensions(self):

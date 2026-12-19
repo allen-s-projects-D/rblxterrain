@@ -177,7 +177,7 @@ Hydraulic erosion advances seeded droplets with inertia, bilinear terrain sampli
 
 ## Performance
 
-- Start with 129 or 257 samples for fast previews.
+- Start with the new-scene defaults (2,048-stud footprint and 129 samples per axis) or another 129-sample preview.
 - Generate the full-region mesh only at a resolution appropriate to the sculpting task.
 - Use 4-stud pixel sampling only for Roblox heightmap export.
 - Prefer default 8,192-stud export tiles. Use smaller tiles for direct voxel companion imports.

@@ -1212,40 +1212,48 @@ def _draw_world_preview_controls(layout, context):
 
 
 def _draw_quick_access(layout, context):
-    """Keep common generation actions and world setup visible in every workspace."""
+    """Keep the common low-cost generation setup visible in every workspace."""
     settings = context.scene.rblx_terrain
     box = layout.box()
     box.label(text="Quick Access", icon="TOOL_SETTINGS")
 
-    generate_row = box.row(align=True)
-    generate_row.scale_y = 1.3
+    actions = box.column(align=True)
+    generate_row = actions.row(align=True)
+    generate_row.scale_y = 1.25
     generate_row.operator(
         "rblx_terrain.generate",
         text="Generate / Regenerate Terrain",
         icon="MESH_GRID",
     )
-    box.operator(
+    estimate_row = actions.row(align=True)
+    estimate_row.operator(
         "rblx_terrain.estimate_generation",
         text="Estimate Generation Memory",
         icon="INFO",
     )
 
-    box.separator(factor=0.6)
-    box.label(text="World Setup", icon="WORLD")
-    dimensions = box.row(align=True)
+    box.separator(factor=0.7)
+    setup = box.column(align=True)
+    setup.label(text="World Setup", icon="WORLD")
+    dimensions = setup.row(align=True)
     dimensions.prop(settings, "width", text="Width")
     dimensions.prop(settings, "depth", text="Depth")
-    envelope = box.row(align=True)
+    envelope = setup.row(align=True)
     envelope.prop(settings, "world_span", text="Envelope")
-    vertical = box.row(align=True)
+    vertical = setup.row(align=True)
     vertical.prop(settings, "height", text="Vertical Range")
     vertical.prop(settings, "sea_level_y", text="Sea Level")
-    quality = box.row(align=True)
+    quality = setup.row(align=True)
     quality.prop(settings, "resolution_mode", text="Resolution")
     if settings.resolution_mode == "MANUAL":
         quality.prop(settings, "resolution", text="Grid")
-    seed = box.row(align=True)
+    seed = setup.row(align=True)
     seed.prop(settings, "seed", text="Seed")
+    seed.operator(
+        "rblx_terrain.randomize_seed",
+        text="",
+        icon="FILE_REFRESH",
+    )
 
 
 def _draw_export_tile_selector(layout, context, query=None, query_terms=None):
