@@ -146,6 +146,10 @@ try:
     assert 0 <= settings.seed <= 2147483647
     assert settings.seed != 12345
 
+    # Keep later terrain-generation smoke tests deterministic after exercising
+    # the randomizer above.
+    settings.seed = 42
+
     # Analysis tools render as native nested panels inside the Export workspace.
     analysis_start = len(_layout_probes)
     analysis_ops.draw_terrain_analysis_controls(_UILayoutProbe(), bpy.context)
