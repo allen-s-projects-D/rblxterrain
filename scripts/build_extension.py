@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 DIST.mkdir(exist_ok=True)
 manifest = (ROOT / "blender_manifest.toml").read_text(encoding="utf-8")
-match = re.search(r'^version\\s*=\\s*"([^"]+)"', manifest, re.M)
+match = re.search(r'^version\s*=\s*"([^"]+)"', manifest, re.M)
 version = match.group(1) if match else "0.0.0"
 extension_name = "rblx_terrain_studio-%s.zip" % version
 legacy_name = "rblx_terrain_studio_legacy-%s.zip" % version
@@ -21,7 +21,7 @@ def add_tree(archive, base, prefix=""):
         if not path.is_file() or any(part in EXCLUDE_PARTS for part in path.parts):
             continue
         relative = path.relative_to(base)
-        archive.write(path, str(Path(prefix) / relative).replace("\\\\", "/"))
+        archive.write(path, (Path(prefix) / relative).as_posix())
 
 
 def add_extension_sources(archive):
