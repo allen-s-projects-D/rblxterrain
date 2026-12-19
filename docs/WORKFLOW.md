@@ -31,7 +31,7 @@ Use range direction to establish coherent connected mountain systems before chan
 
 ## Reusable terrain presets
 
-Open **Terrain Presets & Asset Library** in the RBLX Terrain sidebar. Choose one of the eight preset categories, select a built-in or user preset and click **Apply Selected Preset**.
+Open the **Library** workspace in the RBLX Terrain sidebar. Choose one of the eight preset categories, select a built-in or user preset and click **Apply Preset**. The **Create**, **Shape**, **Surface** and **Export** workspaces organize the remaining controls; search still covers every workspace.
 
 - **Mountain Formations** create editable landform guide curves. Edit the guide and run **Update Terrain from Guide** after selecting every affected terrain tile.
 - **River Configurations** apply channel, valley, discharge, sediment and water-generation settings; draw a river path or run the automatic river-network tools separately.

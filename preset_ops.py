@@ -671,48 +671,112 @@ class RBLX_OT_delete_terrain_preset(bpy.types.Operator):
             return {"CANCELLED"}
 
 
+def _preset_is_user_owned(preset):
+    """Return whether a selected preset can be removed from the local user library."""
+    return bool(preset and str(preset.get("id", "")).startswith("user_"))
+
+
 def draw_terrain_preset_panel(layout, context):
     settings = context.scene.rblx_terrain_presets
-    box = layout.box()
-    box.label(text="Terrain Preset Library", icon="ASSET_MANAGER")
-    box.prop(settings, "category")
-    box.prop(settings, "selected_preset", text="Preset")
+    root = layout.column(align=True)
+
+    chooser = root.box()
+    chooser.label(text="Choose a reusable terrain setup", icon="ASSET_MANAGER")
+    chooser.prop(settings, "category", text="Category")
+    chooser.prop(settings, "selected_preset", text="Preset")
+
     preset = None
     try:
         preset = _selected_preset(settings)
     except ValueError:
         pass
-    if preset is not None:
-        box.label(text=preset["name"], icon="PRESET")
-        if preset["description"]:
-            box.label(text=preset["description"][:90], icon="INFO")
-        box.label(text="Built-in" if preset["id"].startswith("builtin_") else "User preset")
-    row = box.row(align=True)
-    row.operator("rblx_terrain.apply_terrain_preset", text="Apply", icon="IMPORT")
-    row.operator("rblx_terrain.save_current_terrain_preset", text="Save Current", icon="FILE_NEW")
-    asset_apply = box.operator(
-        "rblx_terrain.apply_terrain_preset",
-        text="Apply Active Asset Browser Item",
-        icon="ASSET_MANAGER",
+
+    if preset is None:
+        root.label(text="No preset is selected in this category.", icon="INFO")
+    else:
+        details = root.box()
+        details.label(text=preset["name"], icon="PRESET")
+        details.label(
+            text="User preset" if _preset_is_user_owned(preset) else "Built-in preset",
+            icon="FILE_BLEND" if _preset_is_user_owned(preset) else "LOCKED",
+        )
+        description = (preset.get("description") or "").strip()
+        if description:
+            details.label(text=description[:80], icon="INFO")
+
+        apply_row = details.row(align=True)
+        apply_row.scale_y = 1.25
+        apply_row.operator(
+            "rblx_terrain.apply_terrain_preset",
+            text="Apply Preset",
+            icon="CHECKMARK",
+        )
+        asset_row = details.row(align=True)
+        asset_apply = asset_row.operator(
+            "rblx_terrain.apply_terrain_preset",
+            text="Apply Active Asset",
+            icon="ASSET_MANAGER",
+        )
+        asset_apply.use_active_asset = True
+
+    save_header, save_body = root.panel(
+        "rblx_terrain_preset_save",
+        default_closed=True,
     )
-    asset_apply.use_active_asset = True
-    row = box.row(align=True)
-    row.operator("rblx_terrain.import_terrain_preset", text="Import JSON", icon="IMPORT")
-    row.operator("rblx_terrain.export_terrain_preset", text="Export JSON", icon="EXPORT")
-    row = box.row(align=True)
-    row.operator("rblx_terrain.refresh_terrain_presets", text="Refresh Asset Browser", icon="FILE_REFRESH")
-    delete = row.operator("rblx_terrain.delete_terrain_preset", text="", icon="TRASH")
-    delete.enabled = bool(preset and preset["id"].startswith("user_"))
-    if settings.category == "ENVIRONMENT_COLLECTION":
-        box.label(text="The selected collection controls which asset keys are exported.")
-    box.separator(factor=0.4)
-    box.prop(settings, "preset_name")
-    box.prop(settings, "preset_description")
-    box.prop(settings, "preset_author")
-    box.prop(settings, "preset_tags")
+    save_header.label(text="Save Current Settings as Preset", icon="FILE_NEW")
+    if save_body is not None:
+        fields = save_body.column(align=True)
+        fields.use_property_split = True
+        fields.use_property_decorate = False
+        fields.prop(settings, "preset_name", text="Name")
+        fields.prop(settings, "preset_description", text="Description")
+        fields.prop(settings, "preset_author", text="Author")
+        fields.prop(settings, "preset_tags", text="Tags")
+        save_row = save_body.row(align=True)
+        save_row.scale_y = 1.15
+        save_row.operator(
+            "rblx_terrain.save_current_terrain_preset",
+            text="Save Preset",
+            icon="FILE_TICK",
+        )
+
+    library_header, library_body = root.panel(
+        "rblx_terrain_preset_library",
+        default_closed=True,
+    )
+    library_header.label(text="Library Management", icon="PREFERENCES")
+    if library_body is not None:
+        import_export = library_body.row(align=True)
+        import_export.operator(
+            "rblx_terrain.import_terrain_preset",
+            text="Import JSON",
+            icon="IMPORT",
+        )
+        export_button = import_export.row(align=True)
+        export_button.enabled = preset is not None
+        export_button.operator(
+            "rblx_terrain.export_terrain_preset",
+            text="Export JSON",
+            icon="EXPORT",
+        )
+
+        refresh_row = library_body.row(align=True)
+        refresh_row.operator(
+            "rblx_terrain.refresh_terrain_presets",
+            text="Refresh Asset Browser",
+            icon="FILE_REFRESH",
+        )
+        delete_row = library_body.row(align=True)
+        delete_row.enabled = _preset_is_user_owned(preset)
+        delete_row.operator(
+            "rblx_terrain.delete_terrain_preset",
+            text="Delete User Preset",
+            icon="TRASH",
+        )
+
     if settings.status:
-        box.label(text=settings.status, icon="INFO")
-    box.label(text="Asset Browser objects are reusable proxies; apply their preset ID from the panel.", icon="INFO")
+        status = root.box()
+        status.label(text=settings.status[:120], icon="INFO")
 
 
 CLASSES = (

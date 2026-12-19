@@ -49,6 +49,11 @@ Manual sculpt deltas, manual material paint and artist biome overrides remain se
 
 # Settings reference
 
+## Sidebar workspaces
+
+The RBLX Terrain sidebar is organized into five workspaces: **Create** for world dimensions, reference elevation and procedural generation; **Shape** for regions, layers, landforms, erosion, paths and caves; **Surface** for materials, biomes and environmental placement; **Export** for previews and Roblox packages; and **Library** for reusable presets. The search field is global and returns results from every workspace. Long settings groups use nested panels so optional controls do not crowd the initial view.
+
+
 ## Dimensions and coordinates
 
 | Setting | Meaning |
