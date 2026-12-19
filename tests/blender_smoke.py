@@ -74,6 +74,7 @@ try:
         terrain_ops._apply_saved_measurement_styles(None)
     finally:
         terrain_ops.bpy = actual_bpy
+    assert terrain_ops._apply_saved_measurement_styles_timer() is None
     assert scene.unit_settings.system == "NONE"
     assert abs(scene.unit_settings.scale_length - 1.0) < 1e-9
     stored_width = settings.width
