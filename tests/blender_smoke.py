@@ -49,8 +49,45 @@ try:
     assert settings.resolution == 129
     assert 0 <= settings.seed <= 2147483647
     assert settings.generation_memory_limit_mb == 512
-    ui_module = importlib.import_module("rblx_terrain_studio.ui")
+    assert settings.auto_regenerate is False
+    assert abs(settings.auto_regenerate_delay - 0.8) < 1e-6
+    assert settings.measurement_style == "STUDS"
+    terrain_ops = importlib.import_module("rblx_terrain_studio.operators")
+    units_module = importlib.import_module("rblx_terrain_studio.rblxterrain.units")
+    assert scene.unit_settings.system == "NONE"
+    assert abs(scene.unit_settings.scale_length - 1.0) < 1e-9
+    stored_width = settings.width
+    base_signature = terrain_ops._terrain_generation_field_signature(settings, scene)
+    settings.measurement_style = "METERS"
+    assert scene.unit_settings.system == "METRIC"
+    assert scene.unit_settings.length_unit == "METERS"
+    assert abs(scene.unit_settings.scale_length - units_module.ROBLOX_STUD_METERS) < 1e-9
+    assert settings.width == stored_width
+    assert terrain_ops._terrain_generation_field_signature(settings, scene) == base_signature
+    settings.measurement_style = "FEET"
+    assert scene.unit_settings.system == "IMPERIAL"
+    assert scene.unit_settings.length_unit == "FEET"
+    assert abs(scene.unit_settings.scale_length - units_module.ROBLOX_STUD_METERS) < 1e-9
+    settings.measurement_style = "STUDS"
+    assert scene.unit_settings.system == "NONE"
+    assert settings.width == stored_width
+    terrain_ops.schedule_auto_regeneration_for_scene(scene)
+    assert not terrain_ops._AUTOREGEN_PENDING
+    assert getattr(
+        terrain_ops.RBLXTerrainSettings.__annotations__["width"].keywords["update"],
+        "_rblxterrain_auto_regenerate_wrapper", False,
+    )
+    layer_ops = importlib.import_module("rblx_terrain_studio.layer_ops")
+    assert getattr(
+        layer_ops.RBLX_PG_TerrainLayer.__annotations__["enabled"].keywords["update"],
+        "_rblxterrain_auto_regenerate_wrapper", False,
+    )
     world_designer_module = importlib.import_module("rblx_terrain_studio.world_designer")
+    assert getattr(
+        world_designer_module.RBLX_PG_WorldRegion.__annotations__["priority"].keywords["update"],
+        "_rblxterrain_auto_regenerate_wrapper", False,
+    )
+    ui_module = importlib.import_module("rblx_terrain_studio.ui")
     analysis_ops = importlib.import_module("rblx_terrain_studio.analysis_ops")
     # Versioned JSON presets are applied through the existing authoring systems.
     preset_ops = importlib.import_module("rblx_terrain_studio.preset_ops")

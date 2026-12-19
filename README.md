@@ -9,6 +9,12 @@ Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and new
 
 New scene settings start with a modest **2,048 × 2,048-stud** footprint, a **129 × 129** authoring grid, a **512 MiB** generation-memory guard and a randomly selected seed. Use the refresh button beside Seed in Quick Access to choose another seed. These are editable starting values, not world-size or resolution limits.
 
+## Live regeneration and measurement units
+
+Enable **Auto Regenerate Terrain** in Quick Access to rebuild an existing terrain after terrain settings, procedural layer values or World Designer region properties/boundaries change. Edits are debounced (0.8 seconds by default) so a drag or a series of related changes produces one rebuild after editing pauses. It is off by default; generate the first terrain manually, then enable it. Automatic rebuilds use the same modal generator, memory preflight, 1.1-million-vertex cap and Esc cancellation as manual generation. High-resolution worlds can take time to rebuild, so disable Auto Regenerate while making broad batches of changes.
+
+**Measurement Style** switches distance fields between Roblox studs, meters, centimeters, millimeters, kilometers, feet, inches and miles. Roblox defines one stud as 0.28 meters. The selector changes Blender's scene display/input scale only; terrain data, saved coordinates and Roblox exports remain in studs. Sculpted meshes and authored guide workflows retain their existing explicit update actions.
+
 ## Feature set
 
 ### Procedural terrain
