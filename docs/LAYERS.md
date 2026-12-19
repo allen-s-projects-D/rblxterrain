@@ -12,7 +12,7 @@ A new scene creates this example stack:
 | 2 | Continental Mountains | Elevation | A separate deterministic mountain/ridge field with independent strength, frequency and seed offset. |
 | 3 | Hydraulic Erosion | Erosion | Advected hydraulic droplets, sediment capacity, deposition, inertia and evaporation. |
 | 4 | River Valleys | Erosion | Priority-drainage river carving using the configured threshold and strength. |
-| 5 | Great Lake Basin | Water | Applies enabled World Designer Lake regions, flattening and target basin elevation. The layer also controls the generated lake water/island objects. |
+| 5 | Lake Basins | Water | Applies enabled World Designer Lake regions, flattening and target basin elevation. The layer also controls the generated lake water/island objects. |
 | 6 | Regional Elevation Masks | Elevation | Applies non-lake World Designer region relief, including regional profiles, elevation offsets, noise, climate and biome assignments. |
 | 7 | Thermal Erosion | Erosion | Conservatively redistributes material from steep slopes using talus and strength. |
 | 8 | Biome Distribution | Biome | Calculates temperature, moisture, biome IDs and surface material classifications. |

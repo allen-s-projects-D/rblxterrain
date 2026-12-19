@@ -43,7 +43,7 @@ The **Procedural Layer Stack** sidebar section controls the ordered procedural g
 | Layer Version Name | Unique name for a saved layer-stack snapshot stored inside the Blender project. |
 | Save / Restore Saved Version | Saves or restores the ordered layer definitions and terrain-generation controls. Run Generate Terrain after restoring. |
 
-The default stack contains Base Landmass, Continental Mountains, Hydraulic Erosion, River Valleys, Great Lake Basin, Regional Elevation Masks, Thermal Erosion and Biome Distribution. The Base Landmass is required. Lake Basin controls the generation of lake basins, water surfaces and islands; Regional Elevation Masks applies non-lake World Designer regions.
+The default stack is a general-purpose starting point containing Base Landmass, Continental Mountains, Hydraulic Erosion, River Valleys, Lake Basins, Regional Elevation Masks, Thermal Erosion and Biome Distribution. The Base Landmass is required. Lake Basins applies explicitly authored World Designer Lake regions, including their water surfaces and islands; it does not add a predefined lake to a new scene. Regional Elevation Masks applies non-lake World Designer regions.
 
 Manual sculpt deltas, manual material paint and artist biome overrides remain separate from the procedural layers. They are reapplied or preserved on compatible terrain regeneration. World Designer region changes run the ordered evaluator so stages after region shaping are not skipped.
 
@@ -58,15 +58,15 @@ The RBLX Terrain sidebar is organized into five workspaces: **Create** for world
 
 | Setting | Meaning |
 |---|---|
-| World Width / Depth | The full region or tile extent in Roblox studs. |
-| World Envelope | Shared world span for noise coordinates. Keep this identical for every tile in one continuous world. |
+| World Width / Depth | The full region or tile extent in Roblox studs. New scenes start at 2,048 × 2,048 studs. |
+| World Envelope | Shared world span for noise coordinates. New scenes default to 2,048 studs; keep this identical for every tile in one continuous world. |
 | Tile Origin X / Y | World-space center. Blender Y is Roblox Z. |
-| Vertical Range | Elevation range above sea level, in studs. |
+| Vertical Range | Elevation range above sea level, in studs. New scenes start at 512 studs. |
 | Ocean Depth | Fraction of vertical range used to generate signed bathymetry below sea level. |
 | Sea Level Y | Roblox world Y coordinate of the water surface. |
-| Grid Resolution | Preview or sculpt mesh samples; even values are rounded up to the next odd value. Production import tiles use exactly 4 studs per pixel, independent of this preview setting. |
+| Grid Resolution | New scenes start at 129 × 129 samples. Even values are rounded up to the next odd value. Production import tiles use exactly 4 studs per pixel, independent of this preview setting. |
 | Maximum Export Tile | Maximum export tile width/depth in studs. Images are split to stay below 4096 × 4096 pixels; default is 8192 studs. |
-| Random Seed | Deterministic seed. Use the same value for adjoining regions. |
+| Random Seed | A random 31-bit seed is supplied for new scene settings. Click the refresh button beside Seed in Quick Access to replace it. Keep the chosen value the same for adjoining tiles or regions. |
 
 ## Landform profiles
 
@@ -259,9 +259,9 @@ The Studio companion can explicitly publish every LOD and collision payload as R
 
 | Setting | Meaning |
 |---|---|
-| Resolution Strategy | Manual, Large World Preview (~256 studs), World Authoring (~64 studs), or High Detail (~16 studs). Adaptive modes calculate an odd square sample count from the larger world dimension and respect the 1.1-million-vertex safety cap. |
-| Grid Resolution | Explicit sample count used only when Resolution Strategy is Manual. Even values are rounded up to the next odd value. |
-| Generation RAM Limit (MiB) | Refuses generation when the conservative peak-memory estimate exceeds the configured budget. Default 4,096 MiB. |
+| Resolution Strategy | Manual, Large World Preview (~256 studs), World Authoring (~64 studs), or High Detail (~16 studs). New scenes use Manual with a 129 × 129 grid. Adaptive modes calculate an odd square sample count from the larger world dimension and respect the 1.1-million-vertex safety cap. |
+| Grid Resolution | Explicit sample count used only when Resolution Strategy is Manual. New scenes default to 129 samples per axis. Even values are rounded up to the next odd value. |
+| Generation RAM Limit (MiB) | Refuses generation when the conservative peak-memory estimate exceeds the configured budget. New scenes default to 512 MiB; increase this limit only when the target system can support larger authoring meshes. |
 | Use Isolated Generation Worker | Off | Runs base-heightfield generation, hydraulic erosion and combined thermal/scree redistribution in separate background Blender processes and returns numeric grids to the foreground instance. Blender data blocks are still created on the main thread; continental/river/region shaping and mesh construction remain in-process. Enable for large worlds and benchmark small previews because startup/serialization costs can outweigh the benefit. Esc terminates the worker. |
 | Estimate Generation Memory | Reports the effective sample count, selected strategy and estimated peak RAM before generation. |
 

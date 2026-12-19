@@ -7,6 +7,8 @@ RBLX Terrain Studio 1.1 builds on the task-oriented sidebar introduced in 1.0. I
 
 Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and newer**, with no upper version cap. The 3.6 line is intentionally unsupported because its LTS support ended in June 2025.
 
+New scene settings start with a modest **2,048 × 2,048-stud** footprint, a **129 × 129** authoring grid, a **512 MiB** generation-memory guard and a randomly selected seed. Use the refresh button beside Seed in Quick Access to choose another seed. These are editable starting values, not world-size or resolution limits.
+
 ## Feature set
 
 ### Procedural terrain
@@ -136,7 +138,7 @@ Generate the base terrain once, then use the **World Designer** sidebar section 
 
 ## Non-destructive Terrain Layer System
 
-Open **N → RBLX Terrain → Procedural Layer Stack** to edit the ordered terrain-generation pipeline. The example stack separates Base Landmass, Continental Mountains, Hydraulic Erosion, River Valleys, Great Lake Basin, Regional Elevation Masks, Thermal Erosion and Biome Distribution. Toggle layers, reorder them, duplicate or remove non-base layers, tune layer-specific parameters, set opacity/blend modes, and include or exclude named World Designer regions. Save and restore named versions inside the Blender project. The required Base Landmass remains locked at the top.
+Open **N → RBLX Terrain → Procedural Layer Stack** to edit the ordered terrain-generation pipeline. The general-purpose stack separates Base Landmass, Continental Mountains, Hydraulic Erosion, River Valleys, Lake Basins, Regional Elevation Masks, Thermal Erosion and Biome Distribution. Toggle layers, reorder them, duplicate or remove non-base layers, tune layer-specific parameters, set opacity/blend modes, and include or exclude named World Designer regions. Save and restore named versions inside the Blender project. The required Base Landmass remains locked at the top.
 
 Procedural generation runs first; manual sculpt offsets, painted materials and artist biome overrides remain separate and are reapplied/preserved on regeneration. See [docs/LAYERS.md](docs/LAYERS.md) for the stack model, controls and version-history workflow.
 
