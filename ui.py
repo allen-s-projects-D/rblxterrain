@@ -1497,6 +1497,11 @@ class RBLX_PT_terrain(bpy.types.Panel):
                 icon="X",
             )
 
+        # Common generation and world-setup controls remain pinned even while
+        # the global search is active.
+        _draw_quick_access(layout, context)
+        layout.separator(factor=0.7)
+
         if query:
             layout.label(text="Search includes every workspace", icon="INFO")
             matches = []
@@ -1505,6 +1510,16 @@ class RBLX_PT_terrain(bpy.types.Panel):
                 properties, actions, section_match = _matching_section_entries(
                     settings, section, query
                 )
+                if section["id"] == "world_dimensions":
+                    properties = [
+                        identifier for identifier in properties
+                        if identifier not in _QUICK_SETUP_PROPERTIES
+                    ]
+                elif section["id"] == "output_export":
+                    actions = [
+                        action for action in actions
+                        if action[0] not in _QUICK_ACCESS_ACTION_IDS
+                    ]
                 region_properties = []
                 if section["id"] == "world_designer":
                     active = context.view_layer.objects.active
@@ -1578,9 +1593,6 @@ class RBLX_PT_terrain(bpy.types.Panel):
                             )
                         body.separator(factor=0.7)
             return
-
-        _draw_quick_access(layout, context)
-        layout.separator(factor=0.7)
 
         scene = context.scene
         workspace_row = layout.row(align=True)
