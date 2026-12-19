@@ -250,11 +250,47 @@ jobs:
           set -euo pipefail
           test -s release-assets/RBLXTerrainStudio.rbxm
           compgen -G "release-assets/*.zip" >/dev/null
+          (cd release-assets && sha256sum --check SHA256SUMS.txt)
+
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Updating existing GitHub Release $RELEASE_TAG"
             gh release upload "$RELEASE_TAG" release-assets/* --clobber
           else
+            echo "Creating GitHub Release $RELEASE_TAG"
             gh release create "$RELEASE_TAG" release-assets/* \
               --title "RBLX Terrain Studio $RELEASE_TAG" \
               --generate-notes \
               --verify-tag
           fi
+
+          RELEASE_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" --jq '.id')"
+          ASSETS_API="repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100"
+
+          # Verify the bytes GitHub now serves for every checksummed file.
+          while read -r expected_hash filename; do
+            actual_digest="$(gh api "$ASSETS_API" | jq -r --arg name "$filename" '[.[] | select(.name == $name)][0].digest // ""')"
+            if [[ "$actual_digest" != "sha256:${expected_hash}" ]]; then
+              echo "Release asset verification failed for $filename: expected sha256:${expected_hash}, received ${actual_digest:-no digest}." >&2
+              exit 1
+            fi
+          done < release-assets/SHA256SUMS.txt
+
+          # Remove old attachments whose names are no longer part of this build.
+          while IFS=$'\t' read -r asset_id asset_name; do
+            [[ -z "$asset_id" ]] && continue
+            if [[ ! -f "release-assets/${asset_name}" ]]; then
+              gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}"
+              echo "Removed obsolete release asset: $asset_name"
+            fi
+          done < <(gh api "$ASSETS_API" --jq '.[] | [.id, .name] | @tsv')
+
+          EXPECTED_NAMES="$(find release-assets -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)"
+          REMOTE_NAMES="$(gh api "$ASSETS_API" --jq '.[].name' | LC_ALL=C sort)"
+          if [[ "$EXPECTED_NAMES" != "$REMOTE_NAMES" ]]; then
+            echo "Published release asset list does not match this build." >&2
+            diff -u <(printf '%s\n' "$EXPECTED_NAMES") <(printf '%s\n' "$REMOTE_NAMES") || true
+            exit 1
+          fi
+
+          echo "Verified synchronized asset set for $RELEASE_TAG:"
+          printf '%s\n' "$REMOTE_NAMES"
