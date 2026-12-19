@@ -1,14 +1,25 @@
-## Unreleased
-
-- Cache normalized sidebar search metadata per Blender RNA schema and parse query terms once per draw to reduce repeated work while typing.
-- Use the dedicated World Designer collection for search, generation and export region traversal instead of scanning every scene object.
-- Replace per-sample pickle allocation in the pure-Python field digest fallback with a contiguous float64 buffer; benchmark digest time separately.
-- Unified Interactive Analysis & Visualization with the Export workspace instead of registering it as a separate sidebar panel; standardized its nested control groups.
-- Added pinned Quick Access controls for Generate / Regenerate Terrain, generation-memory estimation, and frequently used world setup values.
-
 # Changelog
 
 All notable user-facing changes to RBLX Terrain Studio are recorded here.
+
+## 1.1.0 — Sidebar and performance update
+
+### Sidebar and workflow
+- Integrated Interactive Analysis & Visualization into the Export workspace and standardized its nested control groups.
+- Added pinned Quick Access controls for Generate / Regenerate Terrain, generation-memory estimation and frequently used world setup values.
+- Kept the common generation controls in one persistent location while retaining global search across all five workspaces.
+
+### Search and large-scene performance
+- Cache normalized sidebar search metadata per Blender RNA schema and parse query terms once per panel draw.
+- Use the dedicated World Designer collection for region listing, generation signatures, export policies and region-bound stamping instead of repeatedly scanning every scene object.
+- Manage generated lake surfaces and islands in a dedicated water collection, migrating existing tagged objects once before using collection-scoped synchronization and cleanup.
+- Replace per-sample pickle allocation in the pure-Python heightfield digest with a contiguous float64 buffer and use the same canonical byte order as the NumPy path.
+- Report heightfield digest timing separately in the performance benchmark.
+
+### Regression coverage
+- Verify search-index reuse and multi-term matching.
+- Verify dedicated region and managed water collection membership.
+- Verify NumPy and pure-Python digest parity and that changed samples produce a changed digest.
 
 ## 1.0.0 — Major release
 
@@ -20,10 +31,9 @@ All notable user-facing changes to RBLX Terrain Studio are recorded here.
 - Redesigned the preset library around a clear Apply action, a dedicated save section and a separate library-management section for JSON import/export, Asset Browser refresh and user-preset deletion.
 
 ### Fixes
-- Fixed the preset-panel draw error caused by assigning `enabled` to a Blender operator-properties proxy instead of the UI layout row.
+- Fixed the preset-panel draw error caused by assigning enabled to a Blender operator-properties proxy instead of the UI layout row.
 - Disabled preset deletion for built-in presets while leaving deletion available for user-owned presets.
 
 ### Compatibility and data
 - Preset JSON schemas and the underlying terrain-generation/export formats are unchanged by the sidebar redesign.
 - Retains the supported Blender 4.5 LTS, 5.2 and 5.3 release-test matrix and Roblox Studio companion build.
-
