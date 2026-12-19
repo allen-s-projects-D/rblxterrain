@@ -468,6 +468,91 @@ _SECTIONS = (
 )
 
 
+
+# Workspaces reduce the sidebar to a small set of task-oriented destinations.
+# Search deliberately remains global so a control is always discoverable.
+_WORKSPACES = (
+    (
+        "CREATE", "Create", "WORLD",
+        "Set world size, shape and procedural terrain.",
+        (
+            "world_dimensions", "reference_elevation", "landmass_climate",
+            "terrain_structure", "mountain_systems", "cryosphere", "scree_fans",
+        ),
+    ),
+    (
+        "SHAPE", "Shape", "SCULPTMODE_HLT",
+        "Edit regions, layers, drainage, paths and landforms.",
+        (
+            "world_designer", "procedural_layers", "landform_sculpting",
+            "erosion_drainage", "site_shaping", "caves_overhangs",
+        ),
+    ),
+    (
+        "SURFACE", "Surface", "BRUSH_DATA",
+        "Tune materials, biomes and environmental placement.",
+        ("materials_biomes_strata", "environment"),
+    ),
+    (
+        "EXPORT", "Export", "EXPORT",
+        "Preview and export Roblox terrain and mesh packages.",
+        ("preview_analysis", "output_export"),
+    ),
+    (
+        "LIBRARY", "Library", "ASSET_MANAGER",
+        "Manage reusable terrain presets.",
+        ("terrain_presets",),
+    ),
+)
+_WORKSPACE_BY_ID = {item[0]: item for item in _WORKSPACES}
+
+# Long settings sections are split into nested, task-specific panels. Search
+# results bypass these groups and show every match immediately.
+_SECTION_GROUP_LABELS = {
+    "world_dimensions": (
+        ("footprint", "World Footprint", "WORLD"),
+        ("elevation", "Elevation & Water", "IMAGE_DATA"),
+        ("quality", "Resolution & Performance", "PREFERENCES"),
+        ("seed", "Seed & Reproducibility", "INFO"),
+    ),
+    "landmass_climate": (
+        ("landmass", "Landmass & Climate", "IMAGE_DATA"),
+        ("biome", "Biome Overrides", "BRUSH_DATA"),
+    ),
+    "erosion_drainage": (
+        ("hydraulic", "Hydraulic Erosion", "MOD_FLUID"),
+        ("rivers", "River Drainage", "CURVE_BEZCURVE"),
+        ("thermal", "Thermal Erosion", "MOD_DISPLACE"),
+        ("scree", "Scree & Talus", "MESH_CONE"),
+    ),
+    "materials_biomes_strata": (
+        ("strata", "Soil & Geological Layers", "MESH_DATA"),
+        ("surface", "Surface Classification", "IMAGE_DATA"),
+        ("paint", "Artist Paint Layers", "BRUSH_DATA"),
+    ),
+    "environment": (
+        ("scatter", "Placement & Density", "OUTLINER_OB_GROUP_INSTANCE"),
+        ("ecology", "Ecology & Growth", "MOD_FLUIDSIM"),
+        ("collision", "Placement Collision", "MESH_CUBE"),
+        ("lod", "Distance & LOD", "MODIFIER"),
+    ),
+    "site_shaping": (
+        ("site", "Site Preparation", "MESH_CUBE"),
+        ("paths", "Roads & River Paths", "CURVE_BEZCURVE"),
+        ("runoff", "Rainfall & Runoff", "MOD_FLUID"),
+        ("drainage", "Drainage Networks & Water", "MOD_FLUID"),
+        ("coast", "Coastlines & Islands", "IMAGE_DATA"),
+        ("brush", "Deformation Brush", "SCULPTMODE_HLT"),
+    ),
+    "output_export": (
+        ("package", "Terrain Package", "EXPORT"),
+        ("mesh", "Mesh Geometry & Optimization", "MESH_DATA"),
+        ("albedo", "Albedo & Texture Layers", "IMAGE_DATA"),
+        ("pbr", "PBR Maps & Overlays", "BRUSH_DATA"),
+    ),
+}
+
+
 # Friendly synonyms improve search without adding duplicate controls.
 _PROPERTY_ALIASES = {
     "width": ("world width", "world size", "horizontal size", "x size"),
@@ -1146,25 +1231,176 @@ def _matching_section_entries(settings, section, query):
     return properties, actions, section_match
 
 
+def _property_group_key(section_id, identifier):
+    """Return the visual subgroup for a property in a long settings section."""
+    if section_id == "world_dimensions":
+        if identifier in {"width", "depth", "world_span", "origin_x", "origin_y"}:
+            return "footprint"
+        if identifier in {"height", "sea_level_y", "ocean_depth"}:
+            return "elevation"
+        return "seed" if identifier == "seed" else "quality"
+    if section_id == "landmass_climate":
+        return "biome" if (
+            identifier.startswith("biome_") or identifier == "biome"
+            or identifier.startswith("paint_biome")
+        ) else "landmass"
+    if section_id == "erosion_drainage":
+        if identifier.startswith("erosion_"):
+            return "hydraulic"
+        if identifier.startswith("river_"):
+            return "rivers"
+        if identifier.startswith("thermal_"):
+            return "thermal"
+        return "scree"
+    if section_id == "materials_biomes_strata":
+        if identifier.startswith(("topsoil_", "subsoil_")):
+            return "strata"
+        if identifier.startswith("surface_"):
+            return "surface"
+        return "paint"
+    if section_id == "environment":
+        if "ecology" in identifier or "seed_" in identifier or identifier == "environment_soil_fertility":
+            return "ecology"
+        if identifier.startswith("environment_collision"):
+            return "collision"
+        if identifier.startswith("environment_lod"):
+            return "lod"
+        return "scatter"
+    if section_id == "site_shaping":
+        if identifier.startswith("pad_"):
+            return "site"
+        if identifier.startswith(("curve_", "road_", "river_")):
+            return "paths"
+        if identifier.startswith("surface_"):
+            return "runoff"
+        if identifier.startswith("hydrology_"):
+            return "drainage"
+        if identifier.startswith("coastal_"):
+            return "coast"
+        return "brush"
+    if section_id == "output_export":
+        if identifier.startswith("mesh_albedo"):
+            return "albedo"
+        if identifier.startswith(("mesh_normal", "mesh_roughness", "mesh_metalness")):
+            return "pbr"
+        if identifier.startswith(("mesh_lod_", "mesh_collision_")) or identifier in {
+            "mesh_render_fidelity", "mesh_cast_shadows",
+        }:
+            return "mesh"
+        return "package"
+    return None
+
+
+def _draw_grouped_properties(layout, settings, section, properties):
+    section_id = section["id"]
+    labels = _SECTION_GROUP_LABELS.get(section_id, ())
+    if not labels:
+        column = layout.column(align=True)
+        column.use_property_split = True
+        column.use_property_decorate = False
+        for identifier in properties:
+            _draw_property(column, settings, identifier)
+        return
+
+    grouped = {}
+    for identifier in properties:
+        key = _property_group_key(section_id, identifier)
+        grouped.setdefault(key or "general", []).append(identifier)
+
+    for index, (key, label, icon) in enumerate(labels):
+        identifiers = grouped.pop(key, ())
+        if not identifiers:
+            continue
+        header, body = layout.panel(
+            "rblx_terrain_%s_%s" % (section_id, key),
+            default_closed=index != 0,
+        )
+        header.label(text=label, icon=icon)
+        if body is not None:
+            column = body.column(align=True)
+            column.use_property_split = True
+            column.use_property_decorate = False
+            for identifier in identifiers:
+                _draw_property(column, settings, identifier)
+
+    # Future settings remain visible even before a dedicated group is assigned.
+    for key, identifiers in grouped.items():
+        header, body = layout.panel(
+            "rblx_terrain_%s_%s" % (section_id, key),
+            default_closed=True,
+        )
+        header.label(text="Additional Settings", icon="PREFERENCES")
+        if body is not None:
+            column = body.column(align=True)
+            column.use_property_split = True
+            column.use_property_decorate = False
+            for identifier in identifiers:
+                _draw_property(column, settings, identifier)
+
+
 def _draw_section_contents(layout, settings, section, properties=None, actions=None, show_notes=True):
     properties = list(section.get("properties", ())) if properties is None else properties
     actions = list(section.get("actions", ())) if actions is None else actions
 
-    column = layout.column(align=True)
-    column.use_property_split = True
-    column.use_property_decorate = False
-    for identifier in properties:
-        _draw_property(column, settings, identifier)
+    if section["id"] == "landmass_climate" and show_notes:
+        # Generation is the primary action for the Create workspace.
+        generate_row = layout.row(align=True)
+        generate_row.scale_y = 1.3
+        generate_row.operator(
+            "rblx_terrain.generate",
+            text="Generate Terrain",
+            icon="MESH_GRID",
+        )
+        memory_row = layout.row(align=True)
+        memory_row.operator(
+            "rblx_terrain.estimate_generation",
+            text="Estimate Generation Memory",
+            icon="INFO",
+        )
+        actions = [
+            action for action in actions
+            if action[0] not in {
+                "rblx_terrain.generate", "rblx_terrain.estimate_generation",
+            }
+        ]
 
-    if properties and actions:
-        column.separator(factor=0.6)
-    for action in actions:
-        _draw_action(column, action)
+    if properties:
+        if show_notes:
+            _draw_grouped_properties(layout, settings, section, properties)
+        else:
+            # Search results should reveal matching controls immediately,
+            # without requiring users to expand their normal settings groups.
+            column = layout.column(align=True)
+            column.use_property_split = True
+            column.use_property_decorate = False
+            for identifier in properties:
+                _draw_property(column, settings, identifier)
 
-    if show_notes:
-        for note in section.get("notes", ()):
-            column.separator(factor=0.5)
-            column.label(text=note, icon="INFO")
+    if actions:
+        if show_notes:
+            header, body = layout.panel(
+                "rblx_terrain_%s_actions" % section["id"],
+                default_closed=True,
+            )
+            header.label(text="Tools & Actions (%d)" % len(actions), icon="TOOL_SETTINGS")
+            if body is not None:
+                action_column = body.column(align=True)
+                for action in actions:
+                    _draw_action(action_column, action)
+        else:
+            action_column = layout.column(align=True)
+            for action in actions:
+                _draw_action(action_column, action)
+
+    if show_notes and section.get("notes"):
+        header, body = layout.panel(
+            "rblx_terrain_%s_guidance" % section["id"],
+            default_closed=True,
+        )
+        header.label(text="Guidance", icon="INFO")
+        if body is not None:
+            for note in section["notes"]:
+                body.label(text=note, icon="INFO")
 
 
 class RBLX_OT_clear_ui_search(bpy.types.Operator):
@@ -1206,6 +1442,7 @@ class RBLX_PT_terrain(bpy.types.Panel):
             )
 
         if query:
+            layout.label(text="Search includes every workspace", icon="INFO")
             matches = []
             result_count = 0
             for section in _SECTIONS:
@@ -1274,12 +1511,20 @@ class RBLX_PT_terrain(bpy.types.Panel):
                         body.separator(factor=0.7)
             return
 
-        # Keep the initial sidebar compact. Each group remembers its own
-        # expanded/collapsed state in Blender's UI region.
-        for section in _SECTIONS:
+        scene = context.scene
+        workspace_row = layout.row(align=True)
+        workspace_row.prop(scene, "rblx_terrain_workspace", text="Workspace")
+        workspace_id = scene.rblx_terrain_workspace
+        workspace = _WORKSPACE_BY_ID.get(workspace_id, _WORKSPACE_BY_ID["CREATE"])
+        layout.label(text=workspace[3], icon=workspace[2])
+        layout.separator(factor=0.5)
+
+        sections_by_id = {section["id"]: section for section in _SECTIONS}
+        for index, section_id in enumerate(workspace[4]):
+            section = sections_by_id[section_id]
             header, body = layout.panel(
                 "rblx_terrain_%s" % section["id"],
-                default_closed=True,
+                default_closed=index != 0,
             )
             header.label(text=section["title"], icon=section["icon"])
             if body is not None:
@@ -1305,6 +1550,16 @@ def register():
     register_classes(LAYER_CLASSES + CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain) + ANALYSIS_CLASSES + PRESET_CLASSES)
     bpy.types.Object.rblx_world_region = bpy.props.PointerProperty(type=RBLX_PG_WorldRegion)
     bpy.types.Object.rblx_landform = bpy.props.PointerProperty(type=RBLX_PG_LandformGuide)
+    bpy.types.Scene.rblx_terrain_workspace = bpy.props.EnumProperty(
+        name="Workspace",
+        description="Choose which terrain-authoring workflow to display",
+        items=[
+            (identifier, label, description, icon, index)
+            for index, (identifier, label, icon, description, _section_ids)
+            in enumerate(_WORKSPACES)
+        ],
+        default="CREATE",
+    )
     bpy.types.Scene.rblx_terrain_search = bpy.props.StringProperty(
         name="Search RBLX Terrain",
         description="Filter terrain settings and tools by name or keyword",
@@ -1332,6 +1587,21 @@ def unregister():
         del bpy.types.Scene.rblx_terrain_analysis
     if hasattr(bpy.types.Scene, "rblx_terrain"):
         del bpy.types.Scene.rblx_terrain
+    if hasattr(bpy.types.Scene, "rblx_terrain_workspace"):
+        del bpy.types.Scene.rblx_terrain_workspace
     if hasattr(bpy.types.Scene, "rblx_terrain_search"):
         del bpy.types.Scene.rblx_terrain_search
     unregister_classes(LAYER_CLASSES + CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain) + ANALYSIS_CLASSES + PRESET_CLASSES)
+
+
+def _validate_workspace_layout():
+    section_ids = [section["id"] for section in _SECTIONS]
+    workspace_ids = [
+        section_id
+        for _identifier, _label, _icon, _description, sections in _WORKSPACES
+        for section_id in sections
+    ]
+    return (
+        len(workspace_ids) == len(set(workspace_ids))
+        and set(workspace_ids) == set(section_ids)
+    )

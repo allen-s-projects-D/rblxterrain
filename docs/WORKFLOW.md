@@ -31,7 +31,7 @@ Use range direction to establish coherent connected mountain systems before chan
 
 ## Reusable terrain presets
 
-Open **Terrain Presets & Asset Library** in the RBLX Terrain sidebar. Choose one of the eight preset categories, select a built-in or user preset and click **Apply Selected Preset**.
+Open the **Library** workspace in the RBLX Terrain sidebar. Choose one of the eight preset categories, select a built-in or user preset and click **Apply Preset**. The **Create**, **Shape**, **Surface** and **Export** workspaces organize the remaining controls; search still covers every workspace.
 
 - **Mountain Formations** create editable landform guide curves. Edit the guide and run **Update Terrain from Guide** after selecting every affected terrain tile.
 - **River Configurations** apply channel, valley, discharge, sediment and water-generation settings; draw a river path or run the automatic river-network tools separately.
@@ -41,9 +41,7 @@ Open **Terrain Presets & Asset Library** in the RBLX Terrain sidebar. Choose one
 - **Cave Configurations** apply cave count, radius, overhang and subsurface strata settings.
 - **Material Profiles** install a palette JSON in the user preset folder and switch the active terrain palette.
 
-Use **Save Current as JSON Preset** with a selected guide/region or the relevant settings category to store a user preset. **Export Selected Preset JSON** creates a shareable file; **Import Preset JSON** validates a file and assigns it a new local ID. The schema accepts only known parameter names, numeric bounds, enums, palette structures and supported environment keys. Presets never execute embedded code.
-
-**Refresh Asset Browser** rebuilds the local Asset Browser directory from the current built-in and user presets. In the Asset Browser, drag a categorized RBLX Terrain preset proxy into the scene, then use **Apply Active Asset Browser Item**. Proxies hold the JSON preset ID; they are not the underlying Roblox environment Models.
+Expand **Save Current Settings as Preset** to store a user preset from the selected guide/region or relevant settings category. Under **Library Management**, **Export JSON** creates a shareable file and **Import JSON** validates a file and assigns it a new local ID. The schema accepts only known parameter names, numeric bounds, enums, palette structures and supported environment keys. Presets never execute embedded code. **Refresh Asset Browser** rebuilds the local Asset Browser directory from built-in and user presets. In the Asset Browser, drag a categorized RBLX Terrain preset proxy into the scene, then use **Apply Active Asset**. Proxies hold the JSON preset ID; they are not the underlying Roblox environment Models.
 
 See [PRESETS.md](PRESETS.md) for storage locations, JSON structure, Asset Browser setup and sharing details.
 

@@ -47,6 +47,95 @@ try:
     preset_ops = importlib.import_module("rblx_terrain_studio.preset_ops")
     preset_settings = scene.rblx_terrain_presets
     assert len(preset_ops._presets_for_ui()) >= 20
+
+    # Exercise the preset panel with a strict operator-properties proxy. Blender
+    # operator properties do not expose layout-only state such as enabled.
+    _layout_probes = []
+
+    class _OperatorPropsProbe:
+        __slots__ = ("use_active_asset",)
+
+    class _UILayoutProbe:
+        def __init__(self):
+            self.enabled = True
+            self.scale_y = 1.0
+            self.operator_calls = []
+            self.property_calls = []
+            self.panel_calls = []
+            _layout_probes.append(self)
+
+        def box(self):
+            return _UILayoutProbe()
+
+        def column(self, **_kwargs):
+            return _UILayoutProbe()
+
+        def row(self, **_kwargs):
+            return _UILayoutProbe()
+
+        def panel(self, panel_id, **_kwargs):
+            self.panel_calls.append(panel_id)
+            return _UILayoutProbe(), _UILayoutProbe()
+
+        def label(self, **_kwargs):
+            return None
+
+        def prop(self, _data, identifier, **_kwargs):
+            self.property_calls.append(identifier)
+            return None
+
+        def operator(self, operator_id, **_kwargs):
+            self.operator_calls.append(operator_id)
+            return _OperatorPropsProbe()
+
+        def separator(self, **_kwargs):
+            return None
+
+    preset_settings.category = "BIOME_CONFIGURATION"
+    preset_settings.selected_preset = "builtin_biome_alpine"
+    preset_ops.draw_terrain_preset_panel(_UILayoutProbe(), bpy.context)
+    assert not preset_ops._preset_is_user_owned(
+        preset_ops._selected_preset(preset_settings)
+    )
+    builtin_delete_rows = [
+        layout for layout in _layout_probes
+        if "rblx_terrain.delete_terrain_preset" in layout.operator_calls
+    ]
+    assert builtin_delete_rows and all(not row.enabled for row in builtin_delete_rows)
+    _layout_probes.clear()
+    assert preset_ops._preset_is_user_owned({"id": "user_smoke"})
+    assert not preset_ops._preset_is_user_owned(None)
+
+    # Every sidebar section belongs to one workspace, and every long-section
+    # setting is assigned to a real nested group.
+    assert ui_module._validate_workspace_layout()
+
+    # Search results bypass the nested settings groups and show the matching
+    # control directly instead of hiding it behind a collapsed subpanel.
+    probe_start = len(_layout_probes)
+    world_dimensions = next(
+        section for section in ui_module._SECTIONS
+        if section["id"] == "world_dimensions"
+    )
+    ui_module._draw_section_contents(
+        _UILayoutProbe(), settings, world_dimensions,
+        properties=["width"], actions=[], show_notes=False,
+    )
+    search_layouts = _layout_probes[probe_start:]
+    assert any("width" in layout.property_calls for layout in search_layouts)
+    assert not any(layout.panel_calls for layout in search_layouts)
+    _layout_probes.clear()
+
+    for section in ui_module._SECTIONS:
+        group_labels = ui_module._SECTION_GROUP_LABELS.get(section["id"])
+        if not group_labels:
+            continue
+        valid_groups = {key for key, _label, _icon in group_labels}
+        for identifier in section.get("properties", ()):
+            group_key = ui_module._property_group_key(section["id"], identifier)
+            assert group_key in valid_groups, (
+                section["id"], identifier, group_key,
+            )
     result = bpy.ops.rblx_terrain.refresh_terrain_presets()
     assert "FINISHED" in result, result
     asset_library_path = preset_ops.preset_asset_library_path()
@@ -301,6 +390,16 @@ try:
     assert "FINISHED" in result, result
     saved_preset_id = preset_settings.selected_preset
     assert saved_preset_id.startswith("user_")
+    preset_ops.draw_terrain_preset_panel(_UILayoutProbe(), bpy.context)
+    assert preset_ops._preset_is_user_owned(
+        preset_ops._selected_preset(preset_settings)
+    )
+    user_delete_rows = [
+        layout for layout in _layout_probes
+        if "rblx_terrain.delete_terrain_preset" in layout.operator_calls
+    ]
+    assert user_delete_rows and all(row.enabled for row in user_delete_rows)
+    _layout_probes.clear()
     custom_path = preset_ops.find_user_preset_path(
         preset_ops.preset_storage_root(), saved_preset_id
     )

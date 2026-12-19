@@ -19,16 +19,14 @@ The built-in catalog currently provides 27 example presets across all eight cate
 
 ## Using the sidebar
 
-Open **N → RBLX Terrain → Terrain Presets & Asset Library**.
+Open **N → RBLX Terrain** and choose the **Library** workspace. The sidebar also provides **Create**, **Shape**, **Surface** and **Export** workspaces; search remains global across all five.
 
 1. Choose a category and select a built-in or user preset.
-2. Click **Apply Selected Preset** to apply its parameters or create its guide/boundary.
+2. Click **Apply Preset** to apply its parameters or create its guide/boundary. Built-in presets are protected; delete is enabled only for user presets.
 3. For a mountain guide or World Designer boundary, inspect the created curve and adjust its position/shape before updating terrain.
-4. Use **Save Current as JSON Preset** to capture the active guide/region or the settings represented by the selected category.
-5. Use **Export Selected Preset JSON** to create a portable file, or **Import Preset JSON** to add a shared preset to the local user library.
-6. **Refresh Asset Browser** regenerates the local Asset Browser library from the built-in and user JSON presets.
-
-A user preset can be deleted from the sidebar. Built-in presets are protected; editing a built-in preset means saving it under a new user name.
+4. Expand **Save Current Settings as Preset** to capture the active guide/region or the settings represented by the selected category.
+5. Expand **Library Management** to export the selected preset as JSON, import a shared JSON preset, or refresh the local Asset Browser library.
+6. The **Delete User Preset** action is enabled only when a user-owned preset is selected. Built-in presets cannot be deleted; save a built-in variant under a new user name instead.
 
 ## User library storage
 
