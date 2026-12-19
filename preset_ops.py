@@ -698,7 +698,7 @@ def draw_terrain_preset_panel(layout, context):
         details.label(text=preset["name"], icon="PRESET")
         details.label(
             text="User preset" if _preset_is_user_owned(preset) else "Built-in preset",
-            icon="FILE_BLEND" if _preset_is_user_owned(preset) else "LOCKED",
+            icon="FILE_BLEND" if _preset_is_user_owned(preset) else "DECORATE_LOCKED",
         )
         description = (preset.get("description") or "").strip()
         if description:

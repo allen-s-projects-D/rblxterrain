@@ -41,9 +41,7 @@ Open the **Library** workspace in the RBLX Terrain sidebar. Choose one of the ei
 - **Cave Configurations** apply cave count, radius, overhang and subsurface strata settings.
 - **Material Profiles** install a palette JSON in the user preset folder and switch the active terrain palette.
 
-Use **Save Current as JSON Preset** with a selected guide/region or the relevant settings category to store a user preset. **Export Selected Preset JSON** creates a shareable file; **Import Preset JSON** validates a file and assigns it a new local ID. The schema accepts only known parameter names, numeric bounds, enums, palette structures and supported environment keys. Presets never execute embedded code.
-
-**Refresh Asset Browser** rebuilds the local Asset Browser directory from the current built-in and user presets. In the Asset Browser, drag a categorized RBLX Terrain preset proxy into the scene, then use **Apply Active Asset Browser Item**. Proxies hold the JSON preset ID; they are not the underlying Roblox environment Models.
+Expand **Save Current Settings as Preset** to store a user preset from the selected guide/region or relevant settings category. Under **Library Management**, **Export JSON** creates a shareable file and **Import JSON** validates a file and assigns it a new local ID. The schema accepts only known parameter names, numeric bounds, enums, palette structures and supported environment keys. Presets never execute embedded code. **Refresh Asset Browser** rebuilds the local Asset Browser directory from built-in and user presets. In the Asset Browser, drag a categorized RBLX Terrain preset proxy into the scene, then use **Apply Active Asset**. Proxies hold the JSON preset ID; they are not the underlying Roblox environment Models.
 
 See [PRESETS.md](PRESETS.md) for storage locations, JSON structure, Asset Browser setup and sharing details.
 

@@ -1344,10 +1344,19 @@ def _draw_section_contents(layout, settings, section, properties=None, actions=N
 
     if section["id"] == "landmass_climate" and show_notes:
         # Generation is the primary action for the Create workspace.
-        row = layout.row(align=True)
-        row.scale_y = 1.25
-        row.operator("rblx_terrain.generate", text="Generate Terrain", icon="MESH_GRID")
-        row.operator("rblx_terrain.estimate_generation", text="Estimate Memory", icon="INFO")
+        generate_row = layout.row(align=True)
+        generate_row.scale_y = 1.3
+        generate_row.operator(
+            "rblx_terrain.generate",
+            text="Generate Terrain",
+            icon="MESH_GRID",
+        )
+        memory_row = layout.row(align=True)
+        memory_row.operator(
+            "rblx_terrain.estimate_generation",
+            text="Estimate Generation Memory",
+            icon="INFO",
+        )
         actions = [
             action for action in actions
             if action[0] not in {

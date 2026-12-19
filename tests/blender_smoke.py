@@ -50,6 +50,8 @@ try:
 
     # Exercise the preset panel with a strict operator-properties proxy. Blender
     # operator properties do not expose layout-only state such as enabled.
+    _layout_probes = []
+
     class _OperatorPropsProbe:
         __slots__ = ("use_active_asset",)
 
@@ -57,6 +59,8 @@ try:
         def __init__(self):
             self.enabled = True
             self.scale_y = 1.0
+            self.operator_calls = []
+            _layout_probes.append(self)
 
         def box(self):
             return _UILayoutProbe()
@@ -76,7 +80,8 @@ try:
         def prop(self, *_args, **_kwargs):
             return None
 
-        def operator(self, *_args, **_kwargs):
+        def operator(self, operator_id, **_kwargs):
+            self.operator_calls.append(operator_id)
             return _OperatorPropsProbe()
 
         def separator(self, **_kwargs):
@@ -88,6 +93,12 @@ try:
     assert not preset_ops._preset_is_user_owned(
         preset_ops._selected_preset(preset_settings)
     )
+    builtin_delete_rows = [
+        layout for layout in _layout_probes
+        if "rblx_terrain.delete_terrain_preset" in layout.operator_calls
+    ]
+    assert builtin_delete_rows and all(not row.enabled for row in builtin_delete_rows)
+    _layout_probes.clear()
     assert preset_ops._preset_is_user_owned({"id": "user_smoke"})
     assert not preset_ops._preset_is_user_owned(None)
 
@@ -362,6 +373,12 @@ try:
     assert preset_ops._preset_is_user_owned(
         preset_ops._selected_preset(preset_settings)
     )
+    user_delete_rows = [
+        layout for layout in _layout_probes
+        if "rblx_terrain.delete_terrain_preset" in layout.operator_calls
+    ]
+    assert user_delete_rows and all(row.enabled for row in user_delete_rows)
+    _layout_probes.clear()
     custom_path = preset_ops.find_user_preset_path(
         preset_ops.preset_storage_root(), saved_preset_id
     )
