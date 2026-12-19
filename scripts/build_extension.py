@@ -15,21 +15,46 @@ extension_name = "rblx_terrain_studio-%s.zip" % version
 legacy_name = "rblx_terrain_studio_legacy-%s.zip" % version
 EXCLUDE_PARTS = {".git", "__pycache__", ".pytest_cache", ".mypy_cache", "dist", "tests", "docs", "scripts", "roblox-studio-plugin"}
 
+
 def add_tree(archive, base, prefix=""):
     for path in sorted(base.rglob("*")):
         if not path.is_file() or any(part in EXCLUDE_PARTS for part in path.parts):
             continue
         relative = path.relative_to(base)
-        archive.write(path, str(Path(prefix) / relative).replace("\\", "/"))
+        archive.write(path, (Path(prefix) / relative).as_posix())
+
+
+def add_extension_sources(archive):
+    """Package every top-level add-on module, plus its shared data/packages."""
+    archive.write(ROOT / "blender_manifest.toml", "blender_manifest.toml")
+    for module in sorted(ROOT.glob("*.py")):
+        archive.write(module, module.name)
+    for name in ("rblxterrain", "data"):
+        add_tree(archive, ROOT / name, name)
+    archive.write(ROOT / "LICENSE", "LICENSE")
+
+
+def validate_extension_archive(path):
+    """Fail the build if any top-level module is missing from the installable ZIP."""
+    with zipfile.ZipFile(path, "r") as archive:
+        packaged = set(archive.namelist())
+    required = {
+        "blender_manifest.toml",
+        "LICENSE",
+        *(module.name for module in ROOT.glob("*.py")),
+        "rblxterrain/__init__.py",
+    }
+    missing = sorted(required - packaged)
+    if missing:
+        raise RuntimeError(
+            "Blender extension package is missing required files: "
+            + ", ".join(missing)
+        )
+
 
 with zipfile.ZipFile(DIST / extension_name, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-    for name in ("blender_manifest.toml", "__init__.py", "operators.py", "preview_ops.py", "analysis_ops.py", "preset_ops.py", "shaping_ops.py", "advanced_shaping_ops.py", "landform_ops.py", "layer_ops.py", "ui.py", "blender_compat.py", "rblxterrain", "data"):
-        path = ROOT / name
-        if path.is_dir():
-            add_tree(zf, path, name)
-        elif path.is_file():
-            zf.write(path, name)
-    zf.write(ROOT / "LICENSE", "LICENSE")
+    add_extension_sources(zf)
+validate_extension_archive(DIST / extension_name)
 
 with zipfile.ZipFile(DIST / legacy_name, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
     add_tree(zf, ROOT, "rblx_terrain_studio")

@@ -6,15 +6,34 @@ import importlib.util
 import json
 import math
 import os
+import re
+import runpy
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# Smoke-test the actual installable extension ZIP, not the source checkout.
+# This catches packaging omissions that source-tree imports cannot detect.
+runpy.run_path(str(ROOT / "scripts" / "build_extension.py"))
+manifest = (ROOT / "blender_manifest.toml").read_text(encoding="utf-8")
+version_match = re.search(r'^version\s*=\s*"([^"]+)"', manifest, re.M)
+assert version_match, "Blender extension manifest version is missing"
+extension_archive = ROOT / "dist" / f"rblx_terrain_studio-{version_match.group(1)}.zip"
+assert extension_archive.is_file(), extension_archive
+
+installed_addon = tempfile.TemporaryDirectory(prefix="rblx-terrain-studio-installed-")
+installed_root = Path(installed_addon.name)
+with zipfile.ZipFile(extension_archive, "r") as archive:
+    archive.extractall(installed_root)
+
 spec = importlib.util.spec_from_file_location(
-    "rblx_terrain_studio", ROOT / "__init__.py",
-    submodule_search_locations=[str(ROOT)]
+    "rblx_terrain_studio", installed_root / "__init__.py",
+    submodule_search_locations=[str(installed_root)]
 )
+assert spec and spec.loader, "Unable to load the packaged Blender extension"
 addon = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = addon
 spec.loader.exec_module(addon)
@@ -1255,3 +1274,4 @@ try:
     print("RBLX Terrain Studio Blender smoke test passed:", bpy.app.version_string)
 finally:
     addon.unregister()
+    installed_addon.cleanup()
