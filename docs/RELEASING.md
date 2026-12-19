@@ -32,7 +32,7 @@ The workflow refuses to publish if the tag is not `vMAJOR.MINOR.PATCH` or if its
 
 Use **Actions → Automated release → Run workflow**. Select `main` as the workflow branch, enter the existing `vX.Y.Z` release tag, and set **Source ref** to the branch or commit whose code should be packaged. Source ref defaults to `main`, which is appropriate when rebuilding the current release with a merged fix. Set it to the tag itself for an exact historical rebuild. The selected workflow branch supplies the packaging and smoke-test tooling; Source ref supplies the add-on and Studio source.
 
-Rebuilding an existing tag keeps the same Git tag, release entry and original publication date. It replaces same-named assets, removes attachments that are no longer part of the build, verifies uploaded SHA-256 digests and the final asset list, and adds a maintenance note to the release description. The release entry is not deleted and recreated.
+Rebuilding an existing tag keeps the same Git tag, release entry and original publication date. It replaces same-named assets, removes attachments that are no longer part of the build, and verifies uploaded SHA-256 digests and the final asset list. The `v1.3.0` rebuild also appends a one-time maintenance note describing the Blender startup fix. The release entry is not deleted and recreated.
 
 For example, to rebuild the published 1.3.0 release with fixes on `main`, select workflow branch `main`, set Tag to `v1.3.0`, and leave Source ref as `main`.
 
