@@ -244,7 +244,7 @@ class TerrainEngineTests(unittest.TestCase):
         self.assertTrue(all(math.isfinite(value) for row in grid for value in row))
 
     def test_river_carving_preserves_shape_and_finite_bathymetry(self):
-        grid=generate_heightfield(TerrainConfig(resolution=33))
+        grid=generate_heightfield(TerrainConfig(resolution=33, seed=42))
         before=sum(sum(row) for row in grid)
         apply_river_carving(grid,strength=0.05,threshold_ratio=0.001)
         after=sum(sum(row) for row in grid)
