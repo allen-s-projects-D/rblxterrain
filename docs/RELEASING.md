@@ -30,7 +30,7 @@ The workflow refuses to publish if the tag is not `vMAJOR.MINOR.PATCH` or if its
 
 ## Retry or publish an existing tag manually
 
-Use **Actions → Automated release → Run workflow**, enter an existing `vX.Y.Z` tag, and run it. Manual dispatch checks out that tag and follows the same test/build/publish sequence. Re-running an existing release replaces its attached assets rather than creating duplicate releases.
+Use **Actions → Automated release → Run workflow**. Select `main` as the workflow branch, enter an existing `vX.Y.Z` tag, and run it. The workflow uses packaging and smoke-test tooling from the selected workflow revision while checking out the supplied tag as the source tree. This lets you rebuild an older release without moving its tag. Re-running an existing release replaces its attached assets rather than creating duplicate releases.
 
 ## Validation boundary
 
