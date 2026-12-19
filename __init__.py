@@ -3,7 +3,7 @@
 bl_info = {
     "name": "RBLX Terrain Studio",
     "author": "RBLX Terrain Studio contributors",
-    "version": (1, 2, 0),
+    "version": (1, 3, 0),
     "blender": (4, 5, 0),
     "location": "View3D > Sidebar > RBLX Terrain",
     "description": "Procedural terrain, optimized mesh chunks, editable biomes and volumetric export",

@@ -2,7 +2,7 @@
 
 A procedural Blender terrain authoring and interchange extension for configurable world-building workflows.
 
-RBLX Terrain Studio 1.2 builds on the task-oriented sidebar introduced in 1.0 with safer general-purpose starting settings, randomized scene seeds and a more consistent Quick Access workflow. Its five workspaces are **Create** for world setup and procedural generation, **Shape** for regions and terrain editing, **Surface** for materials and environmental placement, **Export** for analysis, previews and Roblox packages, and **Library** for reusable presets. The Export workspace contains Interactive Analysis & Visualization, while pinned Quick Access keeps Generate / Regenerate Terrain, memory estimation and frequently used world setup values visible above workspace navigation. Global search remains available across all workspaces.
+RBLX Terrain Studio 1.3 builds on the task-oriented sidebar with safer general-purpose starting settings, randomized scene seeds, debounced automatic terrain regeneration and selectable measurement units. Its five workspaces are **Create** for world setup and procedural generation, **Shape** for regions and terrain editing, **Surface** for materials and environmental placement, **Export** for analysis, previews and Roblox packages, and **Library** for reusable presets. The Export workspace contains Interactive Analysis & Visualization, while pinned Quick Access keeps Generate / Regenerate Terrain, memory estimation and frequently used world setup values visible above workspace navigation. Global search remains available across all workspaces.
 
 
 Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and newer**, with no upper version cap. The 3.6 line is intentionally unsupported because its LTS support ended in June 2025.
@@ -132,7 +132,7 @@ python scripts/build_extension.py
 
 For Blender 4.5 LTS and newer, choose **Edit → Preferences → Get Extensions → Install from Disk** and select:
 
-`dist/rblx_terrain_studio-1.2.0.zip`
+`dist/rblx_terrain_studio-1.3.0.zip`
 
 The script also produces a manual add-on ZIP for environments that use the legacy add-on installer. It does **not** restore Blender 3.6 compatibility.
 

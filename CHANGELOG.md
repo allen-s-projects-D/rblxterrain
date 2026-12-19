@@ -2,10 +2,20 @@
 
 All notable user-facing changes to RBLX Terrain Studio are recorded here.
 
-## Unreleased
+## 1.3.0 — Live regeneration and measurement units
 
-- Add debounced Auto Regenerate Terrain for scene terrain settings, procedural layer edits and World Designer region changes, while retaining the normal memory/vertex guards.
-- Add per-scene measurement styles for Roblox studs, metric units and imperial units without changing internal or exported stud coordinates.
+### Terrain authoring
+- Add opt-in, debounced Auto Regenerate Terrain for terrain-setting changes, procedural layer edits and World Designer region property/boundary changes.
+- Retain the standard generation workflow's memory preflight, vertex safety limit and Escape cancellation when rebuilding automatically.
+- Add a configurable quiet period so repeated edits settle into one terrain rebuild.
+
+### Measurement units
+- Add selectable display/input styles for Roblox studs, metric units and imperial units.
+- Keep underlying terrain coordinates, authoring values and Roblox export dimensions in studs; display-unit changes do not rewrite geometry.
+
+### Validation
+- Add regression coverage for unit conversion, add-on registration, style switching, generation signatures and auto-regeneration callback wiring.
+- Verify Blender 4.5.17, 5.2.5 and 5.3.0, and compile/build the Roblox Studio companion.
 
 ## 1.2.0 — General defaults and workflow refinement
 
