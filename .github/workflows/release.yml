@@ -51,6 +51,20 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
+      # Manual rebuilds run the current workflow from main but check out the
+      # historical tag as the source. Copy only the current packaging/smoke
+      # tooling into that source tree so old releases can be rebuilt safely.
+      - name: Check out release tooling revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+
+      - name: Apply current packaging and smoke-test tooling
+        run: |
+          cp .release-tools/scripts/build_extension.py scripts/build_extension.py
+          cp .release-tools/tests/blender_smoke.py tests/blender_smoke.py
+
       - name: Install headless Blender runtime libraries
         run: |
           sudo apt-get update
@@ -104,6 +118,15 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Check out release tooling revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+
+      - name: Apply current extension packager
+        run: cp .release-tools/scripts/build_extension.py scripts/build_extension.py
 
       - name: Verify release tag matches Blender extension version
         id: version
