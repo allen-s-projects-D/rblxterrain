@@ -695,18 +695,17 @@ class RBLX_OT_clear_analysis_visuals(bpy.types.Operator):
 
 
 
-class RBLX_PT_terrain_analysis(bpy.types.Panel):
-    bl_label = "Interactive Analysis & Visualization"
-    bl_idname = "RBLX_PT_terrain_analysis"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "RBLX Terrain"
-    bl_parent_id = "RBLX_PT_terrain"
+def draw_terrain_analysis_controls(layout, context):
+    """Draw analysis tools as nested controls inside the main terrain workspace."""
+    settings = context.scene.rblx_terrain_analysis
 
-    def draw(self, context):
-        layout = self.layout
-        settings = context.scene.rblx_terrain_analysis
-        column = layout.column(align=True)
+    header, body = layout.panel(
+        "rblx_terrain_analysis_overlay",
+        default_closed=False,
+    )
+    header.label(text="Terrain Overlay", icon="SHADING_TEXTURE")
+    if body is not None:
+        column = body.column(align=True)
         column.prop(settings, "visualization")
         column.operator(
             "rblx_terrain.create_analysis_overlay",
@@ -723,10 +722,15 @@ class RBLX_PT_terrain_analysis(bpy.types.Panel):
             "WATER_DEPTH": "Blue = shallow/dry; red = deeper water",
         }.get(settings.visualization)
         if legend:
-            layout.label(text=legend, icon="INFO")
-        layout.separator(factor=0.7)
-        layout.label(text="Contours & Cross-sections", icon="IPO_BEZIER")
-        column = layout.column(align=True)
+            body.label(text=legend, icon="INFO")
+
+    header, body = layout.panel(
+        "rblx_terrain_analysis_contours",
+        default_closed=True,
+    )
+    header.label(text="Contours & Cross-sections", icon="IPO_BEZIER")
+    if body is not None:
+        column = body.column(align=True)
         column.prop(settings, "contour_interval")
         column.operator(
             "rblx_terrain.create_contour_overlay",
@@ -740,26 +744,33 @@ class RBLX_PT_terrain_analysis(bpy.types.Panel):
             text="Cross-section from Selected Curve",
             icon="EMPTY_AXIS",
         )
-        layout.separator(factor=0.7)
-        stats = layout.box()
-        stats.label(text="Terrain Statistics", icon="INFO")
-        stats.operator(
+
+    header, body = layout.panel(
+        "rblx_terrain_analysis_statistics",
+        default_closed=True,
+    )
+    header.label(text="Terrain Statistics", icon="INFO")
+    if body is not None:
+        body.operator(
             "rblx_terrain.update_analysis_statistics",
             text="Refresh Statistics",
             icon="FILE_REFRESH",
         )
         if settings.statistics_source:
-            stats.label(text="Source: " + settings.statistics_source)
+            body.label(text="Source: " + settings.statistics_source)
         if settings.statistics_text:
             for line in settings.statistics_text.splitlines():
-                stats.label(text=line)
+                body.label(text=line)
         else:
-            stats.label(text="No statistics calculated yet", icon="INFO")
-        layout.operator(
-            "rblx_terrain.clear_analysis_visuals",
-            text="Clear Analysis Visuals",
-            icon="TRASH",
-        )
+            body.label(text="No statistics calculated yet", icon="INFO")
+
+    clear_row = layout.row(align=True)
+    clear_row.operator(
+        "rblx_terrain.clear_analysis_visuals",
+        text="Clear Analysis Visuals",
+        icon="TRASH",
+    )
+
 
 CLASSES = (
     RBLX_PG_AnalysisSettings,
@@ -768,5 +779,4 @@ CLASSES = (
     RBLX_OT_create_terrain_cross_section,
     RBLX_OT_update_analysis_statistics,
     RBLX_OT_clear_analysis_visuals,
-    RBLX_PT_terrain_analysis,
 )

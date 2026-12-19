@@ -80,7 +80,7 @@ Seasonal cryosphere generation accumulates precipitation as snow according to te
 
 ### Interactive terrain analysis
 
-The **Interactive Analysis & Visualization** panel displays diagnostic copies of generated terrain without modifying the authoring mesh:
+Open **Export → Interactive Analysis & Visualization** to display diagnostic copies of generated terrain without modifying the authoring mesh. Analysis controls are grouped into the same nested panel style as the rest of the workspace:
 
 - Elevation and slope heatmaps, with slope expressed as an angle from 0–90 degrees.
 - Log-scaled MFD flow accumulation and color-coded watershed basins with boundary lines. Run **Analyze Watersheds** first to populate those fields.

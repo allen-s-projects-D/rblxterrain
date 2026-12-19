@@ -43,6 +43,7 @@ try:
     scene = bpy.context.scene
     settings = scene.rblx_terrain
     ui_module = importlib.import_module("rblx_terrain_studio.ui")
+    analysis_ops = importlib.import_module("rblx_terrain_studio.analysis_ops")
     # Versioned JSON presets are applied through the existing authoring systems.
     preset_ops = importlib.import_module("rblx_terrain_studio.preset_ops")
     preset_settings = scene.rblx_terrain_presets
@@ -109,6 +110,39 @@ try:
     # Every sidebar section belongs to one workspace, and every long-section
     # setting is assigned to a real nested group.
     assert ui_module._validate_workspace_layout()
+    assert not any(
+        getattr(cls, "bl_idname", "") == "RBLX_PT_terrain_analysis"
+        for cls in analysis_ops.CLASSES
+    ), "Interactive analysis must not register as a separate sidebar panel"
+
+    # The common generation actions and high-frequency world settings stay
+    # visible in the pinned Quick Access block.
+    quick_start = len(_layout_probes)
+    ui_module._draw_quick_access(_UILayoutProbe(), bpy.context)
+    quick_layouts = _layout_probes[quick_start:]
+    quick_properties = {
+        identifier for probe in quick_layouts for identifier in probe.property_calls
+    }
+    quick_operators = {
+        operator for probe in quick_layouts for operator in probe.operator_calls
+    }
+    assert set(ui_module._QUICK_SETUP_PROPERTIES).issubset(quick_properties)
+    assert {
+        "rblx_terrain.generate", "rblx_terrain.estimate_generation",
+    }.issubset(quick_operators)
+
+    # Analysis tools render as native nested panels inside the Export workspace.
+    analysis_start = len(_layout_probes)
+    analysis_ops.draw_terrain_analysis_controls(_UILayoutProbe(), bpy.context)
+    analysis_layouts = _layout_probes[analysis_start:]
+    analysis_panels = {
+        panel_id for probe in analysis_layouts for panel_id in probe.panel_calls
+    }
+    assert {
+        "rblx_terrain_analysis_overlay",
+        "rblx_terrain_analysis_contours",
+        "rblx_terrain_analysis_statistics",
+    }.issubset(analysis_panels)
 
     # Search results bypass the nested settings groups and show the matching
     # control directly instead of hiding it behind a collapsed subpanel.

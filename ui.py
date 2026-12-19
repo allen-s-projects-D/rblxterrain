@@ -9,7 +9,11 @@ from .world_designer import CLASSES as WORLD_DESIGNER_CLASSES, RBLX_PG_WorldRegi
 from .hydrology_ops import CLASSES as HYDROLOGY_CLASSES
 from .layer_ops import CLASSES as LAYER_CLASSES, ensure_default_layer_stack
 from .landform_ops import CLASSES as LANDFORM_CLASSES, RBLX_PG_LandformGuide
-from .analysis_ops import CLASSES as ANALYSIS_CLASSES, RBLX_PG_AnalysisSettings
+from .analysis_ops import (
+    CLASSES as ANALYSIS_CLASSES,
+    RBLX_PG_AnalysisSettings,
+    draw_terrain_analysis_controls,
+)
 from .preset_ops import CLASSES as PRESET_CLASSES, RBLX_PG_TerrainPresetSettings, draw_terrain_preset_panel
 
 
@@ -382,9 +386,9 @@ _SECTIONS = (
     },
     {
         "id": "preview_analysis",
-        "title": "Preview & Analysis",
+        "title": "Interactive Analysis & Visualization",
         "icon": "VIEW_CAMERA",
-        "keywords": ("preview", "analysis", "voxel", "slope", "steep", "scale", "character", "elevation", "flow accumulation", "watershed", "biome overlay", "material overlay", "contours", "cross-section", "water depth", "statistics", "export size"),
+        "keywords": ("preview", "analysis", "interactive analysis", "visualization", "analysis overlay", "voxel", "slope", "steep", "scale", "character", "elevation heatmap", "flow accumulation", "watershed", "biome overlay", "material overlay", "contours", "cross-section", "water depth", "statistics", "terrain statistics", "export size"),
         "actions": (
             ("rblx_terrain.create_lightweight_preview", "Create Adaptive World Preview", "MESH_DATA",
              ("preview", "large world", "decimate", "low resolution", "fast preview")),
@@ -394,6 +398,16 @@ _SECTIONS = (
              ("slope", "steep", "analysis", "overlay")),
             ("rblx_terrain.create_scale_dummy", "Create Character Scale Dummy", "ARMATURE_DATA",
              ("scale", "character", "humanoid", "dummy")),
+            ("rblx_terrain.create_analysis_overlay", "Create / Refresh Analysis Overlay", "SHADING_TEXTURE",
+             ("heatmap", "elevation overlay", "slope overlay", "flow overlay", "watershed", "biome overlay", "material overlay", "water depth")),
+            ("rblx_terrain.create_contour_overlay", "Generate Contour Lines", "MOD_WIREFRAME",
+             ("contours", "contour interval", "elevation lines")),
+            ("rblx_terrain.create_terrain_cross_section", "Cross-section from Selected Curve", "EMPTY_AXIS",
+             ("cross-section", "profile", "elevation profile", "stratigraphy")),
+            ("rblx_terrain.update_analysis_statistics", "Refresh Terrain Statistics", "FILE_REFRESH",
+             ("statistics", "mesh resolution", "sample count", "export estimate")),
+            ("rblx_terrain.clear_analysis_visuals", "Clear Analysis Visuals", "TRASH",
+             ("clear overlays", "remove analysis", "remove contours", "clear cross-section")),
         ),
     },
     {
@@ -505,6 +519,23 @@ _WORKSPACES = (
     ),
 )
 _WORKSPACE_BY_ID = {item[0]: item for item in _WORKSPACES}
+
+# High-frequency setup controls stay visible above the workspace-specific panels.
+# Their full settings remain searchable but are not duplicated in World Dimensions.
+_QUICK_SETUP_PROPERTIES = (
+    "width", "depth", "world_span", "height", "sea_level_y",
+    "resolution_mode", "resolution", "seed",
+)
+_QUICK_ACCESS_ACTION_IDS = frozenset({
+    "rblx_terrain.generate", "rblx_terrain.estimate_generation",
+})
+_ANALYSIS_PANEL_ACTION_IDS = frozenset({
+    "rblx_terrain.create_analysis_overlay",
+    "rblx_terrain.create_contour_overlay",
+    "rblx_terrain.create_terrain_cross_section",
+    "rblx_terrain.update_analysis_statistics",
+    "rblx_terrain.clear_analysis_visuals",
+})
 
 # Long settings sections are split into nested, task-specific panels. Search
 # results bypass these groups and show every match immediately.
@@ -1061,9 +1092,15 @@ def _draw_world_designer(layout, context, query=None, actions=None):
 
 def _draw_world_preview_controls(layout, context):
     settings = context.scene.rblx_terrain_analysis
-    box = layout.box()
-    box.label(text="World Preview Display", icon="VIEW_CAMERA")
-    column = box.column(align=True)
+    header, body = layout.panel(
+        "rblx_terrain_world_preview_controls",
+        default_closed=True,
+    )
+    header.label(text="Adaptive World Preview", icon="VIEW_CAMERA")
+    if body is None:
+        return
+
+    column = body.column(align=True)
     column.use_property_split = True
     column.prop(settings, "world_preview_visualization")
     column.prop(settings, "world_preview_lod")
@@ -1075,12 +1112,49 @@ def _draw_world_preview_controls(layout, context):
         column.prop(settings, "contour_interval")
     if settings.world_preview_visualization == "GEOLOGY":
         column.prop(settings, "world_preview_geology_features")
-    row = box.row(align=True)
+    row = body.row(align=True)
     row.operator("rblx_terrain.clear_lightweight_preview", text="Clear World Preview", icon="TRASH")
     if settings.world_preview_visualization == "HYDROLOGY":
-        box.label(text="Existing rivers, lakes and waterfalls remain visible.", icon="INFO")
+        body.label(text="Existing rivers, lakes and waterfalls remain visible.", icon="INFO")
     elif settings.world_preview_visualization == "GEOLOGY":
-        box.label(text="Cave paths and overhangs are low-resolution descriptors, not a voxel cutaway.", icon="INFO")
+        body.label(text="Cave paths and overhangs are low-resolution descriptors, not a voxel cutaway.", icon="INFO")
+
+
+def _draw_quick_access(layout, context):
+    """Keep common generation actions and world setup visible in every workspace."""
+    settings = context.scene.rblx_terrain
+    box = layout.box()
+    box.label(text="Quick Access", icon="TOOL_SETTINGS")
+
+    generate_row = box.row(align=True)
+    generate_row.scale_y = 1.3
+    generate_row.operator(
+        "rblx_terrain.generate",
+        text="Generate / Regenerate Terrain",
+        icon="MESH_GRID",
+    )
+    box.operator(
+        "rblx_terrain.estimate_generation",
+        text="Estimate Generation Memory",
+        icon="INFO",
+    )
+
+    box.separator(factor=0.6)
+    box.label(text="World Setup", icon="WORLD")
+    dimensions = box.row(align=True)
+    dimensions.prop(settings, "width", text="Width")
+    dimensions.prop(settings, "depth", text="Depth")
+    envelope = box.row(align=True)
+    envelope.prop(settings, "world_span", text="Envelope")
+    vertical = box.row(align=True)
+    vertical.prop(settings, "height", text="Vertical Range")
+    vertical.prop(settings, "sea_level_y", text="Sea Level")
+    quality = box.row(align=True)
+    quality.prop(settings, "resolution_mode", text="Resolution")
+    if settings.resolution_mode == "MANUAL":
+        quality.prop(settings, "resolution", text="Grid")
+    seed = box.row(align=True)
+    seed.prop(settings, "seed", text="Seed")
 
 
 def _draw_export_tile_selector(layout, context, query=None):
@@ -1341,28 +1415,10 @@ def _draw_grouped_properties(layout, settings, section, properties):
 def _draw_section_contents(layout, settings, section, properties=None, actions=None, show_notes=True):
     properties = list(section.get("properties", ())) if properties is None else properties
     actions = list(section.get("actions", ())) if actions is None else actions
-
-    if section["id"] == "landmass_climate" and show_notes:
-        # Generation is the primary action for the Create workspace.
-        generate_row = layout.row(align=True)
-        generate_row.scale_y = 1.3
-        generate_row.operator(
-            "rblx_terrain.generate",
-            text="Generate Terrain",
-            icon="MESH_GRID",
-        )
-        memory_row = layout.row(align=True)
-        memory_row.operator(
-            "rblx_terrain.estimate_generation",
-            text="Estimate Generation Memory",
-            icon="INFO",
-        )
-        actions = [
-            action for action in actions
-            if action[0] not in {
-                "rblx_terrain.generate", "rblx_terrain.estimate_generation",
-            }
-        ]
+    if show_notes and section["id"] == "output_export":
+        actions = [action for action in actions if action[0] not in _QUICK_ACCESS_ACTION_IDS]
+    elif show_notes and section["id"] == "preview_analysis":
+        actions = [action for action in actions if action[0] not in _ANALYSIS_PANEL_ACTION_IDS]
 
     if properties:
         if show_notes:
@@ -1441,6 +1497,11 @@ class RBLX_PT_terrain(bpy.types.Panel):
                 icon="X",
             )
 
+        # Common generation and world-setup controls remain pinned even while
+        # the global search is active.
+        _draw_quick_access(layout, context)
+        layout.separator(factor=0.7)
+
         if query:
             layout.label(text="Search includes every workspace", icon="INFO")
             matches = []
@@ -1449,6 +1510,16 @@ class RBLX_PT_terrain(bpy.types.Panel):
                 properties, actions, section_match = _matching_section_entries(
                     settings, section, query
                 )
+                if section["id"] == "world_dimensions":
+                    properties = [
+                        identifier for identifier in properties
+                        if identifier not in _QUICK_SETUP_PROPERTIES
+                    ]
+                elif section["id"] == "output_export":
+                    actions = [
+                        action for action in actions
+                        if action[0] not in _QUICK_ACCESS_ACTION_IDS
+                    ]
                 region_properties = []
                 if section["id"] == "world_designer":
                     active = context.view_layer.objects.active
@@ -1497,7 +1568,19 @@ class RBLX_PT_terrain(bpy.types.Panel):
                             )
                             _draw_export_tile_selector(body, context, query=query)
                         elif section["id"] == "preview_analysis":
-                            _draw_section_contents(body, settings, section, properties=properties, actions=actions, show_notes=False)
+                            draw_terrain_analysis_controls(body, context)
+                            # The nested analysis panels own these controls; keep
+                            # their matching search actions from rendering twice.
+                            visible_actions = [
+                                action for action in actions
+                                if action[0] not in _ANALYSIS_PANEL_ACTION_IDS
+                            ]
+                            _draw_section_contents(
+                                body, settings, section,
+                                properties=properties,
+                                actions=visible_actions,
+                                show_notes=False,
+                            )
                             _draw_world_preview_controls(body, context)
                         else:
                             _draw_section_contents(
@@ -1540,8 +1623,15 @@ class RBLX_PT_terrain(bpy.types.Panel):
                     _draw_section_contents(body, settings, section)
                     _draw_export_tile_selector(body, context)
                 elif section["id"] == "preview_analysis":
-                    _draw_section_contents(body, settings, section)
+                    draw_terrain_analysis_controls(body, context)
                     _draw_world_preview_controls(body, context)
+                    _draw_section_contents(body, settings, section)
+                elif section["id"] == "world_dimensions":
+                    visible_properties = [
+                        identifier for identifier in section.get("properties", ())
+                        if identifier not in _QUICK_SETUP_PROPERTIES
+                    ]
+                    _draw_section_contents(body, settings, section, properties=visible_properties)
                 else:
                     _draw_section_contents(body, settings, section)
 
@@ -1601,7 +1691,20 @@ def _validate_workspace_layout():
         for _identifier, _label, _icon, _description, sections in _WORKSPACES
         for section_id in sections
     ]
+    sections_by_id = {section["id"]: section for section in _SECTIONS}
+    dimensions = set(sections_by_id["world_dimensions"].get("properties", ()))
+    output_actions = {
+        action[0] for action in sections_by_id["output_export"].get("actions", ())
+    }
+    analysis_actions = {
+        action[0] for action in sections_by_id["preview_analysis"].get("actions", ())
+    }
+    export_workspace = _WORKSPACE_BY_ID["EXPORT"][4]
     return (
         len(workspace_ids) == len(set(workspace_ids))
         and set(workspace_ids) == set(section_ids)
+        and set(_QUICK_SETUP_PROPERTIES).issubset(dimensions)
+        and _QUICK_ACCESS_ACTION_IDS.issubset(output_actions)
+        and _ANALYSIS_PANEL_ACTION_IDS.issubset(analysis_actions)
+        and "preview_analysis" in export_workspace
     )

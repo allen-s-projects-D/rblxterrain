@@ -1,3 +1,8 @@
+## Unreleased
+
+- Unified Interactive Analysis & Visualization with the Export workspace instead of registering it as a separate sidebar panel; standardized its nested control groups.
+- Added pinned Quick Access controls for Generate / Regenerate Terrain, generation-memory estimation, and frequently used world setup values.
+
 # Changelog
 
 All notable user-facing changes to RBLX Terrain Studio are recorded here.
