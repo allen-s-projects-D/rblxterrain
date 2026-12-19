@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # This catches packaging omissions that source-tree imports cannot detect.
 runpy.run_path(str(ROOT / "scripts" / "build_extension.py"))
 manifest = (ROOT / "blender_manifest.toml").read_text(encoding="utf-8")
-version_match = re.search(r'^version\\s*=\\s*"([^"]+)"', manifest, re.M)
+version_match = re.search(r'^version\s*=\s*"([^"]+)"', manifest, re.M)
 assert version_match, "Blender extension manifest version is missing"
 extension_archive = ROOT / "dist" / f"rblx_terrain_studio-{version_match.group(1)}.zip"
 assert extension_archive.is_file(), extension_archive
