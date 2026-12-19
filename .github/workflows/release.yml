@@ -261,12 +261,18 @@ jobs:
             echo "Updating existing GitHub Release $RELEASE_TAG"
             gh release upload "$RELEASE_TAG" release-assets/* --clobber
 
-            # Preserve generated release notes and add the fixed-source note
-            # exactly once when rebuilding an existing release.
-            RELEASE_NOTES="$(gh release view "$RELEASE_TAG" --json body --jq '.body // ""')"
-            FIX_NOTE="Fixed Blender startup registration when scene data is temporarily restricted."
-            if ! grep -Fq "$FIX_NOTE" <<< "$RELEASE_NOTES"; then
-              RELEASE_NOTES+=            echo "Creating GitHub Release $RELEASE_TAG"
+            # This rebuild is specifically publishing the startup fix into v1.3.0.
+            if [[ "$RELEASE_TAG" == "v1.3.0" ]]; then
+              RELEASE_NOTES="$(gh release view "$RELEASE_TAG" --json body --jq '.body // ""')"
+              FIX_NOTE="Fixed Blender startup registration when scene data is temporarily restricted."
+              if ! grep -Fq "$FIX_NOTE" <<< "$RELEASE_NOTES"; then
+                RELEASE_NOTES+=$'\n\n## Maintenance update\n- '
+                RELEASE_NOTES+="$FIX_NOTE"
+                gh release edit "$RELEASE_TAG" --notes "$RELEASE_NOTES"
+              fi
+            fi
+          else
+            echo "Creating GitHub Release $RELEASE_TAG"
             gh release create "$RELEASE_TAG" release-assets/* \
               --title "RBLX Terrain Studio $RELEASE_TAG" \
               --generate-notes \
