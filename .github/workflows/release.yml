@@ -10,6 +10,11 @@ on:
         description: Existing vX.Y.Z tag to build and publish
         required: true
         type: string
+      source_ref:
+        description: Branch or commit to build for this release (defaults to main)
+        required: false
+        default: main
+        type: string
 
 permissions:
   contents: read
@@ -49,16 +54,16 @@ jobs:
       - name: Check out release ref
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && (inputs.source_ref || inputs.tag) || github.ref }}
 
-      # Manual rebuilds run the current workflow from main but check out the
-      # historical tag as the source. Copy only the current packaging/smoke
-      # tooling into that source tree so old releases can be rebuilt safely.
+      # Manual rebuilds run the workflow from the selected workflow branch,
+      # then check out source_ref (main by default) for the release source.
+      # Set source_ref to the original tag for an exact historical rebuild.
       - name: Check out release tooling revision
         uses: actions/checkout@v4
         with:
-          # workflow_dispatch uses the selected workflow branch (normally
-          # main); tag pushes keep using the tagged workflow revision.
+          # Keep packaging and smoke-test tools aligned with the workflow
+          # revision; source_ref controls the release source checked out above.
           ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || github.ref }}
           path: .release-tools
 
@@ -119,13 +124,13 @@ jobs:
       - name: Check out release ref
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && (inputs.source_ref || inputs.tag) || github.ref }}
 
       - name: Check out release tooling revision
         uses: actions/checkout@v4
         with:
-          # workflow_dispatch uses the selected workflow branch (normally
-          # main); tag pushes keep using the tagged workflow revision.
+          # Keep packaging and smoke-test tools aligned with the workflow
+          # revision; source_ref controls the release source checked out above.
           ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || github.ref }}
           path: .release-tools
 
@@ -255,6 +260,17 @@ jobs:
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             echo "Updating existing GitHub Release $RELEASE_TAG"
             gh release upload "$RELEASE_TAG" release-assets/* --clobber
+
+            # This rebuild is specifically publishing the startup fix into v1.3.0.
+            if [[ "$RELEASE_TAG" == "v1.3.0" ]]; then
+              RELEASE_NOTES="$(gh release view "$RELEASE_TAG" --json body --jq '.body // ""')"
+              FIX_NOTE="Fixed Blender startup registration when scene data is temporarily restricted."
+              if ! grep -Fq "$FIX_NOTE" <<< "$RELEASE_NOTES"; then
+                RELEASE_NOTES+=$'\n\n## Maintenance update\n- '
+                RELEASE_NOTES+="$FIX_NOTE"
+                gh release edit "$RELEASE_TAG" --notes "$RELEASE_NOTES"
+              fi
+            fi
           else
             echo "Creating GitHub Release $RELEASE_TAG"
             gh release create "$RELEASE_TAG" release-assets/* \

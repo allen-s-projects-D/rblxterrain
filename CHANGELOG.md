@@ -17,6 +17,9 @@ All notable user-facing changes to RBLX Terrain Studio are recorded here.
 - Add regression coverage for unit conversion, add-on registration, style switching, generation signatures and auto-regeneration callback wiring.
 - Verify Blender 4.5.17, 5.2.5 and 5.3.0, and compile/build the Roblox Studio companion.
 
+### Fixes
+- Defer saved measurement-style synchronization until Blender scene data is available, preventing restricted-data access during startup and file loading.
+
 ## 1.2.0 — General defaults and workflow refinement
 
 ### Project setup
