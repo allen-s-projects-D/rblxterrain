@@ -5,6 +5,7 @@ import json
 import math
 import os
 import secrets
+import time
 from array import array
 from dataclasses import replace
 
@@ -65,6 +66,7 @@ from .rblxterrain.reference import (
 )
 from .rblxterrain.regions import apply_region_layers, combine_biome_overrides
 from .world_designer import collect_world_region_specs, collect_world_export_specs, stamp_region_bounds
+from .rblxterrain.units import MEASUREMENT_STYLE_ITEMS, unit_settings_for_style
 
 _PAINT_ITEM_CACHE = []
 
@@ -124,12 +126,275 @@ def _terrain_generation_field_signature(settings, scene):
         "blend_strength": float(settings.surface_blend_strength),
         "water_proximity_studs": float(settings.surface_water_proximity_studs),
         "topsoil_depth_studs": float(settings.topsoil_depth_studs),
+        "subsoil_depth_studs": float(settings.subsoil_depth_studs),
+        "palette_file": str(settings.palette_file),
+        "smooth_shading": bool(settings.smooth_shading),
     }, sort_keys=True, separators=(",", ":"), allow_nan=False)
     surface_signature = hashlib.sha256(surface_state.encode("utf-8")).hexdigest()
     return hashlib.sha256(
         (base_signature + ":" + layer_stack_sha256 + ":" + region_state_sha256 + ":" + surface_signature).encode("ascii")
     ).hexdigest()
 
+
+_AUTOREGEN_PENDING = {}
+_AUTOREGEN_GENERATING = set()
+_AUTOREGEN_TIMER_REGISTERED = False
+
+
+def _apply_measurement_style(scene, style):
+    """Change Blender's distance display scale without modifying scene geometry."""
+    if scene is None:
+        return
+    preferences = unit_settings_for_style(style)
+    unit_settings = scene.unit_settings
+    unit_settings.system = preferences["system"]
+    unit_settings.length_unit = preferences["length_unit"]
+    unit_settings.scale_length = preferences["scale_length"]
+
+
+def _update_measurement_style(self, context):
+    owner = getattr(self, "id_data", None)
+    scene = owner if isinstance(owner, bpy.types.Scene) else getattr(context, "scene", None)
+    if scene is not None:
+        _apply_measurement_style(scene, self.measurement_style)
+
+
+def _schedule_scene_auto_regeneration(scene):
+    """Debounce a terrain rebuild for a scene with an existing generated mesh."""
+    global _AUTOREGEN_TIMER_REGISTERED
+    if scene is None:
+        return
+    try:
+        settings = scene.rblx_terrain
+        pointer = scene.as_pointer()
+        if not settings.auto_regenerate:
+            _AUTOREGEN_PENDING.pop(pointer, None)
+            return
+        delay = max(0.2, min(5.0, float(settings.auto_regenerate_delay)))
+        _AUTOREGEN_PENDING[pointer] = (time.monotonic() + delay, scene.name)
+        if not _AUTOREGEN_TIMER_REGISTERED:
+            bpy.app.timers.register(
+                _auto_regeneration_timer,
+                first_interval=0.15,
+                persistent=True,
+            )
+            _AUTOREGEN_TIMER_REGISTERED = True
+    except (AttributeError, ReferenceError, RuntimeError, TypeError) as exc:
+        print("RBLX Terrain auto-regeneration could not be scheduled:", exc)
+
+
+def schedule_auto_regeneration_for_scene(scene):
+    """Public hook used by collection operators that add, remove or reorder layers."""
+    _schedule_scene_auto_regeneration(scene)
+
+
+def _schedule_auto_regeneration_from_owner(owner, context):
+    data_owner = getattr(owner, "id_data", None)
+    if isinstance(data_owner, bpy.types.Scene):
+        _schedule_scene_auto_regeneration(data_owner)
+        return
+    if isinstance(data_owner, bpy.types.Object):
+        for scene in data_owner.users_scene:
+            _schedule_scene_auto_regeneration(scene)
+        return
+    scene = getattr(context, "scene", None) if context is not None else None
+    if scene is not None:
+        _schedule_scene_auto_regeneration(scene)
+
+
+def _update_auto_regenerate(self, context):
+    scene = getattr(self, "id_data", None)
+    if not isinstance(scene, bpy.types.Scene):
+        scene = getattr(context, "scene", None)
+    if scene is None:
+        return
+    if self.auto_regenerate:
+        _schedule_scene_auto_regeneration(scene)
+    else:
+        _AUTOREGEN_PENDING.pop(scene.as_pointer(), None)
+
+
+def _update_auto_regenerate_delay(self, context):
+    if not self.auto_regenerate:
+        return
+    scene = getattr(self, "id_data", None)
+    if not isinstance(scene, bpy.types.Scene):
+        scene = getattr(context, "scene", None)
+    _schedule_scene_auto_regeneration(scene)
+
+
+def _auto_regeneration_timer():
+    """Run at most one debounced rebuild per scene and never bypass generation guards."""
+    global _AUTOREGEN_TIMER_REGISTERED
+    if not _AUTOREGEN_PENDING:
+        _AUTOREGEN_TIMER_REGISTERED = False
+        return None
+
+    now = time.monotonic()
+    for pointer, (deadline, scene_name) in list(_AUTOREGEN_PENDING.items()):
+        scene = next(
+            (candidate for candidate in bpy.data.scenes
+             if candidate.as_pointer() == pointer),
+            None,
+        )
+        if scene is None:
+            _AUTOREGEN_PENDING.pop(pointer, None)
+            continue
+        settings = scene.rblx_terrain
+        if not settings.auto_regenerate:
+            _AUTOREGEN_PENDING.pop(pointer, None)
+            continue
+        if deadline > now:
+            continue
+        if pointer in _AUTOREGEN_GENERATING:
+            _AUTOREGEN_PENDING[pointer] = (now + 0.2, scene_name)
+            continue
+
+        _AUTOREGEN_PENDING.pop(pointer, None)
+        source = bpy.data.objects.get(settings.output_name)
+        if (source is None or source.type != "MESH"
+                or not source.get("rblxterrain_field_signature")):
+            continue
+        try:
+            current_signature = _terrain_generation_field_signature(settings, scene)
+        except (ValueError, TypeError, RuntimeError, ReferenceError) as exc:
+            print("RBLX Terrain auto-regeneration signature check failed:", exc)
+            continue
+        if current_signature == str(source.get("rblxterrain_field_signature", "")):
+            continue
+
+        try:
+            window_manager = bpy.context.window_manager
+            window = None
+            if window_manager is not None:
+                window = next(
+                    (candidate for candidate in window_manager.windows
+                     if candidate.scene == scene),
+                    None,
+                )
+            if window is not None:
+                with bpy.context.temp_override(
+                    window=window,
+                    scene=scene,
+                    view_layer=window.view_layer,
+                ):
+                    result = bpy.ops.rblx_terrain.generate("INVOKE_DEFAULT")
+            else:
+                view_layer = scene.view_layers[0] if len(scene.view_layers) else None
+                with bpy.context.temp_override(scene=scene, view_layer=view_layer):
+                    result = bpy.ops.rblx_terrain.generate("EXEC_DEFAULT")
+            if "CANCELLED" in result:
+                print(
+                    "RBLX Terrain auto-regeneration was refused or cancelled for %s; "
+                    "check the generation memory and vertex limits." % scene.name
+                )
+        except (RuntimeError, TypeError, ReferenceError) as exc:
+            print("RBLX Terrain auto-regeneration failed for %s: %s" % (scene.name, exc))
+
+    if not _AUTOREGEN_PENDING:
+        _AUTOREGEN_TIMER_REGISTERED = False
+        return None
+    return 0.15
+
+
+def prepare_auto_regeneration_callbacks(layer_class, region_class):
+    """Attach debounced updates to settings, layer fields and World Designer fields."""
+    classes = (RBLXTerrainSettings, layer_class, region_class)
+    excluded = {
+        "measurement_style", "auto_regenerate", "auto_regenerate_delay",
+    }
+    for property_group in classes:
+        annotations = getattr(property_group, "__annotations__", {})
+        for name, deferred in annotations.items():
+            if name in excluded:
+                continue
+            function = getattr(deferred, "function", None)
+            if getattr(function, "__name__", "") == "CollectionProperty":
+                continue
+            keywords = getattr(deferred, "keywords", None)
+            if not isinstance(keywords, dict):
+                continue
+            previous = keywords.get("update")
+            if getattr(previous, "_rblxterrain_auto_regenerate_wrapper", False):
+                continue
+
+            def update(owner, context, _previous=previous):
+                if _previous is not None:
+                    _previous(owner, context)
+                _schedule_auto_regeneration_from_owner(owner, context)
+
+            update._rblxterrain_auto_regenerate_wrapper = True
+            keywords["update"] = update
+
+
+@bpy.app.handlers.persistent
+def _auto_regeneration_depsgraph_update(scene, depsgraph):
+    if scene is None:
+        return
+    try:
+        if not scene.rblx_terrain.auto_regenerate:
+            return
+    except (AttributeError, ReferenceError):
+        return
+    for update in depsgraph.updates:
+        updated_id = update.id
+        candidates = []
+        if isinstance(updated_id, bpy.types.Object):
+            candidates.append(updated_id)
+        elif isinstance(updated_id, bpy.types.Curve):
+            candidates.extend(
+                obj for obj in scene.objects
+                if obj.type == "CURVE" and obj.data is updated_id
+            )
+        if not (update.is_updated_geometry or update.is_updated_transform):
+            continue
+        for obj in candidates:
+            if obj.name not in scene.objects or obj.type != "CURVE":
+                continue
+            region = getattr(obj, "rblx_world_region", None)
+            if region is not None and region.is_region:
+                _schedule_scene_auto_regeneration(scene)
+                return
+
+
+@bpy.app.handlers.persistent
+def _apply_saved_measurement_styles(_unused):
+    for scene in bpy.data.scenes:
+        try:
+            _apply_measurement_style(scene, scene.rblx_terrain.measurement_style)
+        except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
+            continue
+
+
+def register_auto_regeneration_handlers():
+    if _auto_regeneration_depsgraph_update not in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.append(_auto_regeneration_depsgraph_update)
+    if _apply_saved_measurement_styles not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(_apply_saved_measurement_styles)
+    for scene in bpy.data.scenes:
+        try:
+            _apply_measurement_style(scene, scene.rblx_terrain.measurement_style)
+        except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
+            continue
+
+
+def unregister_auto_regeneration_handlers():
+    global _AUTOREGEN_TIMER_REGISTERED
+    for handler_list, handler in (
+        (bpy.app.handlers.depsgraph_update_post, _auto_regeneration_depsgraph_update),
+        (bpy.app.handlers.load_post, _apply_saved_measurement_styles),
+    ):
+        if handler in handler_list:
+            handler_list.remove(handler)
+    if _AUTOREGEN_TIMER_REGISTERED:
+        try:
+            if bpy.app.timers.is_registered(_auto_regeneration_timer):
+                bpy.app.timers.unregister(_auto_regeneration_timer)
+        except (AttributeError, RuntimeError, ValueError):
+            pass
+    _AUTOREGEN_TIMER_REGISTERED = False
+    _AUTOREGEN_PENDING.clear()
+    _AUTOREGEN_GENERATING.clear()
 
 
 def _field_cache_key(namespace, input_grid, parameters):
@@ -266,8 +531,8 @@ class RBLX_PG_ExportTile(bpy.types.PropertyGroup):
     column: IntProperty(name="Column", default=0)
     width_studs: IntProperty(name="Width (studs)", default=0)
     depth_studs: IntProperty(name="Depth (studs)", default=0)
-    origin_x_studs: FloatProperty(name="Origin X", default=0.0)
-    origin_z_studs: FloatProperty(name="Origin Z", default=0.0)
+    origin_x_studs: FloatProperty(name="Origin X", default=0.0, unit="LENGTH")
+    origin_z_studs: FloatProperty(name="Origin Z", default=0.0, unit="LENGTH")
     include: BoolProperty(
         name="Include",
         description="Include this tile in the next Roblox export",
@@ -287,14 +552,33 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         description="Unique name used when saving or restoring a procedural layer version",
         default="baseline",
     )
-    width: FloatProperty(name="World Width (studs)", default=2048, min=64, max=65536)
-    depth: FloatProperty(name="World Depth (studs)", default=2048, min=64, max=65536)
-    world_span: FloatProperty(name="World Envelope (studs)", default=2048, min=64, max=262144)
-    origin_x: FloatProperty(name="Tile Origin X", default=0, min=-131072, max=131072)
-    origin_y: FloatProperty(name="Tile Origin Y", default=0, min=-131072, max=131072)
-    height: FloatProperty(name="Vertical Range (studs)", default=512, min=1, max=16384)
+    width: FloatProperty(name="World Width", default=2048, min=64, max=65536, unit="LENGTH")
+    depth: FloatProperty(name="World Depth", default=2048, min=64, max=65536, unit="LENGTH")
+    world_span: FloatProperty(name="World Envelope", default=2048, min=64, max=262144, unit="LENGTH")
+    origin_x: FloatProperty(name="Tile Origin X", default=0, min=-131072, max=131072, unit="LENGTH")
+    origin_y: FloatProperty(name="Tile Origin Y", default=0, min=-131072, max=131072, unit="LENGTH")
+    height: FloatProperty(name="Vertical Range", default=512, min=1, max=16384, unit="LENGTH")
     ocean_depth: FloatProperty(name="Ocean Depth (fraction of range)", default=0.15, min=0.0, max=1.0)
-    sea_level_y: FloatProperty(name="Sea Level Y (studs)", default=0, min=-16384, max=16384)
+    sea_level_y: FloatProperty(name="Sea Level", default=0, min=-16384, max=16384, unit="LENGTH")
+    measurement_style: EnumProperty(
+        name="Measurement Style",
+        description="Display length properties in studs, metric units or imperial units; stored terrain values remain Roblox studs",
+        items=MEASUREMENT_STYLE_ITEMS,
+        default="STUDS",
+        update=_update_measurement_style,
+    )
+    auto_regenerate: BoolProperty(
+        name="Auto Regenerate Terrain",
+        description="Debounce terrain-affecting settings and World Designer edits, then rebuild the existing terrain mesh. Disabled by default for performance.",
+        default=False,
+        update=_update_auto_regenerate,
+    )
+    auto_regenerate_delay: FloatProperty(
+        name="Auto Regenerate Delay",
+        description="Wait this long after the last edit before starting a modal terrain rebuild",
+        default=0.8, min=0.2, max=5.0, unit="TIME",
+        update=_update_auto_regenerate_delay,
+    )
     tile_size_studs: IntProperty(name="Maximum Export Tile (studs)", default=8192, min=8, max=16384)
     palette_file: StringProperty(name="Material Palette JSON", subtype="FILE_PATH", default="")
     package_directory: StringProperty(name="Roblox Package Directory", subtype="DIR_PATH", default="//RBLX_Terrain_Package")
@@ -312,9 +596,9 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         default=1.0, min=0.1, max=4.0,
     )
     reference_elevation_offset_studs: FloatProperty(
-        name="Reference Elevation Offset (studs)", description="Raise or lower the imported DEM relative to sea level",
+        name="Reference Elevation Offset", description="Raise or lower the imported DEM relative to sea level",
         default=0.0, min=-16384.0, max=16384.0,
-    )
+    , unit="LENGTH")
     cryosphere_enabled: BoolProperty(name="Simulate Snowpack & Glacier Ice", default=False)
     cryosphere_years: IntProperty(name="Simulation Years", default=12, min=1, max=100)
     cryosphere_annual_precipitation_m: FloatProperty(name="Annual Precipitation (m)", default=1.4, min=0.0, max=20.0)
@@ -326,9 +610,9 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     cryosphere_ice_flow_scale: FloatProperty(name="Glacier Flow Scale", default=1.0, min=0.0, max=10.0)
     scree_fan_min_source_slope_degrees: FloatProperty(name="Fan Source Slope (degrees)", default=42.0, min=10.0, max=88.0)
     scree_fan_max_count: IntProperty(name="Maximum Debris Fans", default=96, min=1, max=512)
-    scree_fan_length_studs: FloatProperty(name="Fan Length (studs)", default=256.0, min=16.0, max=4096.0)
-    scree_fan_width_studs: FloatProperty(name="Fan Width (studs)", default=192.0, min=8.0, max=4096.0)
-    scree_fan_deposit_depth_studs: FloatProperty(name="Maximum Deposit Depth (studs)", default=3.0, min=0.1, max=64.0)
+    scree_fan_length_studs: FloatProperty(name="Fan Length", default=256.0, min=16.0, max=4096.0, unit="LENGTH")
+    scree_fan_width_studs: FloatProperty(name="Fan Width", default=192.0, min=8.0, max=4096.0, unit="LENGTH")
+    scree_fan_deposit_depth_studs: FloatProperty(name="Maximum Deposit Depth", default=3.0, min=0.1, max=64.0, unit="LENGTH")
     scree_fan_coarse_grain_mm: FloatProperty(name="Apex Grain Size (mm)", default=128.0, min=1.0, max=2048.0)
     scree_fan_fine_grain_mm: FloatProperty(name="Toe Grain Size (mm)", default=0.25, min=0.01, max=128.0)
     export_tiles: CollectionProperty(name="Export Tile Selection", type=RBLX_PG_ExportTile)
@@ -342,20 +626,20 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         name="Include Water & Waterfalls", default=True,
         description="Bundle generated rivers, lakes, waterfalls, runoff surfaces and lake islands in this export",
     )
-    pad_width_studs: FloatProperty(name="Building Pad Width", default=128, min=8, max=4096)
-    pad_depth_studs: FloatProperty(name="Building Pad Depth", default=128, min=8, max=4096)
-    pad_falloff_studs: FloatProperty(name="Pad Transition", default=24, min=0, max=1024)
+    pad_width_studs: FloatProperty(name="Building Pad Width", default=128, min=8, max=4096, unit="LENGTH")
+    pad_depth_studs: FloatProperty(name="Building Pad Depth", default=128, min=8, max=4096, unit="LENGTH")
+    pad_falloff_studs: FloatProperty(name="Pad Transition", default=24, min=0, max=1024, unit="LENGTH")
     curve_kind: EnumProperty(name="Curve Type", items=[
         ("ROAD","Road","Road guide"),
         ("RIVER","River","River / water guide")], default="ROAD")
-    curve_width_studs: FloatProperty(name="Curve Width", default=18, min=1, max=256)
-    curve_surface_offset_studs: FloatProperty(name="Curve Surface Offset", default=0.25, min=-32, max=32)
-    river_depth_studs: FloatProperty(name="River Channel Depth", default=6, min=0.25, max=128)
-    road_shoulder_studs: FloatProperty(name="Road Shoulder", default=12, min=0, max=512)
-    road_crown_studs: FloatProperty(name="Road Crown", default=0.5, min=-8, max=8)
+    curve_width_studs: FloatProperty(name="Curve Width", default=18, min=1, max=256, unit="LENGTH")
+    curve_surface_offset_studs: FloatProperty(name="Curve Surface Offset", default=0.25, min=-32, max=32, unit="LENGTH")
+    river_depth_studs: FloatProperty(name="River Channel Depth", default=6, min=0.25, max=128, unit="LENGTH")
+    road_shoulder_studs: FloatProperty(name="Road Shoulder", default=12, min=0, max=512, unit="LENGTH")
+    road_crown_studs: FloatProperty(name="Road Crown", default=0.5, min=-8, max=8, unit="LENGTH")
     road_max_grade_percent: FloatProperty(name="Maximum Road Grade (%)", default=12.0, min=0.5, max=35.0)
-    road_vertical_curve_length_studs: FloatProperty(name="Vertical Curve Length", default=64.0, min=0.0, max=2048.0)
-    river_bank_studs: FloatProperty(name="River Bank Width", default=12, min=0, max=512)
+    road_vertical_curve_length_studs: FloatProperty(name="Vertical Curve Length", default=64.0, min=0.0, max=2048.0, unit="LENGTH")
+    river_bank_studs: FloatProperty(name="River Bank Width", default=12, min=0, max=512, unit="LENGTH")
     river_discharge_m3_s: FloatProperty(name="River Discharge (m³/s)", default=1.5, min=0.01, max=1000.0)
     river_manning_roughness: FloatProperty(name="Manning Roughness", default=0.035, min=0.005, max=0.2)
     river_time_step_seconds: FloatProperty(name="River Time Step (s)", default=1.0, min=0.01, max=60.0)
@@ -384,25 +668,25 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     )
     hydrology_channel_width_studs: FloatProperty(
         name="Main Channel Width", default=16.0, min=2.0, max=512.0,
-    )
+    , unit="LENGTH")
     hydrology_channel_depth_studs: FloatProperty(
         name="Main Channel Depth", default=6.0, min=0.25, max=128.0,
-    )
+    , unit="LENGTH")
     hydrology_valley_width_studs: FloatProperty(
         name="River Valley Width", default=128.0, min=8.0, max=4096.0,
-    )
+    , unit="LENGTH")
     hydrology_valley_depth_studs: FloatProperty(
         name="River Valley Depth", default=12.0, min=0.0, max=256.0,
-    )
+    , unit="LENGTH")
     hydrology_water_base_depth_studs: FloatProperty(
         name="Base River Water Depth", default=1.5, min=0.1, max=64.0,
-    )
+    , unit="LENGTH")
     hydrology_water_depth_scale_studs: FloatProperty(
         name="Flow Depth Scale", default=2.5, min=0.0, max=64.0,
-    )
+    , unit="LENGTH")
     hydrology_waterfall_drop_threshold_studs: FloatProperty(
         name="Waterfall Drop Threshold", default=8.0, min=0.5, max=512.0,
-    )
+    , unit="LENGTH")
     hydrology_create_water_geometry: BoolProperty(
         name="Generate Water Geometry", default=True,
     )
@@ -413,31 +697,31 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     # Coastal profile controls.
     coastal_beach_width_studs: FloatProperty(
         name="Beach Width", default=48.0, min=0.0, max=2048.0,
-    )
+    , unit="LENGTH")
     coastal_beach_height_studs: FloatProperty(
         name="Beach Rise", default=2.0, min=0.0, max=128.0,
-    )
+    , unit="LENGTH")
     coastal_tidal_flat_width_studs: FloatProperty(
         name="Tidal Flat Width", default=36.0, min=0.0, max=2048.0,
-    )
+    , unit="LENGTH")
     coastal_tidal_flat_depth_studs: FloatProperty(
         name="Tidal Flat Depth", default=1.25, min=0.0, max=64.0,
-    )
+    , unit="LENGTH")
     coastal_cliff_band_width_studs: FloatProperty(
         name="Coastal Cliff Band", default=24.0, min=0.0, max=1024.0,
-    )
+    , unit="LENGTH")
     coastal_cliff_lip_height_studs: FloatProperty(
         name="Coastal Cliff Lip", default=18.0, min=0.0, max=512.0,
-    )
+    , unit="LENGTH")
     coastal_island_spacing_studs: FloatProperty(
         name="Offshore Island Spacing", default=900.0, min=64.0, max=8192.0,
-    )
+    , unit="LENGTH")
     coastal_island_radius_studs: FloatProperty(
         name="Offshore Island Radius", default=72.0, min=8.0, max=1024.0,
-    )
+    , unit="LENGTH")
     coastal_island_peak_height_studs: FloatProperty(
         name="Offshore Island Relief", default=28.0, min=0.0, max=512.0,
-    )
+    , unit="LENGTH")
     coastal_generate_islands: BoolProperty(
         name="Generate Offshore Islands", default=True,
     )
@@ -449,8 +733,8 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         ("LOWER", "Lower", "Lower terrain"),
         ("SMOOTH", "Smooth", "Smooth local elevation variation"),
         ("FLATTEN", "Flatten", "Blend terrain toward the height under the cursor")], default="RAISE")
-    deform_radius_studs: FloatProperty(name="Brush Radius", default=64, min=4, max=4096)
-    deform_strength_studs: FloatProperty(name="Brush Strength", default=12, min=0.01, max=512)
+    deform_radius_studs: FloatProperty(name="Brush Radius", default=64, min=4, max=4096, unit="LENGTH")
+    deform_strength_studs: FloatProperty(name="Brush Strength", default=12, min=0.01, max=512, unit="LENGTH")
     deform_falloff: FloatProperty(name="Brush Falloff", default=0.25, min=0, max=0.95)
     deform_smooth_factor: FloatProperty(name="Smooth Amount", default=0.35, min=0, max=1)
     resolution_mode: EnumProperty(
@@ -518,8 +802,8 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     erosion_deposition: FloatProperty(name="Deposition", default=0.3, min=0, max=1)
     biome_temperature_offset: FloatProperty(name="Temperature Bias", default=0.0, min=-0.5, max=0.5)
     biome_moisture_offset: FloatProperty(name="Moisture Bias", default=0.0, min=-0.5, max=0.5)
-    topsoil_depth_studs: FloatProperty(name="Topsoil Depth (studs)", default=8.0, min=4.0, max=256.0)
-    subsoil_depth_studs: FloatProperty(name="Subsoil Depth (studs)", default=32.0, min=4.0, max=512.0)
+    topsoil_depth_studs: FloatProperty(name="Topsoil Depth", default=8.0, min=4.0, max=256.0, unit="LENGTH")
+    subsoil_depth_studs: FloatProperty(name="Subsoil Depth", default=32.0, min=4.0, max=512.0, unit="LENGTH")
     surface_season: EnumProperty(
         name="Surface Season",
         description="Seasonal foliage and snowline treatment used by automatic surface classification",
@@ -553,16 +837,16 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         default=1.0, min=0.0, max=1.0,
     )
     surface_water_proximity_studs: FloatProperty(
-        name="Water Influence Distance (studs)",
+        name="Water Influence Distance",
         description="World-space falloff for lowland moisture and shoreline material transitions",
         default=160.0, min=8.0, max=4096.0,
-    )
+    , unit="LENGTH")
     cave_count: IntProperty(name="Cave Networks", default=2, min=0, max=8)
-    cave_radius_studs: FloatProperty(name="Cave Radius (studs)", default=12.0, min=4.0, max=64.0)
-    manual_cave_radius_studs: FloatProperty(name="Manual Cave Radius", default=10.0, min=2.0, max=64.0)
-    manual_cave_length_studs: FloatProperty(name="New Cave Segment Length", default=64.0, min=8.0, max=512.0)
+    cave_radius_studs: FloatProperty(name="Cave Radius", default=12.0, min=4.0, max=64.0, unit="LENGTH")
+    manual_cave_radius_studs: FloatProperty(name="Manual Cave Radius", default=10.0, min=2.0, max=64.0, unit="LENGTH")
+    manual_cave_length_studs: FloatProperty(name="New Cave Segment Length", default=64.0, min=8.0, max=512.0, unit="LENGTH")
     overhang_density: FloatProperty(name="Overhang Density", default=0.22, min=0.0, max=1.0)
-    overhang_length_studs: FloatProperty(name="Overhang Length (studs)", default=48.0, min=8.0, max=128.0)
+    overhang_length_studs: FloatProperty(name="Overhang Length", default=48.0, min=8.0, max=128.0, unit="LENGTH")
     environment_enabled: BoolProperty(name="Generate Environmental Instances", default=True)
     environment_asset_keys: StringProperty(
         name="Environmental Asset Keys",
@@ -575,12 +859,12 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     environment_debris_density: FloatProperty(name="Natural Debris Density", default=0.022, min=0.0, max=0.20)
     environment_riverbank_density: FloatProperty(name="Riverbank Vegetation Density", default=0.032, min=0.0, max=0.30)
     environment_ice_density: FloatProperty(name="Snow & Ice Formation Density", default=0.012, min=0.0, max=0.20)
-    tree_spacing_studs: FloatProperty(name="Tree Scatter Spacing", default=88.0, min=16.0, max=512.0)
-    rock_spacing_studs: FloatProperty(name="Rock Scatter Spacing", default=64.0, min=16.0, max=512.0)
-    vegetation_spacing_studs: FloatProperty(name="Vegetation Scatter Spacing", default=28.0, min=8.0, max=256.0)
-    environment_debris_spacing_studs: FloatProperty(name="Debris Scatter Spacing", default=52.0, min=8.0, max=256.0)
-    environment_riverbank_spacing_studs: FloatProperty(name="Riverbank Scatter Spacing", default=24.0, min=8.0, max=256.0)
-    environment_ice_spacing_studs: FloatProperty(name="Ice Formation Scatter Spacing", default=56.0, min=8.0, max=256.0)
+    tree_spacing_studs: FloatProperty(name="Tree Scatter Spacing", default=88.0, min=16.0, max=512.0, unit="LENGTH")
+    rock_spacing_studs: FloatProperty(name="Rock Scatter Spacing", default=64.0, min=16.0, max=512.0, unit="LENGTH")
+    vegetation_spacing_studs: FloatProperty(name="Vegetation Scatter Spacing", default=28.0, min=8.0, max=256.0, unit="LENGTH")
+    environment_debris_spacing_studs: FloatProperty(name="Debris Scatter Spacing", default=52.0, min=8.0, max=256.0, unit="LENGTH")
+    environment_riverbank_spacing_studs: FloatProperty(name="Riverbank Scatter Spacing", default=24.0, min=8.0, max=256.0, unit="LENGTH")
+    environment_ice_spacing_studs: FloatProperty(name="Ice Formation Scatter Spacing", default=56.0, min=8.0, max=256.0, unit="LENGTH")
     environment_min_scale: FloatProperty(name="Minimum Instance Scale", default=0.78, min=0.25, max=2.5)
     environment_max_scale: FloatProperty(name="Maximum Instance Scale", default=1.28, min=0.25, max=2.5)
     environment_max_instances_per_tile: IntProperty(name="Maximum Instances per Tile", default=12000, min=1, max=50000)
@@ -590,7 +874,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         description="Defer collision selection to Roblox Studio using actual oriented LOD0 part bounds instead of estimated 2D asset footprints",
         default=True,
     )
-    environment_collision_margin_studs: FloatProperty(name="Collision Clearance (studs)", default=1.0, min=0.0, max=8.0)
+    environment_collision_margin_studs: FloatProperty(name="Collision Clearance", default=1.0, min=0.0, max=8.0, unit="LENGTH")
     environment_ecology_enabled: BoolProperty(name="Simulate Ecological Growth", default=True)
     environment_runtime_ecology_enabled: BoolProperty(
         name="Enable Live Runtime Ecology",
@@ -864,7 +1148,7 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         (name, name.replace("_", " ").title(), "Paint biome transition: " + name.replace("_", " ").title())
         for name in BIOME_IDS if name != "COASTAL"
     ], default="TEMPERATE_FOREST")
-    biome_paint_radius_studs: FloatProperty(name="Biome Brush Radius", default=256.0, min=8.0, max=8192.0)
+    biome_paint_radius_studs: FloatProperty(name="Biome Brush Radius", default=256.0, min=8.0, max=8192.0, unit="LENGTH")
     biome_paint_strength: FloatProperty(name="Biome Brush Strength", default=0.65, min=0.05, max=1.0)
     output_name: StringProperty(name="Object Name", default="RBLX_Terrain")
     smooth_shading: BoolProperty(name="Smooth Shading", default=True)
@@ -1071,12 +1355,12 @@ class RBLX_OT_import_reference_dem(bpy.types.Operator):
         name="Horizontal Units to Studs",
         description="Multiply source horizontal map units by this factor; use about 3.571 for metres",
         default=1.0 / 0.28, min=0.0001, max=10000.0,
-    )
+    , unit="LENGTH")
     vertical_units_to_studs: FloatProperty(
         name="Vertical Units to Studs",
         description="Multiply source elevation units by this factor before normalization",
         default=1.0 / 0.28, min=0.0001, max=10000.0,
-    )
+    , unit="LENGTH")
     srtm_cell_spacing_m: FloatProperty(
         name="Other HGT Cell Spacing (m)",
         description="Fallback spacing for non-standard HGT dimensions; standard 1201/3601 tiles are detected automatically",
@@ -2171,6 +2455,8 @@ class RBLX_OT_generate(bpy.types.Operator):
     bl_description = "Generate a deterministic terrain mesh from the current settings"
     bl_options = {"REGISTER", "UNDO"}
     def invoke(self, context, event):
+        self._generation_scene_pointer = context.scene.as_pointer()
+        _AUTOREGEN_GENERATING.add(self._generation_scene_pointer)
         self._pending_generation_object = None
         self._pending_generation_mesh = None
         self._generation_steps = self._generate_steps(context)
@@ -2237,6 +2523,9 @@ class RBLX_OT_generate(bpy.types.Operator):
             self._generation_progress_started = False
         if context.workspace is not None:
             context.workspace.status_text_set(None)
+        pointer = getattr(self, "_generation_scene_pointer", None)
+        if pointer is not None:
+            _AUTOREGEN_GENERATING.discard(pointer)
 
     def modal(self, context, event):
         if event.type == "ESC":
@@ -2285,6 +2574,8 @@ class RBLX_OT_generate(bpy.types.Operator):
 
     def execute(self, context):
         # Preserve deterministic synchronous execution for scripts, background Blender and tests.
+        pointer = context.scene.as_pointer()
+        _AUTOREGEN_GENERATING.add(pointer)
         steps = self._generate_steps(context)
         try:
             while True:
@@ -2299,6 +2590,8 @@ class RBLX_OT_generate(bpy.types.Operator):
         except Exception:
             self._finish_memory_measurement(context)
             raise
+        finally:
+            _AUTOREGEN_GENERATING.discard(pointer)
 
     def _generate_steps(self, context):
         s = context.scene.rblx_terrain

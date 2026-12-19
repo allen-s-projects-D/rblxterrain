@@ -5,7 +5,12 @@ from functools import lru_cache
 
 import bpy
 
-from .operators import CLASSES
+from .operators import (
+    CLASSES,
+    prepare_auto_regeneration_callbacks,
+    register_auto_regeneration_handlers,
+    unregister_auto_regeneration_handlers,
+)
 from .blender_compat import register_classes, unregister_classes
 from .world_designer import (
     CLASSES as WORLD_DESIGNER_CLASSES,
@@ -13,7 +18,7 @@ from .world_designer import (
     iter_world_region_objects,
 )
 from .hydrology_ops import CLASSES as HYDROLOGY_CLASSES
-from .layer_ops import CLASSES as LAYER_CLASSES, ensure_default_layer_stack
+from .layer_ops import CLASSES as LAYER_CLASSES, ensure_default_layer_stack, RBLX_PG_TerrainLayer
 from .landform_ops import CLASSES as LANDFORM_CLASSES, RBLX_PG_LandformGuide
 from .analysis_ops import (
     CLASSES as ANALYSIS_CLASSES,
@@ -91,6 +96,7 @@ _SECTIONS = (
             "generation_memory_calibration_ratio", "generation_last_estimated_peak_mb",
             "generation_last_observed_growth_mb", "generation_last_elapsed_seconds",
             "generation_last_cache_summary", "seed",
+            "measurement_style", "auto_regenerate", "auto_regenerate_delay",
         ),
     },
     {
@@ -531,6 +537,7 @@ _WORKSPACE_BY_ID = {item[0]: item for item in _WORKSPACES}
 _QUICK_SETUP_PROPERTIES = (
     "width", "depth", "world_span", "height", "sea_level_y",
     "resolution_mode", "resolution", "seed",
+    "measurement_style", "auto_regenerate", "auto_regenerate_delay",
 )
 _QUICK_ACCESS_ACTION_IDS = frozenset({
     "rblx_terrain.generate", "rblx_terrain.estimate_generation",
@@ -1254,6 +1261,17 @@ def _draw_quick_access(layout, context):
         text="",
         icon="FILE_REFRESH",
     )
+    display = setup.row(align=True)
+    display.prop(settings, "measurement_style", text="Units")
+    regeneration = setup.row(align=True)
+    regeneration.prop(settings, "auto_regenerate", text="Auto Regenerate")
+    delay = regeneration.row(align=True)
+    delay.enabled = bool(settings.auto_regenerate)
+    delay.prop(settings, "auto_regenerate_delay", text="Delay")
+    setup.label(
+        text="Auto regeneration waits for edits to settle and keeps generation safety limits.",
+        icon="INFO",
+    )
 
 
 def _draw_export_tile_selector(layout, context, query=None, query_terms=None):
@@ -1761,6 +1779,7 @@ class RBLX_PT_terrain(bpy.types.Panel):
 
 
 def register():
+    prepare_auto_regeneration_callbacks(RBLX_PG_TerrainLayer, RBLX_PG_WorldRegion)
     register_classes(LAYER_CLASSES + CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain) + ANALYSIS_CLASSES + PRESET_CLASSES)
     clear_search_caches()
     bpy.types.Object.rblx_world_region = bpy.props.PointerProperty(type=RBLX_PG_WorldRegion)
@@ -1789,9 +1808,11 @@ def register():
             fromlist=["RBLXTerrainSettings"],
         ).RBLXTerrainSettings
     )
+    register_auto_regeneration_handlers()
 
 
 def unregister():
+    unregister_auto_regeneration_handlers()
     clear_search_caches()
     if hasattr(bpy.types.Object, "rblx_landform"):
         del bpy.types.Object.rblx_landform

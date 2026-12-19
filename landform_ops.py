@@ -30,29 +30,29 @@ _KIND_ITEMS = (
 class RBLX_PG_LandformGuide(bpy.types.PropertyGroup):
     is_guide: BoolProperty(default=False)
     kind: EnumProperty(name="Landform Type", items=_KIND_ITEMS, default="RIDGE")
-    width_studs: FloatProperty(name="Feature Width", default=320.0, min=8.0, max=8192.0)
-    height_studs: FloatProperty(name="Feature Height", default=96.0, min=-2048.0, max=4096.0)
-    depth_studs: FloatProperty(name="Cut / Depression Depth", default=48.0, min=0.0, max=2048.0)
-    valley_bank_lift_studs: FloatProperty(name="Valley Bank Lift", default=12.0, min=0.0, max=512.0)
-    shoulder_studs: FloatProperty(name="Shoulder Width", default=96.0, min=0.0, max=4096.0)
-    transition_studs: FloatProperty(name="Edge Transition", default=48.0, min=0.0, max=2048.0)
+    width_studs: FloatProperty(name="Feature Width", default=320.0, min=8.0, max=8192.0, unit="LENGTH")
+    height_studs: FloatProperty(name="Feature Height", default=96.0, min=-2048.0, max=4096.0, unit="LENGTH")
+    depth_studs: FloatProperty(name="Cut / Depression Depth", default=48.0, min=0.0, max=2048.0, unit="LENGTH")
+    valley_bank_lift_studs: FloatProperty(name="Valley Bank Lift", default=12.0, min=0.0, max=512.0, unit="LENGTH")
+    shoulder_studs: FloatProperty(name="Shoulder Width", default=96.0, min=0.0, max=4096.0, unit="LENGTH")
+    transition_studs: FloatProperty(name="Edge Transition", default=48.0, min=0.0, max=2048.0, unit="LENGTH")
     peak_count: IntProperty(name="Peak Count", default=5, min=1, max=24)
     branch_spurs: IntProperty(name="Branching Spurs", default=4, min=0, max=32)
-    branch_length_studs: FloatProperty(name="Spur Length", default=120.0, min=8.0, max=4096.0)
+    branch_length_studs: FloatProperty(name="Spur Length", default=120.0, min=8.0, max=4096.0, unit="LENGTH")
     cliff_side: EnumProperty(
         name="Lower Side",
         items=(("LEFT", "Left", "Lower the left side of the guide"), ("RIGHT", "Right", "Lower the right side of the guide")),
         default="RIGHT",
     )
-    cliff_face_width_studs: FloatProperty(name="Cliff Face Width", default=8.0, min=0.5, max=256.0)
+    cliff_face_width_studs: FloatProperty(name="Cliff Face Width", default=8.0, min=0.5, max=256.0, unit="LENGTH")
     crater_radius: FloatProperty(name="Crater Radius (ratio)", default=0.24, min=0.05, max=0.65)
-    crater_depth_studs: FloatProperty(name="Crater Depth", default=42.0, min=0.0, max=1024.0)
-    moraine_height_studs: FloatProperty(name="Moraine Height", default=18.0, min=0.0, max=512.0)
-    ice_field_height_studs: FloatProperty(name="Ice-field Height", default=72.0, min=0.0, max=1024.0)
-    barrier_gap_spacing_studs: FloatProperty(name="Pass Spacing (0 = continuous)", default=0.0, min=0.0, max=8192.0)
-    barrier_gap_width_studs: FloatProperty(name="Pass Width", default=24.0, min=0.0, max=1024.0)
+    crater_depth_studs: FloatProperty(name="Crater Depth", default=42.0, min=0.0, max=1024.0, unit="LENGTH")
+    moraine_height_studs: FloatProperty(name="Moraine Height", default=18.0, min=0.0, max=512.0, unit="LENGTH")
+    ice_field_height_studs: FloatProperty(name="Ice-field Height", default=72.0, min=0.0, max=1024.0, unit="LENGTH")
+    barrier_gap_spacing_studs: FloatProperty(name="Pass Spacing (0 = continuous)", default=0.0, min=0.0, max=8192.0, unit="LENGTH")
+    barrier_gap_width_studs: FloatProperty(name="Pass Width", default=24.0, min=0.0, max=1024.0, unit="LENGTH")
     lava_channels: IntProperty(name="Lava Channels", default=5, min=0, max=16)
-    lava_field_relief_studs: FloatProperty(name="Lava Field Relief", default=12.0, min=0.0, max=256.0)
+    lava_field_relief_studs: FloatProperty(name="Lava Field Relief", default=12.0, min=0.0, max=256.0, unit="LENGTH")
     seed_offset: IntProperty(name="Seed Offset", default=0, min=-2147483647, max=2147483647)
 
 

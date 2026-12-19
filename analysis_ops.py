@@ -74,13 +74,13 @@ class RBLX_PG_AnalysisSettings(bpy.types.PropertyGroup):
     world_preview_contours: BoolProperty(name="Show Elevation Contours", default=False)
     world_preview_geology_features: BoolProperty(name="Show Caves & Overhangs", default=True)
     contour_interval: FloatProperty(
-        name="Contour Interval (studs)", default=25.0, min=0.25, max=4096.0,
+        name="Contour Interval", default=25.0, min=0.25, max=4096.0,
         description="Vertical elevation spacing between contour lines",
-    )
+    , unit="LENGTH")
     cross_section_spacing: FloatProperty(
-        name="Cross-section Spacing (studs)", default=8.0, min=1.0, max=512.0,
+        name="Cross-section Spacing", default=8.0, min=1.0, max=512.0,
         description="Distance between samples taken along the selected curve",
-    )
+    , unit="LENGTH")
     statistics_source: StringProperty(default="")
     statistics_text: StringProperty(default="")
 

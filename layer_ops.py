@@ -229,6 +229,14 @@ def restore_layer_version(settings, name):
     return len(layers)
 
 
+def _schedule_auto_regeneration(context):
+    try:
+        from .operators import schedule_auto_regeneration_for_scene
+        schedule_auto_regeneration_for_scene(context.scene)
+    except (ImportError, AttributeError, RuntimeError):
+        return
+
+
 def _report_error(operator, callback):
     try:
         return callback()
@@ -264,6 +272,7 @@ class RBLX_OT_add_terrain_layer(bpy.types.Operator):
         layer.use_scene_settings = True
         layer.opacity = 1.0
         settings.layer_active_index = len(settings.layers) - 1
+        _schedule_auto_regeneration(context)
         self.report({"INFO"}, "Added %s layer" % layer.name)
         return {"FINISHED"}
 
@@ -291,6 +300,7 @@ class RBLX_OT_duplicate_terrain_layer(bpy.types.Operator):
             setattr(duplicate, field, value)
         settings.layers.move(len(settings.layers) - 1, index + 1)
         settings.layer_active_index = index + 1
+        _schedule_auto_regeneration(context)
         return {"FINISHED"}
 
 
@@ -310,6 +320,7 @@ class RBLX_OT_remove_terrain_layer(bpy.types.Operator):
             return {"CANCELLED"}
         settings.layers.remove(index)
         settings.layer_active_index = min(index, len(settings.layers) - 1)
+        _schedule_auto_regeneration(context)
         return {"FINISHED"}
 
 
@@ -336,6 +347,7 @@ class RBLX_OT_move_terrain_layer(bpy.types.Operator):
             return {"CANCELLED"}
         settings.layers.move(index, target)
         settings.layer_active_index = target
+        _schedule_auto_regeneration(context)
         return {"FINISHED"}
 
 
@@ -364,7 +376,8 @@ class RBLX_OT_restore_terrain_layer_version(bpy.types.Operator):
         settings = context.scene.rblx_terrain
         try:
             count = restore_layer_version(settings, settings.layer_version_name)
-            self.report({"INFO"}, "Restored %d terrain layer(s); generate terrain to rebuild the surface" % count)
+            _schedule_auto_regeneration(context)
+            self.report({"INFO"}, "Restored %d terrain layer(s)" % count)
             return {"FINISHED"}
         except (ValueError, TypeError, RuntimeError) as exc:
             self.report({"ERROR"}, str(exc))
