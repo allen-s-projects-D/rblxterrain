@@ -71,6 +71,16 @@ try:
     settings.measurement_style = "STUDS"
     assert scene.unit_settings.system == "NONE"
     assert settings.width == stored_width
+    test_scene = bpy.data.scenes.new("RBLX_MeasurementStyleSmoke")
+    test_scene.unit_settings.system = "METRIC"
+    test_scene.unit_settings.length_unit = "METERS"
+    test_scene.unit_settings.scale_length = units_module.ROBLOX_STUD_METERS
+    terrain_ops._auto_regeneration_depsgraph_update(
+        test_scene, type("DepsgraphProbe", (), {"updates": []})()
+    )
+    assert test_scene.unit_settings.system == "NONE"
+    assert abs(test_scene.unit_settings.scale_length - 1.0) < 1e-9
+    bpy.data.scenes.remove(test_scene)
     terrain_ops.schedule_auto_regeneration_for_scene(scene)
     assert not terrain_ops._AUTOREGEN_PENDING
     assert getattr(

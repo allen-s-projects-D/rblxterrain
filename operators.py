@@ -252,7 +252,8 @@ def _auto_regeneration_timer():
 
         _AUTOREGEN_PENDING.pop(pointer, None)
         source = bpy.data.objects.get(settings.output_name)
-        if (source is None or source.type != "MESH"
+        if (source is None or source.name not in scene.objects
+                or source.type != "MESH"
                 or not source.get("rblxterrain_field_signature")):
             continue
         try:
@@ -332,9 +333,18 @@ def _auto_regeneration_depsgraph_update(scene, depsgraph):
     if scene is None:
         return
     try:
-        if not scene.rblx_terrain.auto_regenerate:
+        settings = scene.rblx_terrain
+        unit_preferences = unit_settings_for_style(settings.measurement_style)
+        unit_settings = scene.unit_settings
+        if (
+            unit_settings.system != unit_preferences["system"]
+            or unit_settings.length_unit != unit_preferences["length_unit"]
+            or abs(float(unit_settings.scale_length) - unit_preferences["scale_length"]) > 1e-9
+        ):
+            _apply_measurement_style(scene, settings.measurement_style)
+        if not settings.auto_regenerate:
             return
-    except (AttributeError, ReferenceError):
+    except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
         return
     for update in depsgraph.updates:
         updated_id = update.id
@@ -2532,6 +2542,9 @@ class RBLX_OT_generate(bpy.types.Operator):
             steps = getattr(self, "_generation_steps", None)
             if steps is not None:
                 steps.close()
+            pointer = getattr(self, "_generation_scene_pointer", None)
+            if pointer is not None:
+                _AUTOREGEN_PENDING.pop(pointer, None)
             self._discard_pending_generation()
             self._finish_memory_measurement(context)
             self._finish_modal(context)
@@ -2549,6 +2562,9 @@ class RBLX_OT_generate(bpy.types.Operator):
             self._finish_modal(context)
             return completed.value if isinstance(completed.value, set) else {"FINISHED"}
         except Exception as exc:
+            pointer = getattr(self, "_generation_scene_pointer", None)
+            if pointer is not None:
+                _AUTOREGEN_PENDING.pop(pointer, None)
             self._discard_pending_generation()
             self._finish_memory_measurement(context)
             self._finish_modal(context)
