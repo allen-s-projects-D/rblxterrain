@@ -1365,7 +1365,16 @@ def _draw_section_contents(layout, settings, section, properties=None, actions=N
         ]
 
     if properties:
-        _draw_grouped_properties(layout, settings, section, properties)
+        if show_notes:
+            _draw_grouped_properties(layout, settings, section, properties)
+        else:
+            # Search results should reveal matching controls immediately,
+            # without requiring users to expand their normal settings groups.
+            column = layout.column(align=True)
+            column.use_property_split = True
+            column.use_property_decorate = False
+            for identifier in properties:
+                _draw_property(column, settings, identifier)
 
     if actions:
         if show_notes:

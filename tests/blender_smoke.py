@@ -60,6 +60,8 @@ try:
             self.enabled = True
             self.scale_y = 1.0
             self.operator_calls = []
+            self.property_calls = []
+            self.panel_calls = []
             _layout_probes.append(self)
 
         def box(self):
@@ -71,13 +73,15 @@ try:
         def row(self, **_kwargs):
             return _UILayoutProbe()
 
-        def panel(self, *_args, **_kwargs):
+        def panel(self, panel_id, **_kwargs):
+            self.panel_calls.append(panel_id)
             return _UILayoutProbe(), _UILayoutProbe()
 
         def label(self, **_kwargs):
             return None
 
-        def prop(self, *_args, **_kwargs):
+        def prop(self, _data, identifier, **_kwargs):
+            self.property_calls.append(identifier)
             return None
 
         def operator(self, operator_id, **_kwargs):
@@ -105,6 +109,23 @@ try:
     # Every sidebar section belongs to one workspace, and every long-section
     # setting is assigned to a real nested group.
     assert ui_module._validate_workspace_layout()
+
+    # Search results bypass the nested settings groups and show the matching
+    # control directly instead of hiding it behind a collapsed subpanel.
+    probe_start = len(_layout_probes)
+    world_dimensions = next(
+        section for section in ui_module._SECTIONS
+        if section["id"] == "world_dimensions"
+    )
+    ui_module._draw_section_contents(
+        _UILayoutProbe(), settings, world_dimensions,
+        properties=["width"], actions=[], show_notes=False,
+    )
+    search_layouts = _layout_probes[probe_start:]
+    assert any("width" in layout.property_calls for layout in search_layouts)
+    assert not any(layout.panel_calls for layout in search_layouts)
+    _layout_probes.clear()
+
     for section in ui_module._SECTIONS:
         group_labels = ui_module._SECTION_GROUP_LABELS.get(section["id"])
         if not group_labels:
