@@ -54,6 +54,11 @@ try:
     assert settings.measurement_style == "STUDS"
     terrain_ops = importlib.import_module("rblx_terrain_studio.operators")
     units_module = importlib.import_module("rblx_terrain_studio.rblxterrain.units")
+    restricted_data_probe = type("RestrictedDataProbe", (), {})()
+    assert terrain_ops._scene_collection_from_data(restricted_data_probe) is None
+    # load_post must defer its scene scan because Blender may still expose
+    # _RestrictData while startup registration and file loading are in progress.
+    terrain_ops._apply_saved_measurement_styles(None)
     assert scene.unit_settings.system == "NONE"
     assert abs(scene.unit_settings.scale_length - 1.0) < 1e-9
     stored_width = settings.width
