@@ -928,8 +928,9 @@ try:
     assert lake_islands is not None and len(lake_islands.data.polygons) > 0
     water_collection = scene.collection.children.get("RBLX World Designer Water")
     assert water_collection is not None
-    assert water_surface in water_collection.all_objects
-    assert lake_islands in water_collection.all_objects
+    managed_water_names = {item.name for item in water_collection.all_objects}
+    assert water_surface.name in managed_water_names
+    assert lake_islands.name in managed_water_names
     lake_edge_counts = {}
     for polygon_face in water_surface.data.polygons:
         vertices = list(polygon_face.vertices)
