@@ -765,8 +765,8 @@ class RBLX_OT_add_world_region(bpy.types.Operator):
         ],
         default="POLYGON",
     )
-    width_studs: FloatProperty(name="Initial Width", default=4096.0, min=32.0, max=65536.0)
-    depth_studs: FloatProperty(name="Initial Depth", default=4096.0, min=32.0, max=65536.0)
+    width_studs: FloatProperty(name="Initial Width", default=4096.0, min=32.0, max=65536.0, unit="LENGTH")
+    depth_studs: FloatProperty(name="Initial Depth", default=4096.0, min=32.0, max=65536.0, unit="LENGTH")
 
     def execute(self, context):
         cursor = context.scene.cursor.location

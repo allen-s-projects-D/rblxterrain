@@ -31,9 +31,17 @@ Adaptive resolution changes the authoring mesh density only. Roblox production h
 
 ## RAM preflight
 
-**Estimate Generation Memory** reports the effective resolution and a conservative peak-RAM estimate before starting generation. **Generation RAM Limit (MiB)** refuses a generation request whose estimate exceeds the configured limit (default 4,096 MiB).
+**Estimate Generation Memory** reports the effective resolution and a conservative peak-RAM estimate before starting generation. **Generation RAM Limit (MiB)** refuses a generation request whose estimate exceeds the configured limit (default 512 MiB).
 
 The estimate accounts for numeric heightfield/scratch arrays, Blender mesh vertices and faces, custom attributes, and temporary construction lists. Python-list fallback storage is estimated more generously than NumPy storage. It is a planning estimate rather than an exact measurement of Blender's allocator, GPU memory, other applications, or operating-system pressure. Leave a safety margin on memory-constrained systems.
+
+## Auto regeneration
+
+**Auto Regenerate Terrain** is disabled by default because a full mesh rebuild can be expensive. When enabled, changes to terrain settings, procedural layer properties, World Designer region properties, and region-curve transforms/geometry are debounced into one rebuild after the configured quiet period (0.8 seconds by default). This is intended for iterative authoring, not for bulk scripts or large batches of edits.
+
+Auto Regenerate becomes active only after a generated terrain mesh with a valid generation signature exists. It uses the same modal generation path as the Generate / Regenerate Terrain button, so it retains the configured memory preflight, 1.1-million-vertex safety cap and Esc cancellation. A refused or cancelled generation does not retry continuously; correct the resolution or memory settings and make another edit or regenerate manually. Disable the setting before working at high resolutions or when several expensive changes are planned.
+
+The measurement-style selector is display-only and does not schedule terrain generation. Sculpt/paint editing, landform-guide application, environmental scattering, and export operations keep their dedicated update/generation actions.
 
 ## Caches
 

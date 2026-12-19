@@ -2,6 +2,11 @@
 
 All notable user-facing changes to RBLX Terrain Studio are recorded here.
 
+## Unreleased
+
+- Add debounced Auto Regenerate Terrain for scene terrain settings, procedural layer edits and World Designer region changes, while retaining the normal memory/vertex guards.
+- Add per-scene measurement styles for Roblox studs, metric units and imperial units without changing internal or exported stud coordinates.
+
 ## 1.2.0 — General defaults and workflow refinement
 
 ### Project setup

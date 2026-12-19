@@ -1,3 +1,7 @@
+## Measurement style
+
+**Measurement Style** in Quick Access controls the display and typed-input units for Blender distance fields. Available styles are Studs, Meters, Centimeters, Millimeters, Kilometers, Feet, Inches and Miles. Roblox's scale is **1 stud = 0.28 m**. Switching styles changes Blender's scene unit system and scale length; it does not rewrite stored scene values, mesh coordinates, procedural settings or Roblox exports. Internal terrain/world coordinates continue to use studs.
+
 ## World Designer regions
 
 World Designer region settings are stored on editable Blender Poly/Bezier boundary curves and are configured in the RBLX Terrain sidebar. See [WORLD_DESIGNER.md](WORLD_DESIGNER.md) for the authoring workflow.
@@ -67,6 +71,11 @@ The RBLX Terrain sidebar is organized into five workspaces: **Create** for world
 | Grid Resolution | New scenes start at 129 × 129 samples. Even values are rounded up to the next odd value. Production import tiles use exactly 4 studs per pixel, independent of this preview setting. |
 | Maximum Export Tile | Maximum export tile width/depth in studs. Images are split to stay below 4096 × 4096 pixels; default is 8192 studs. |
 | Random Seed | A random 31-bit seed is supplied for new scene settings. Click the refresh button beside Seed in Quick Access to replace it. Keep the chosen value the same for adjoining tiles or regions. |
+| Measurement Style | Display length fields in studs, metric units or imperial units. Numeric geometry/settings remain stored in Roblox studs. |
+| Auto Regenerate Terrain | When enabled, terrain-affecting scene settings, procedural layer values and World Designer region changes schedule a debounced rebuild after the first terrain mesh exists. |
+| Auto Regenerate Delay | Quiet period after the most recent edit before rebuilding; default 0.8 seconds. |
+
+Auto Regenerate uses the normal modal Generate Terrain operator. The existing memory guard and vertex limit still apply, and Esc cancels a running rebuild. Disabling Auto Regenerate cancels pending work. Changes to measurement display units do not regenerate terrain. Landform-guide application and sculpt/paint workflows continue to use their dedicated update tools.
 
 ## Landform profiles
 
