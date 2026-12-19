@@ -54,6 +54,27 @@ try:
     assert settings.measurement_style == "STUDS"
     terrain_ops = importlib.import_module("rblx_terrain_studio.operators")
     units_module = importlib.import_module("rblx_terrain_studio.rblxterrain.units")
+    restricted_data_probe = type("RestrictedDataProbe", (), {})()
+    assert terrain_ops._scene_collection_from_data(restricted_data_probe) is None
+    # Simulate Blender's restricted startup API and verify registration,
+    # load synchronization and auto-regeneration defer all scene iteration.
+    actual_bpy = terrain_ops.bpy
+    restricted_bpy = type(
+        "RestrictedBpyProbe", (),
+        {"data": restricted_data_probe, "app": actual_bpy.app},
+    )()
+    terrain_ops.bpy = restricted_bpy
+    try:
+        terrain_ops.register_auto_regeneration_handlers()
+        assert terrain_ops._apply_saved_measurement_styles_timer() == 0.1
+        terrain_ops._AUTOREGEN_PENDING[-1] = (0.0, "restricted startup scene")
+        assert terrain_ops._auto_regeneration_timer() == 0.15
+        assert -1 in terrain_ops._AUTOREGEN_PENDING
+        terrain_ops._AUTOREGEN_PENDING.pop(-1, None)
+        terrain_ops._apply_saved_measurement_styles(None)
+    finally:
+        terrain_ops.bpy = actual_bpy
+    assert terrain_ops._apply_saved_measurement_styles_timer() is None
     assert scene.unit_settings.system == "NONE"
     assert abs(scene.unit_settings.scale_length - 1.0) < 1e-9
     stored_width = settings.width

@@ -231,9 +231,15 @@ def _auto_regeneration_timer():
         return None
 
     now = time.monotonic()
+    scenes = _scene_collection_from_data(bpy.data)
+    if scenes is None:
+        # Blender can expose _RestrictData while startup scripts register.
+        # Keep the pending work queued until the scene database is available.
+        return 0.15
+
     for pointer, (deadline, scene_name) in list(_AUTOREGEN_PENDING.items()):
         scene = next(
-            (candidate for candidate in bpy.data.scenes
+            (candidate for candidate in scenes
              if candidate.as_pointer() == pointer),
             None,
         )
@@ -372,13 +378,46 @@ def _auto_regeneration_depsgraph_update(scene, depsgraph):
                 return
 
 
-@bpy.app.handlers.persistent
-def _apply_saved_measurement_styles(_unused):
-    for scene in bpy.data.scenes:
+def _scene_collection_from_data(data):
+    """Return the scene collection, or None while Blender data is restricted."""
+    try:
+        return data.scenes
+    except (AttributeError, ReferenceError, RuntimeError, TypeError):
+        return None
+
+
+def _apply_saved_measurement_styles_timer():
+    """Apply saved unit styles after Blender has finished loading its scene data."""
+    scenes = _scene_collection_from_data(bpy.data)
+    if scenes is None:
+        # The timer will retry after Blender leaves its restricted startup state.
+        return 0.1
+
+    for scene in scenes:
         try:
             _apply_measurement_style(scene, scene.rblx_terrain.measurement_style)
         except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
             continue
+    return None
+
+
+def _schedule_saved_measurement_style_sync():
+    try:
+        if not bpy.app.timers.is_registered(_apply_saved_measurement_styles_timer):
+            bpy.app.timers.register(
+                _apply_saved_measurement_styles_timer,
+                first_interval=0.1,
+                persistent=True,
+            )
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        # The depsgraph and load handlers remain as a fallback if timers are unavailable.
+        pass
+
+
+@bpy.app.handlers.persistent
+def _apply_saved_measurement_styles(_unused):
+    # load_post can run during startup too; do not inspect bpy.data in the handler.
+    _schedule_saved_measurement_style_sync()
 
 
 def register_auto_regeneration_handlers():
@@ -386,11 +425,9 @@ def register_auto_regeneration_handlers():
         bpy.app.handlers.depsgraph_update_post.append(_auto_regeneration_depsgraph_update)
     if _apply_saved_measurement_styles not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(_apply_saved_measurement_styles)
-    for scene in bpy.data.scenes:
-        try:
-            _apply_measurement_style(scene, scene.rblx_terrain.measurement_style)
-        except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
-            continue
+    # Add-on registration may occur while bpy.data is a restricted proxy.
+    # Defer scene iteration until Blender's data API becomes available.
+    _schedule_saved_measurement_style_sync()
 
 
 def unregister_auto_regeneration_handlers():
@@ -401,10 +438,10 @@ def unregister_auto_regeneration_handlers():
     ):
         if handler in handler_list:
             handler_list.remove(handler)
-    if _AUTOREGEN_TIMER_REGISTERED:
+    for timer in (_auto_regeneration_timer, _apply_saved_measurement_styles_timer):
         try:
-            if bpy.app.timers.is_registered(_auto_regeneration_timer):
-                bpy.app.timers.unregister(_auto_regeneration_timer)
+            if bpy.app.timers.is_registered(timer):
+                bpy.app.timers.unregister(timer)
         except (AttributeError, RuntimeError, ValueError):
             pass
     _AUTOREGEN_TIMER_REGISTERED = False
