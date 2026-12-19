@@ -1554,7 +1554,18 @@ class RBLX_PT_terrain(bpy.types.Panel):
                             _draw_export_tile_selector(body, context, query=query)
                         elif section["id"] == "preview_analysis":
                             draw_terrain_analysis_controls(body, context)
-                            _draw_section_contents(body, settings, section, properties=properties, actions=actions, show_notes=False)
+                            # The nested analysis panels own these controls; keep
+                            # their matching search actions from rendering twice.
+                            visible_actions = [
+                                action for action in actions
+                                if action[0] not in _ANALYSIS_PANEL_ACTION_IDS
+                            ]
+                            _draw_section_contents(
+                                body, settings, section,
+                                properties=properties,
+                                actions=visible_actions,
+                                show_notes=False,
+                            )
                             _draw_world_preview_controls(body, context)
                         else:
                             _draw_section_contents(
