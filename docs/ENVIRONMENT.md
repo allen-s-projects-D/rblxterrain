@@ -92,7 +92,7 @@ The 3D environment collision filter uses oriented BasePart bounding boxes, not e
  
 ## Preset asset collections
 
-The Terrain Presets & Asset Library can apply an **Environmental Asset Collection** preset. Its asset-key allowlist is written into the `Instances.json` generation metadata and limits candidate selection to those keys. Selection is applied before biome suitability, density, scale, collision and ecology filters, so a collection does not force unsuitable assets onto a biome or slope. Leave the scene's **Environmental Asset Keys** field empty to use the complete built-in biome mapping.
+The **Library** workspace can apply an **Environmental Asset Collection** preset. Its asset-key allowlist is written into the `Instances.json` generation metadata and limits candidate selection to those keys. Selection is applied before biome suitability, density, scale, collision and ecology filters, so a collection does not force unsuitable assets onto a biome or slope. Leave the scene's **Environmental Asset Keys** field empty to use the complete built-in biome mapping.
 
 A preset collection uses logical keys from `rblxterrain/environment.py`, not arbitrary Roblox asset IDs. The companion continues to resolve those keys against the replaceable Models/BaseParts in `ServerStorage/RBLXTerrainAssets`. A custom production model can replace a supported key without changing the preset JSON.
 

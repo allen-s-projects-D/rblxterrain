@@ -69,7 +69,7 @@ The built-in catalog is data/terrain_presets.json; the portable schema and user-
 
 The **Refresh Asset Browser** action creates one marked .blend object proxy per preset, writes the catalog hierarchy to blender_assets.cats.txt, and registers the folder as the **RBLX Terrain Presets** local Asset Library. The proxy object's custom property retains its JSON preset ID.
 
-In Blender's Asset Browser, choose the **RBLX Terrain Presets** library and browse the **RBLX Terrain** catalogs. Drag a preset proxy into the scene, select it, then click **Apply Active Asset Browser Item**. The proxy is an authoring handle and preview, not a production mountain mesh, water surface, Roblox Model or terrain deformation. The JSON definition remains the canonical preset.
+In Blender's Asset Browser, choose the **RBLX Terrain Presets** library and browse the **RBLX Terrain** catalogs. Drag a preset proxy into the scene, select it, then click **Apply Active Asset**. The proxy is an authoring handle and preview, not a production mountain mesh, water surface, Roblox Model or terrain deformation. The JSON definition remains the canonical preset.
 
 The local Asset Browser directory is compatible with the supported Blender 4.5 LTS, 5.2 and 5.3 builds. Asset library preferences are per-user; refresh rebuilds the generated proxy files and ensures the local library registration exists.
 
