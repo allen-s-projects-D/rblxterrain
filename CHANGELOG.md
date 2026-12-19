@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Cache normalized sidebar search metadata per Blender RNA schema and parse query terms once per draw to reduce repeated work while typing.
+- Use the dedicated World Designer collection for search, generation and export region traversal instead of scanning every scene object.
+- Replace per-sample pickle allocation in the pure-Python field digest fallback with a contiguous float64 buffer; benchmark digest time separately.
 - Unified Interactive Analysis & Visualization with the Export workspace instead of registering it as a separate sidebar panel; standardized its nested control groups.
 - Added pinned Quick Access controls for Generate / Regenerate Terrain, generation-memory estimation, and frequently used world setup values.
 

@@ -43,6 +43,7 @@ try:
     scene = bpy.context.scene
     settings = scene.rblx_terrain
     ui_module = importlib.import_module("rblx_terrain_studio.ui")
+    world_designer_module = importlib.import_module("rblx_terrain_studio.world_designer")
     analysis_ops = importlib.import_module("rblx_terrain_studio.analysis_ops")
     # Versioned JSON presets are applied through the existing authoring systems.
     preset_ops = importlib.import_module("rblx_terrain_studio.preset_ops")
@@ -143,6 +144,23 @@ try:
         "rblx_terrain_analysis_contours",
         "rblx_terrain_analysis_statistics",
     }.issubset(analysis_panels)
+
+    # Search metadata is built once per Blender RNA settings schema and reused
+    # for each query rather than resolving every label during every keystroke.
+    ui_module.clear_search_caches()
+    search_index = ui_module._search_index_for(settings)
+    assert ui_module._search_index_for(settings) is search_index
+    assert ui_module._query_terms("RIVER Discharge") == ("river", "discharge")
+    river_section = next(
+        section for section in ui_module._SECTIONS
+        if section["id"] == "site_shaping"
+    )
+    river_properties, _, _ = ui_module._matching_section_entries(
+        settings, river_section, "river discharge",
+        search_index=search_index,
+        query_terms=ui_module._query_terms("river discharge"),
+    )
+    assert "river_discharge_m3_s" in river_properties
 
     # Search results bypass the nested settings groups and show the matching
     # control directly instead of hiding it behind a collapsed subpanel.
@@ -774,6 +792,13 @@ try:
     assert region.rblx_world_region.is_region
     region_collection = bpy.data.collections.get("RBLX World Regions")
     assert region_collection is not None and region in region_collection.objects[:]
+    listed_regions = list(world_designer_module.iter_world_region_objects(scene))
+    assert region in listed_regions
+    assert all(item.type == "CURVE" and item.rblx_world_region.is_region for item in listed_regions)
+    collected_names = {
+        item["name"] for item in world_designer_module.collect_world_region_specs(scene)
+    }
+    assert region.name in collected_names
     assert "feature_type" in region.rblx_world_region.bl_rna.properties
     assert "lake_depth_studs" in region.rblx_world_region.bl_rna.properties
     assert "lake_outlet_mode" in region.rblx_world_region.bl_rna.properties

@@ -39,6 +39,14 @@ The estimate accounts for numeric heightfield/scratch arrays, Blender mesh verti
 
 The cache does not reuse results when elevation samples, dimensions or values change. It therefore cannot cause an edited heightfield to reuse an unrelated drainage field.
 
+## Sidebar search and large-scene traversal
+
+The global sidebar search builds a normalized index of property labels, aliases, section names and action keywords once per Blender RNA settings schema. Keystrokes reuse that index and parse the query terms once per draw; the cache is cleared when the extension registers or unregisters. Search matches retain the same all-terms behavior.
+
+World Designer region curves live in the **RBLX World Regions** collection. Sidebar listing, generation signatures, export policies and region-bound stamping iterate that collection rather than every object in a large terrain scene. Existing scenes without the collection retain a compatibility fallback to the scene object list.
+
+The pure-Python field digest path packs values into one contiguous float64 buffer instead of allocating a pickle object for every sample. Both the NumPy and fallback paths use the same canonical big-endian float64 representation, and the workstation benchmark reports the digest stage separately so cache-key cost is visible.
+
 ## Local region regeneration
 
 World Designer already stores the previous and current region bounds and writes terrain elevations only within their union, including the feather transition. The ordered regional stack is recomputed to preserve overlapping priorities and downstream layers, while untouched mesh vertices remain unchanged. Manual sculpt offsets, material paint and biome overrides remain separate edit layers.

@@ -585,14 +585,22 @@ def sync_region_water_surfaces(scene):
                 bpy.data.meshes.remove(old_mesh)
 
 
+def iter_world_region_objects(scene):
+    """Yield region curves from their dedicated collection, avoiding full-scene scans."""
+    collection = scene.collection.children.get("RBLX World Regions")
+    candidates = collection.all_objects if collection is not None else scene.objects
+    for obj in candidates:
+        settings = getattr(obj, "rblx_world_region", None)
+        if obj.type == "CURVE" and settings is not None and settings.is_region:
+            yield obj
+
+
 def collect_world_region_specs(scene):
     """Collect enabled scene regions in stable name order."""
     specs = []
-    for obj in scene.objects:
-        if obj.type != "CURVE" or not getattr(obj, "rblx_world_region", None):
-            continue
+    for obj in iter_world_region_objects(scene):
         settings = obj.rblx_world_region
-        if not settings.is_region or not settings.enabled:
+        if not settings.enabled:
             continue
         polygon = _curve_world_polygon(obj)
         specs.append({
@@ -632,11 +640,8 @@ def collect_world_export_specs(scene):
     """Collect export-only region policies without changing terrain generation signatures."""
     specs = collect_world_region_specs(scene)
     objects = {
-        obj.name: obj for obj in scene.objects
-        if obj.type == "CURVE"
-        and getattr(obj, "rblx_world_region", None)
-        and obj.rblx_world_region.is_region
-        and obj.rblx_world_region.enabled
+        obj.name: obj for obj in iter_world_region_objects(scene)
+        if obj.rblx_world_region.enabled
     }
     for spec in specs:
         obj = objects.get(spec["name"])
@@ -651,10 +656,8 @@ def collect_world_export_specs(scene):
 
 def stamp_region_bounds(scene):
     """Remember the last generated bounds so region edits can restore old coverage."""
-    for obj in scene.objects:
-        settings = getattr(obj, "rblx_world_region", None)
-        if obj.type != "CURVE" or settings is None or not settings.is_region:
-            continue
+    for obj in iter_world_region_objects(scene):
+        settings = obj.rblx_world_region
         try:
             padding = settings.transition_distance_studs
             obj["rblx_world_region_last_bounds"] = list(

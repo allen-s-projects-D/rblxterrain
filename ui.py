@@ -1,11 +1,17 @@
 # SPDX-License-Identifier: MIT
 """Searchable, collapsible sidebar interface for RBLX Terrain Studio."""
 
+from functools import lru_cache
+
 import bpy
 
 from .operators import CLASSES
 from .blender_compat import register_classes, unregister_classes
-from .world_designer import CLASSES as WORLD_DESIGNER_CLASSES, RBLX_PG_WorldRegion
+from .world_designer import (
+    CLASSES as WORLD_DESIGNER_CLASSES,
+    RBLX_PG_WorldRegion,
+    iter_world_region_objects,
+)
 from .hydrology_ops import CLASSES as HYDROLOGY_CLASSES
 from .layer_ops import CLASSES as LAYER_CLASSES, ensure_default_layer_stack
 from .landform_ops import CLASSES as LANDFORM_CLASSES, RBLX_PG_LandformGuide
@@ -764,39 +770,122 @@ _PROPERTY_ENABLE_RULES = {
 }
 
 
+# Static property labels and aliases are expensive to reconstruct from Blender's
+# RNA API on every keystroke. Cache them by RNA schema and reuse normalized text.
+_PROPERTY_LABEL_CACHE = {}
+_SEARCH_INDEX_CACHE = {}
+
+
+@lru_cache(maxsize=8192)
 def _normalize_search_text(value):
     return str(value or "").replace("_", " ").replace("-", " ").casefold()
 
 
+@lru_cache(maxsize=512)
+def _query_terms(query):
+    return tuple(
+        _normalize_search_text(word)
+        for word in str(query or "").split()
+        if word
+    )
+
+
+def _matches_search_blob(terms, searchable_text):
+    return not terms or all(term in searchable_text for term in terms)
+
+
 def _matches_query(query, *values):
     """Match every query word against the combined searchable labels."""
-    terms = [_normalize_search_text(word) for word in str(query or "").split() if word]
+    terms = _query_terms(query)
     if not terms:
         return True
-    haystack = " ".join(_normalize_search_text(value) for value in values if value)
-    return all(term in haystack for term in terms)
+    haystack = " ".join(
+        _normalize_search_text(value) for value in values if value
+    )
+    return _matches_search_blob(terms, haystack)
+
+
+def _settings_rna_identifier(settings):
+    rna = getattr(settings, "bl_rna", None)
+    return getattr(rna, "identifier", type(settings).__qualname__)
 
 
 def _property_label(settings, identifier):
+    cache_key = (_settings_rna_identifier(settings), str(identifier))
+    cached = _PROPERTY_LABEL_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
     try:
         descriptor = settings.bl_rna.properties.get(identifier)
-        return descriptor.name if descriptor is not None else identifier
+        label = descriptor.name if descriptor is not None else identifier
     except (AttributeError, TypeError):
-        return identifier
+        label = identifier
+    _PROPERTY_LABEL_CACHE[cache_key] = label
+    return label
+
+
+def _build_search_index(settings):
+    sections = {}
+    property_texts = {}
+    for section in _SECTIONS:
+        section_properties = []
+        for identifier in section.get("properties", ()):
+            searchable_text = _normalize_search_text(" ".join((
+                identifier,
+                _property_label(settings, identifier),
+                *_PROPERTY_ALIASES.get(identifier, ()),
+            )))
+            section_properties.append((identifier, searchable_text))
+            property_texts[identifier] = searchable_text
+
+        section_actions = []
+        for action in section.get("actions", ()):
+            operator_id, label, _icon, keywords = action
+            searchable_text = _normalize_search_text(" ".join((
+                operator_id, label, *keywords,
+            )))
+            section_actions.append((action, searchable_text))
+
+        sections[section["id"]] = {
+            "title": _normalize_search_text(section["title"]),
+            "properties": tuple(section_properties),
+            "actions": tuple(section_actions),
+        }
+    return {"sections": sections, "property_texts": property_texts}
+
+
+def _search_index_for(settings):
+    schema_id = _settings_rna_identifier(settings)
+    index = _SEARCH_INDEX_CACHE.get(schema_id)
+    if index is None:
+        index = _build_search_index(settings)
+        _SEARCH_INDEX_CACHE[schema_id] = index
+    return index
+
+
+def clear_search_caches():
+    """Drop metadata caches when Blender registers or unregisters the add-on."""
+    _SEARCH_INDEX_CACHE.clear()
+    _PROPERTY_LABEL_CACHE.clear()
+    _normalize_search_text.cache_clear()
+    _query_terms.cache_clear()
 
 
 def _property_matches(settings, identifier, query):
-    return _matches_query(
-        query,
-        identifier,
-        _property_label(settings, identifier),
-        *_PROPERTY_ALIASES.get(identifier, ()),
-    )
+    searchable_text = _search_index_for(settings)["property_texts"].get(identifier)
+    if searchable_text is None:
+        searchable_text = _normalize_search_text(" ".join((
+            identifier,
+            _property_label(settings, identifier),
+            *_PROPERTY_ALIASES.get(identifier, ()),
+        )))
+    return _matches_search_blob(_query_terms(query), searchable_text)
 
 
 def _action_matches(action, query):
     operator_id, label, _icon, keywords = action
-    return _matches_query(query, operator_id, label, *keywords)
+    searchable_text = _normalize_search_text(" ".join((operator_id, label, *keywords)))
+    return _matches_search_blob(_query_terms(query), searchable_text)
 
 
 def _conditions_met(settings, identifier):
@@ -853,7 +942,8 @@ _REGION_PROPERTY_ALIASES = {
 }
 
 
-def _matching_region_properties(region_settings, query):
+def _matching_region_properties(region_settings, query, query_terms=None):
+    terms = _query_terms(query) if query_terms is None else query_terms
     matches = []
     for identifier in (
         "enabled", "feature_type", "region_profile", "climate_profile", "biome",
@@ -866,13 +956,13 @@ def _matching_region_properties(region_settings, query):
         "macro_relief", "hill_relief", "mountain_relief", "ridge_frequency",
         "range_direction", "ridge_sharpness", "valley_strength", "seed_offset",
     ):
-        descriptor = region_settings.bl_rna.properties.get(identifier)
-        label = descriptor.name if descriptor is not None else identifier
+        label = _property_label(region_settings, identifier)
         current_value = getattr(region_settings, identifier, "")
-        if _matches_query(
-            query, identifier, label, current_value,
-            *_REGION_PROPERTY_ALIASES.get(identifier, ())
-        ):
+        searchable_text = _normalize_search_text(" ".join((
+            identifier, label, str(current_value),
+            *_REGION_PROPERTY_ALIASES.get(identifier, ()),
+        )))
+        if _matches_search_blob(terms, searchable_text):
             matches.append(identifier)
     return matches
 
@@ -998,7 +1088,7 @@ def _draw_terrain_layer_stack(layout, context, actions=None, show_notes=True):
     )
 
 
-def _draw_world_designer(layout, context, query=None, actions=None):
+def _draw_world_designer(layout, context, query=None, actions=None, query_terms=None):
     """Draw the World Designer controls and the selected region's settings."""
     actions = list(
         _SECTIONS[0].get("actions", ()) if actions is None else actions
@@ -1015,13 +1105,14 @@ def _draw_world_designer(layout, context, query=None, actions=None):
         else:
             action_column.operator(operator_id, text=label, icon=icon)
 
+    terms = _query_terms(query) if query_terms is None else query_terms
     region_objects = sorted(
         (
-            obj for obj in context.scene.objects
-            if obj.type == "CURVE"
-            and getattr(obj, "rblx_world_region", None)
-            and obj.rblx_world_region.is_region
-            and (not query or _matches_query(query, obj.name, "world region", "boundary"))
+            obj for obj in iter_world_region_objects(context.scene)
+            if not query or _matches_search_blob(
+                terms,
+                _normalize_search_text(" ".join((obj.name, "world region", "boundary"))),
+            )
         ),
         key=lambda obj: obj.name.casefold(),
     )
@@ -1056,7 +1147,7 @@ def _draw_world_designer(layout, context, query=None, actions=None):
     layout.separator(factor=0.8)
     layout.label(text=active.name, icon="OUTLINER_OB_CURVE")
     if query:
-        properties = _matching_region_properties(region_settings, query)
+        properties = _matching_region_properties(region_settings, query, query_terms=terms)
     else:
         properties = [
             "enabled", "feature_type", "region_profile", "climate_profile", "biome",
@@ -1157,17 +1248,21 @@ def _draw_quick_access(layout, context):
     seed.prop(settings, "seed", text="Seed")
 
 
-def _draw_export_tile_selector(layout, context, query=None):
+def _draw_export_tile_selector(layout, context, query=None, query_terms=None):
     """Draw the interactive tile inclusion list created by Preview Roblox World Export."""
     settings = context.scene.rblx_terrain
     if not settings.export_preview_ready or not len(settings.export_tiles):
         layout.label(text="Run Preview Roblox World Export to build the tile grid.", icon="INFO")
         return
+    terms = _query_terms(query) if query_terms is None else query_terms
     visible = [
         item for item in settings.export_tiles
-        if not query or _matches_query(
-            query, item.tile_name, "export tile", "tile selection",
-            str(item.row), str(item.column),
+        if not query or _matches_search_blob(
+            terms,
+            _normalize_search_text(" ".join((
+                item.tile_name, "export tile", "tile selection",
+                str(item.row), str(item.column),
+            ))),
         )
     ]
     selected_count = sum(1 for item in settings.export_tiles if item.include)
@@ -1292,15 +1387,31 @@ def _draw_landform_section(layout, context, actions=None, show_notes=True):
             icon="CHECKMARK",
         )
 
-def _matching_section_entries(settings, section, query):
-    section_match = _matches_query(query, section["title"])
+def _matching_section_entries(settings, section, query, search_index=None, query_terms=None):
+    """Return matching controls using the per-schema pre-normalized search index."""
+    terms = _query_terms(query) if query_terms is None else query_terms
+    index = _search_index_for(settings) if search_index is None else search_index
+    section_index = index["sections"].get(section["id"])
+    if section_index is None:
+        section_match = _matches_query(query, section["title"])
+        properties = [
+            identifier for identifier in section.get("properties", ())
+            if section_match or _property_matches(settings, identifier, query)
+        ]
+        actions = [
+            action for action in section.get("actions", ())
+            if section_match or _action_matches(action, query)
+        ]
+        return properties, actions, section_match
+
+    section_match = _matches_search_blob(terms, section_index["title"])
     properties = [
-        identifier for identifier in section.get("properties", ())
-        if section_match or _property_matches(settings, identifier, query)
+        identifier for identifier, searchable_text in section_index["properties"]
+        if section_match or _matches_search_blob(terms, searchable_text)
     ]
     actions = [
-        action for action in section.get("actions", ())
-        if section_match or _action_matches(action, query)
+        action for action, searchable_text in section_index["actions"]
+        if section_match or _matches_search_blob(terms, searchable_text)
     ]
     return properties, actions, section_match
 
@@ -1481,6 +1592,8 @@ class RBLX_PT_terrain(bpy.types.Panel):
     def draw(self, context):
         settings = context.scene.rblx_terrain
         query = context.scene.rblx_terrain_search.strip()
+        query_terms = _query_terms(query) if query else ()
+        search_index = _search_index_for(settings) if query else None
         layout = self.layout
 
         search_row = layout.row(align=True)
@@ -1508,7 +1621,9 @@ class RBLX_PT_terrain(bpy.types.Panel):
             result_count = 0
             for section in _SECTIONS:
                 properties, actions, section_match = _matching_section_entries(
-                    settings, section, query
+                    settings, section, query,
+                    search_index=search_index,
+                    query_terms=query_terms,
                 )
                 if section["id"] == "world_dimensions":
                     properties = [
@@ -1527,7 +1642,7 @@ class RBLX_PT_terrain(bpy.types.Panel):
                             and getattr(active, "rblx_world_region", None)
                             and active.rblx_world_region.is_region):
                         region_properties = _matching_region_properties(
-                            active.rblx_world_region, query
+                            active.rblx_world_region, query, query_terms=query_terms
                         )
                 if properties or actions or region_properties:
                     matches.append((section, properties, actions))
@@ -1551,7 +1666,8 @@ class RBLX_PT_terrain(bpy.types.Panel):
                             _draw_terrain_preset_section(body, context)
                         elif section["id"] == "world_designer":
                             _draw_world_designer(
-                                body, context, query=query, actions=actions
+                                body, context, query=query, actions=actions,
+                                query_terms=query_terms,
                             )
                         elif section["id"] == "procedural_layers":
                             _draw_terrain_layer_stack(
@@ -1566,7 +1682,7 @@ class RBLX_PT_terrain(bpy.types.Panel):
                                 body, settings, section, properties=properties,
                                 actions=actions, show_notes=False,
                             )
-                            _draw_export_tile_selector(body, context, query=query)
+                            _draw_export_tile_selector(body, context, query=query, query_terms=query_terms)
                         elif section["id"] == "preview_analysis":
                             draw_terrain_analysis_controls(body, context)
                             # The nested analysis panels own these controls; keep
@@ -1638,6 +1754,7 @@ class RBLX_PT_terrain(bpy.types.Panel):
 
 def register():
     register_classes(LAYER_CLASSES + CLASSES + WORLD_DESIGNER_CLASSES + HYDROLOGY_CLASSES + LANDFORM_CLASSES + (RBLX_OT_clear_ui_search, RBLX_PT_terrain) + ANALYSIS_CLASSES + PRESET_CLASSES)
+    clear_search_caches()
     bpy.types.Object.rblx_world_region = bpy.props.PointerProperty(type=RBLX_PG_WorldRegion)
     bpy.types.Object.rblx_landform = bpy.props.PointerProperty(type=RBLX_PG_LandformGuide)
     bpy.types.Scene.rblx_terrain_workspace = bpy.props.EnumProperty(
@@ -1667,6 +1784,7 @@ def register():
 
 
 def unregister():
+    clear_search_caches()
     if hasattr(bpy.types.Object, "rblx_landform"):
         del bpy.types.Object.rblx_landform
     if hasattr(bpy.types.Object, "rblx_world_region"):

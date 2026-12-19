@@ -4,9 +4,11 @@ import os
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
+from rblxterrain.cache import grid_digest
 from rblxterrain.performance import (
     resolve_resolution,
     estimate_generation_memory,
@@ -16,6 +18,23 @@ from rblxterrain.performance import (
     adaptive_sample_indices,
     adaptive_sample_indices_flat,
 )
+
+
+class GridDigestTests(unittest.TestCase):
+    def test_numpy_and_pure_python_digest_paths_are_identical(self):
+        grid = [
+            [0.0, 1.25, -2.5],
+            [3.75, 4.0, 8.125],
+        ]
+        numpy_digest = grid_digest(grid)
+        with patch.dict(sys.modules, {"numpy": None}):
+            fallback_digest = grid_digest(grid)
+        self.assertEqual(numpy_digest, fallback_digest)
+
+    def test_digest_changes_when_a_sample_changes(self):
+        original = [[0.0, 1.0], [2.0, 3.0]]
+        changed = [[0.0, 1.0], [2.0, 3.0001]]
+        self.assertNotEqual(grid_digest(original), grid_digest(changed))
 
 
 class ResolutionAndMemoryTests(unittest.TestCase):
