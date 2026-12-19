@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "rblx_terrain_studio"
-version = "0.14.0"
+version = "1.0.0"
 name = "RBLX Terrain Studio"
 tagline = "Environmental scattering and Roblox terrain authoring"
 maintainer = "RBLX Terrain Studio contributors"

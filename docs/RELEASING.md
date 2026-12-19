@@ -5,7 +5,7 @@ The repository publishes GitHub Releases from semantic-version tags. A release t
 ## Cut a release
 
 1. Update `version` in `blender_manifest.toml` and the matching `bl_info["version"]` tuple in `__init__.py`.
-2. Update the installation ZIP version in `README.md` and any release-facing documentation.
+2. Update the installation ZIP version in `README.md`, refresh release-facing UI documentation, and add the version's summary to `CHANGELOG.md`.
 3. Merge the version change to `main` and confirm the normal CI workflows pass.
 4. Create and push an annotated tag from the release commit:
 

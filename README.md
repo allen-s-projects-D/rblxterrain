@@ -2,6 +2,9 @@
 
 A procedural Blender terrain authoring and interchange extension for configurable world-building workflows.
 
+RBLX Terrain Studio 1.0 introduces a task-oriented sidebar with five workspaces: **Create** for world setup and procedural generation, **Shape** for regions and terrain editing, **Surface** for materials and environmental placement, **Export** for previews and Roblox packages, and **Library** for reusable presets. The search field remains global across all workspaces.
+
+
 Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and newer**, with no upper version cap. The 3.6 line is intentionally unsupported because its LTS support ended in June 2025.
 
 ## Feature set
@@ -93,9 +96,9 @@ The raster payload estimate uses uncompressed height/color/biome image and raw-s
 
 RBLX Terrain Studio includes a schema-validated JSON preset library for mountain formations, river and lake configurations, regional terrain, biome/climate profiles, environmental asset collections, cave configurations and Roblox material profiles. The library includes built-in starting presets and stores user presets in Blender's per-user configuration directory. Import and export individual `.json` files to share them.
 
-The **Terrain Presets & Asset Library** sidebar section applies a preset to the existing authoring systems. Mountain formations create editable landform guides; lake and regional presets create editable World Designer boundaries; river, biome and cave presets update their corresponding settings; material profiles install a local palette JSON; environmental collections constrain the exported asset keys to the selected supported set.
+Open the **Library** workspace to apply a preset to the existing authoring systems. Mountain formations create editable landform guides; lake and regional presets create editable World Designer boundaries; river, biome and cave presets update their corresponding settings; material profiles install a local palette JSON; environmental collections constrain the exported asset keys to the selected supported set. Use **Save Current Settings as Preset** to capture the current guide or settings. Built-in presets are protected; only user presets can be deleted.
 
-**Refresh Asset Browser** writes reusable, marked `.blend` proxy assets with preset IDs and categorized Asset Browser metadata, then registers the local folder as a Blender Asset Library. Drag an asset proxy into the scene and use **Apply Active Asset Browser Item**, or choose the matching JSON preset from the sidebar. Proxies are handles to preset definitions, not finished Roblox models.
+**Refresh Asset Browser** writes reusable, marked `.blend` proxy assets with preset IDs and categorized Asset Browser metadata, then registers the local folder as a Blender Asset Library. Drag an asset proxy into the scene and use **Apply Active Asset**, or choose the matching JSON preset from the Library workspace. Proxies are handles to preset definitions, not finished Roblox models.
 
 Environmental asset collections select among the extension's supported placement keys. Production Models, meshes and textures remain replaceable user-provided templates in `ServerStorage/RBLXTerrainAssets`; the preset library does not bundle Roblox inventory assets. See [docs/PRESETS.md](docs/PRESETS.md).
  
@@ -121,7 +124,7 @@ python scripts/build_extension.py
 
 For Blender 4.5 LTS and newer, choose **Edit → Preferences → Get Extensions → Install from Disk** and select:
 
-`dist/rblx_terrain_studio-0.14.0.zip`
+`dist/rblx_terrain_studio-1.0.0.zip`
 
 The script also produces a manual add-on ZIP for environments that use the legacy add-on installer. It does **not** restore Blender 3.6 compatibility.
 
