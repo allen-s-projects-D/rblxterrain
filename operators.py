@@ -608,7 +608,8 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     reference_elevation_offset_studs: FloatProperty(
         name="Reference Elevation Offset", description="Raise or lower the imported DEM relative to sea level",
         default=0.0, min=-16384.0, max=16384.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     cryosphere_enabled: BoolProperty(name="Simulate Snowpack & Glacier Ice", default=False)
     cryosphere_years: IntProperty(name="Simulation Years", default=12, min=1, max=100)
     cryosphere_annual_precipitation_m: FloatProperty(name="Annual Precipitation (m)", default=1.4, min=0.0, max=20.0)
@@ -678,25 +679,32 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     )
     hydrology_channel_width_studs: FloatProperty(
         name="Main Channel Width", default=16.0, min=2.0, max=512.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     hydrology_channel_depth_studs: FloatProperty(
         name="Main Channel Depth", default=6.0, min=0.25, max=128.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     hydrology_valley_width_studs: FloatProperty(
         name="River Valley Width", default=128.0, min=8.0, max=4096.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     hydrology_valley_depth_studs: FloatProperty(
         name="River Valley Depth", default=12.0, min=0.0, max=256.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     hydrology_water_base_depth_studs: FloatProperty(
         name="Base River Water Depth", default=1.5, min=0.1, max=64.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     hydrology_water_depth_scale_studs: FloatProperty(
         name="Flow Depth Scale", default=2.5, min=0.0, max=64.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     hydrology_waterfall_drop_threshold_studs: FloatProperty(
         name="Waterfall Drop Threshold", default=8.0, min=0.5, max=512.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     hydrology_create_water_geometry: BoolProperty(
         name="Generate Water Geometry", default=True,
     )
@@ -707,31 +715,40 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
     # Coastal profile controls.
     coastal_beach_width_studs: FloatProperty(
         name="Beach Width", default=48.0, min=0.0, max=2048.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     coastal_beach_height_studs: FloatProperty(
         name="Beach Rise", default=2.0, min=0.0, max=128.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     coastal_tidal_flat_width_studs: FloatProperty(
         name="Tidal Flat Width", default=36.0, min=0.0, max=2048.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     coastal_tidal_flat_depth_studs: FloatProperty(
         name="Tidal Flat Depth", default=1.25, min=0.0, max=64.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     coastal_cliff_band_width_studs: FloatProperty(
         name="Coastal Cliff Band", default=24.0, min=0.0, max=1024.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     coastal_cliff_lip_height_studs: FloatProperty(
         name="Coastal Cliff Lip", default=18.0, min=0.0, max=512.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     coastal_island_spacing_studs: FloatProperty(
         name="Offshore Island Spacing", default=900.0, min=64.0, max=8192.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     coastal_island_radius_studs: FloatProperty(
         name="Offshore Island Radius", default=72.0, min=8.0, max=1024.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     coastal_island_peak_height_studs: FloatProperty(
         name="Offshore Island Relief", default=28.0, min=0.0, max=512.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     coastal_generate_islands: BoolProperty(
         name="Generate Offshore Islands", default=True,
     )
@@ -850,7 +867,8 @@ class RBLXTerrainSettings(bpy.types.PropertyGroup):
         name="Water Influence Distance",
         description="World-space falloff for lowland moisture and shoreline material transitions",
         default=160.0, min=8.0, max=4096.0,
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     cave_count: IntProperty(name="Cave Networks", default=2, min=0, max=8)
     cave_radius_studs: FloatProperty(name="Cave Radius", default=12.0, min=4.0, max=64.0, unit="LENGTH")
     manual_cave_radius_studs: FloatProperty(name="Manual Cave Radius", default=10.0, min=2.0, max=64.0, unit="LENGTH")
@@ -1365,12 +1383,12 @@ class RBLX_OT_import_reference_dem(bpy.types.Operator):
         name="Horizontal Units to Studs",
         description="Multiply source horizontal map units by this factor; use about 3.571 for metres",
         default=1.0 / 0.28, min=0.0001, max=10000.0,
-    , unit="LENGTH")
+    )
     vertical_units_to_studs: FloatProperty(
         name="Vertical Units to Studs",
         description="Multiply source elevation units by this factor before normalization",
         default=1.0 / 0.28, min=0.0001, max=10000.0,
-    , unit="LENGTH")
+    )
     srtm_cell_spacing_m: FloatProperty(
         name="Other HGT Cell Spacing (m)",
         description="Fallback spacing for non-standard HGT dimensions; standard 1201/3601 tiles are detected automatically",

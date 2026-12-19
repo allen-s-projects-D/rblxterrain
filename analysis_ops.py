@@ -76,11 +76,13 @@ class RBLX_PG_AnalysisSettings(bpy.types.PropertyGroup):
     contour_interval: FloatProperty(
         name="Contour Interval", default=25.0, min=0.25, max=4096.0,
         description="Vertical elevation spacing between contour lines",
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     cross_section_spacing: FloatProperty(
         name="Cross-section Spacing", default=8.0, min=1.0, max=512.0,
         description="Distance between samples taken along the selected curve",
-    , unit="LENGTH")
+        unit="LENGTH",
+    )
     statistics_source: StringProperty(default="")
     statistics_text: StringProperty(default="")
 
