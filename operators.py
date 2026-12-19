@@ -298,6 +298,17 @@ def _auto_regeneration_timer():
     return 0.15
 
 
+def _make_auto_regeneration_update(previous):
+    """Wrap an existing Blender property update with a strict two-argument callback."""
+    def update(owner, context):
+        if previous is not None:
+            previous(owner, context)
+        _schedule_auto_regeneration_from_owner(owner, context)
+
+    update._rblxterrain_auto_regenerate_wrapper = True
+    return update
+
+
 def prepare_auto_regeneration_callbacks(layer_class, region_class):
     """Attach debounced updates to settings, layer fields and World Designer fields."""
     classes = (RBLXTerrainSettings, layer_class, region_class)
@@ -319,13 +330,7 @@ def prepare_auto_regeneration_callbacks(layer_class, region_class):
             if getattr(previous, "_rblxterrain_auto_regenerate_wrapper", False):
                 continue
 
-            def update(owner, context, _previous=previous):
-                if _previous is not None:
-                    _previous(owner, context)
-                _schedule_auto_regeneration_from_owner(owner, context)
-
-            update._rblxterrain_auto_regenerate_wrapper = True
-            keywords["update"] = update
+            keywords["update"] = _make_auto_regeneration_update(previous)
 
 
 @bpy.app.handlers.persistent
