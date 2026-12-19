@@ -2,11 +2,15 @@
 
 All notable user-facing changes to RBLX Terrain Studio are recorded here.
 
-## Unreleased
+## 1.2.0 — General defaults and workflow refinement
 
+### Project setup
 - Replace the inherited 36,864-stud default footprint, 257-sample grid, fixed seed 42 and 4 GiB memory budget with a 2,048-stud footprint, 129-sample grid, randomized seed and 512 MiB starter budget.
-- Add a one-click random seed control beside the Seed field in Quick Access and refine the Quick Access hierarchy and spacing.
-- Rename the default Great Lake Basin layer to the generic Lake Basins layer so new projects do not inherit project-specific naming.
+- Add a one-click random seed control beside the Seed field in Quick Access.
+- Rename the default Great Lake Basin layer to the generic Lake Basins layer so new projects do not inherit project-specific geography.
+
+### Quick Access
+- Refine the Quick Access hierarchy and spacing while keeping frequent generation actions and world setup controls visible.
 
 ## 1.1.0 — Sidebar and performance update
 
