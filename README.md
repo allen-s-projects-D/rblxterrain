@@ -2,7 +2,7 @@
 
 A procedural Blender terrain authoring and interchange extension for configurable world-building workflows.
 
-RBLX Terrain Studio 1.0 introduces a task-oriented sidebar with five workspaces: **Create** for world setup and procedural generation, **Shape** for regions and terrain editing, **Surface** for materials and environmental placement, **Export** for previews and Roblox packages, and **Library** for reusable presets. The search field remains global across all workspaces.
+RBLX Terrain Studio 1.1 builds on the task-oriented sidebar introduced in 1.0. Its five workspaces are **Create** for world setup and procedural generation, **Shape** for regions and terrain editing, **Surface** for materials and environmental placement, **Export** for analysis, previews and Roblox packages, and **Library** for reusable presets. The Export workspace contains Interactive Analysis & Visualization, while pinned Quick Access keeps Generate / Regenerate Terrain, memory estimation and frequently used world setup values visible above workspace navigation. Global search remains available across all workspaces.
 
 
 Primary target: Blender **5.3.1**. Supported baseline: Blender **4.5 LTS and newer**, with no upper version cap. The 3.6 line is intentionally unsupported because its LTS support ended in June 2025.
@@ -124,7 +124,7 @@ python scripts/build_extension.py
 
 For Blender 4.5 LTS and newer, choose **Edit → Preferences → Get Extensions → Install from Disk** and select:
 
-`dist/rblx_terrain_studio-1.0.0.zip`
+`dist/rblx_terrain_studio-1.1.0.zip`
 
 The script also produces a manual add-on ZIP for environments that use the legacy add-on installer. It does **not** restore Blender 3.6 compatibility.
 
