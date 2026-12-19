@@ -61,13 +61,13 @@ try:
     settings.measurement_style = "METERS"
     assert scene.unit_settings.system == "METRIC"
     assert scene.unit_settings.length_unit == "METERS"
-    assert abs(scene.unit_settings.scale_length - units_module.ROBLOX_STUD_METERS)) < 1e-6
+    assert abs(scene.unit_settings.scale_length - units_module.ROBLOX_STUD_METERS) < 1e-6
     assert settings.width == stored_width
     assert terrain_ops._terrain_generation_field_signature(settings, scene) == base_signature
     settings.measurement_style = "FEET"
     assert scene.unit_settings.system == "IMPERIAL"
     assert scene.unit_settings.length_unit == "FEET"
-    assert abs(scene.unit_settings.scale_length - units_module.ROBLOX_STUD_METERS)) < 1e-6
+    assert abs(scene.unit_settings.scale_length - units_module.ROBLOX_STUD_METERS) < 1e-6
     settings.measurement_style = "STUDS"
     assert scene.unit_settings.system == "NONE"
     assert settings.width == stored_width
