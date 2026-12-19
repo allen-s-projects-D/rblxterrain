@@ -268,7 +268,7 @@ jobs:
 
           # Verify the bytes GitHub now serves for every checksummed file.
           while read -r expected_hash filename; do
-            actual_digest="$(gh api "$ASSETS_API" --jq --arg name "$filename" '[.[] | select(.name == $name)][0].digest // ""')"
+            actual_digest="$(gh api "$ASSETS_API" | jq -r --arg name "$filename" '[.[] | select(.name == $name)][0].digest // ""')"
             if [[ "$actual_digest" != "sha256:${expected_hash}" ]]; then
               echo "Release asset verification failed for $filename: expected sha256:${expected_hash}, received ${actual_digest:-no digest}." >&2
               exit 1
