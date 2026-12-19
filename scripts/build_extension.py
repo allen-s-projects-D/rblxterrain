@@ -13,7 +13,7 @@ match = re.search(r'^version\s*=\s*"([^"]+)"', manifest, re.M)
 version = match.group(1) if match else "0.0.0"
 extension_name = "rblx_terrain_studio-%s.zip" % version
 legacy_name = "rblx_terrain_studio_legacy-%s.zip" % version
-EXCLUDE_PARTS = {".git", "__pycache__", ".pytest_cache", ".mypy_cache", "dist", "tests", "docs", "scripts", "roblox-studio-plugin"}
+EXCLUDE_PARTS = {".git", ".github", ".release-tools", "__pycache__", ".pytest_cache", ".mypy_cache", "dist", "tests", "docs", "scripts", "roblox-studio-plugin"}
 
 
 def add_tree(archive, base, prefix=""):
@@ -56,7 +56,36 @@ with zipfile.ZipFile(DIST / extension_name, "w", zipfile.ZIP_DEFLATED, compressl
     add_extension_sources(zf)
 validate_extension_archive(DIST / extension_name)
 
+def validate_legacy_archive(path):
+    """Ensure the manual-install ZIP has all modules and no CI checkout debris."""
+    with zipfile.ZipFile(path, "r") as archive:
+        packaged = set(archive.namelist())
+    prefix = "rblx_terrain_studio/"
+    required = {
+        prefix + "blender_manifest.toml",
+        prefix + "LICENSE",
+        *(prefix + module.name for module in ROOT.glob("*.py")),
+        prefix + "rblxterrain/__init__.py",
+    }
+    missing = sorted(required - packaged)
+    if missing:
+        raise RuntimeError(
+            "Legacy add-on package is missing required files: "
+            + ", ".join(missing)
+        )
+    excluded_entries = sorted(
+        name for name in packaged
+        if any(part in EXCLUDE_PARTS for part in Path(name).parts)
+    )
+    if excluded_entries:
+        raise RuntimeError(
+            "Legacy add-on package contains excluded build files: "
+            + ", ".join(excluded_entries)
+        )
+
+
 with zipfile.ZipFile(DIST / legacy_name, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
     add_tree(zf, ROOT, "rblx_terrain_studio")
+validate_legacy_archive(DIST / legacy_name)
 print("Built:", DIST / extension_name)
 print("Built:", DIST / legacy_name)
